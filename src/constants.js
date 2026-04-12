@@ -1,0 +1,102 @@
+// === PHYSICS ===
+export const GRAVITY = -15;
+export const THRUST_FORCE = 28;
+export const AIR_RESISTANCE = 0.02;
+export const MAX_SPEED = 40;
+export const STALL_SPEED = 3;
+export const MOMENTUM_DECAY = 0.95;
+export const FORWARD_SPEED = 8;
+export const BOUNCE_FACTOR = 0.4;
+
+// === COMBAT ===
+export const MAX_HEALTH = 100;
+export const ROCKET_SPEED = 35;
+export const ROCKET_DIRECT_DAMAGE = 40;
+export const ROCKET_SPLASH_DAMAGE_MIN = 10;
+export const ROCKET_SPLASH_RADIUS = 3;
+export const SELF_DAMAGE_MIN = 5;
+export const SELF_DAMAGE_MAX = 15;
+export const RECOIL_FORCE_MULTIPLIER = 0.8;
+export const ROCKET_LIFETIME = 4;
+
+// === MOMENTUM WEAPON ===
+export const MOMENTUM_FIRE_THRESHOLD = 18;
+export const MOMENTUM_CHARGE_RATE = 1.0;
+export const MOMENTUM_COOLDOWN = 600;
+
+// === NECTAR ===
+export const NECTAR_HEAL_RATE = 10;
+export const NECTAR_HEAL_BONUS = 15;
+export const NECTAR_HEAL_PENALTY = 5;
+export const NECTAR_MAX_RESERVE = 50;
+export const NECTAR_RECHARGE_TIME = 30000;
+export const LANDING_SPEED_THRESHOLD = 5;
+export const NECTAR_HEAL_RADIUS = 2.5;
+
+// === HAZARDS ===
+export const WATER_DAMAGE_PER_SEC = 5;
+export const DEW_DAMAGE_PER_SEC = 3;
+
+// === SPAWN ===
+export const SPAWN_PROTECTION_DURATION = 1500;
+export const RESPAWN_DELAY = 2000;
+export const SPAWN_POINTS_COUNT = 8;
+
+// === BOTS ===
+export const BOT_COUNT = 5;
+export const BOT_EASY_REACTION = 800;
+export const BOT_MEDIUM_REACTION = 400;
+export const BOT_HARD_REACTION = 200;
+export const BOT_DIFFICULTY_KILLS_MEDIUM = 2;
+export const BOT_DIFFICULTY_KILLS_HARD = 5;
+
+// === INTRO FLOW ===
+export const SPECTATOR_DURATION = 3000;
+export const ASSISTED_PHASE_1_DURATION = 2000;
+export const ASSISTED_PHASE_2_DURATION = 5000;
+export const AIM_ASSIST_FADE_DURATION = 5000;
+
+// === REPLAY ===
+export const REPLAY_KILL_DURATION = 2500;
+export const REPLAY_MULTIKILL_DURATION = 3500;
+export const REPLAY_SLOWMO_FACTOR = 0.3;
+export const MULTIKILL_WINDOW = 3000;
+export const REPLAY_COOLDOWN = 5000;
+
+// === VISUAL / JUICE ===
+export const MAX_PARTICLES = 1000;
+export const SCREEN_SHAKE_DECAY = 0.9;
+export const CHAOS_ESCALATION_RATE = 0.15;
+export const CHAOS_DECAY_RATE = 0.008;
+export const BLOOM_INTENSITY_BASE = 0.3;
+export const BLOOM_INTENSITY_CHAOS = 1.5;
+
+// === ARENA ===
+export const ARENA_RADIUS = 25;
+export const ARENA_HEIGHT = 20;
+export const FLOWER_COUNT = 12;
+export const WATER_PUDDLE_COUNT = 4;
+export const DEW_DROP_COUNT = 15;
+export const DOME_SEGMENTS = 3;
+
+// === PERFORMANCE ===
+export const PHYSICS_STEP = 1 / 60;
+export const TARGET_FPS = 60;
+
+// === ENTITY SIZES ===
+export const FAIRY_RADIUS = 0.3;
+export const ROCKET_RADIUS = 0.12;
+export const FLOWER_HEAL_HEIGHT = 1.5;
+
+// === COLORS ===
+export const COLOR_PLAYER = 0xff69b4;
+export const COLOR_BOTS = [0xff8844, 0x44cc88, 0x4488ff, 0xffcc44, 0xcc44ff];
+export const COLOR_ROCKET = 0xff6633;
+export const COLOR_EXPLOSION = 0xffaa33;
+export const COLOR_NECTAR = 0xffd700;
+export const COLOR_WATER = 0x3388ff;
+export const COLOR_DAMAGE_SELF = '#ffcc00';
+export const COLOR_DAMAGE_SPLASH = '#ff8800';
+export const COLOR_DAMAGE_DIRECT = '#ff2222';
+export const COLOR_HEAL = '#44ff88';
+// (COLOR_HEAL is also referenced by HUD.js)
