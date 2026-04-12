@@ -1,4 +1,4 @@
-# Project specs (keep if you want, but excluded by default)
+# Project specs (ignored in root repo)
 specs/
 
 # Node dependencies
