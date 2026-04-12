@@ -1,1 +1,40 @@
+# Project specs (keep if you want, but excluded by default)
 specs/
+
+# Node dependencies
+/node_modules/
+
+# Build output
+/dist/
+
+# Vite cache
+/.vite/
+
+# System files
+.DS_Store
+
+# Environment
+.env
+.env.*
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# IDE / editor
+.vscode/
+.idea/
+
+# Coverage
+/coverage/
+.nyc_output/
+
+# Temporary / cache
+.cache/
+.parcel-cache/
+
+# Misc
+/public/*.local
