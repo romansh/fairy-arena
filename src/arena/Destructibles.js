@@ -34,8 +34,9 @@ export class Destructibles {
 
         // create loose physics petal
         const geo = new THREE.PlaneGeometry(0.2, 0.4);
+        const petalColor = petal.material ? (Array.isArray(petal.material) ? petal.material[0].color : petal.material.color) : 0xffffff;
         const mat = new THREE.MeshStandardMaterial({
-          color: petal.material.color,
+          color: petalColor,
           side: THREE.DoubleSide,
           transparent: true,
           opacity: 0.9,
