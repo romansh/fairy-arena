@@ -39,14 +39,21 @@ export class Physics {
         const collisionRadius = e.position.y < canopyHeight * 0.58 ? trunkRadius : canopyRadius;
         const minDist = e.radius + collisionRadius;
         
-        if (e.position.y < canopyHeight + e.radius * 0.45 && distSq < minDist * minDist) {
-          const dist = Math.sqrt(distSq);
-          if (dist > 0) {
-            const overlap = minDist - dist;
-            e.position.x += (dx / dist) * overlap;
-            e.position.z += (dz / dist) * overlap;
+        if (e.position.y < canopyHeight + e.radius * 0.2 && distSq < minDist * minDist) {
+          // If we're coming down from above, land on the canopy instead of sliding through
+          if (e.position.y > canopyHeight - e.radius && e.velocity.y < 0 && distSq < canopyRadius * canopyRadius * 0.64) {
+            e.position.y = canopyHeight + e.radius * 0.2;
+            e.velocity.y = Math.max(0, e.velocity.y) * BOUNCE_FACTOR;
           } else {
-            e.position.x += minDist;
+            // Push away horizontally
+            const dist = Math.sqrt(distSq);
+            if (dist > 0) {
+              const overlap = minDist - dist;
+              e.position.x += (dx / dist) * overlap;
+              e.position.z += (dz / dist) * overlap;
+            } else {
+              e.position.x += minDist;
+            }
           }
         }
       }

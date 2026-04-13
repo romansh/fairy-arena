@@ -448,7 +448,19 @@ export function createDomeMesh(radius, detail) {
     outer.holes.push(inner);
     return new THREE.ShapeGeometry(outer);
   });
-  const hexGlassGeo = getSharedGeo('domeHexGlass', () => new THREE.CircleGeometry(0.76, 6));
+  const hexGlassGeo = getSharedGeo('domeHexGlass', () => {
+    const shape = new THREE.Shape();
+    const radius = 0.82; // slightly larger than inner 0.78 to overlap frame
+    for (let i = 0; i < 6; i++) {
+      const angle = Math.PI / 6 + (i / 6) * Math.PI * 2;
+      const x = Math.cos(angle) * radius;
+      const y = Math.sin(angle) * radius;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape);
+  });
   const placeHexCell = (position, normal, scale = 1) => {
     const cell = new THREE.Group();
     const frame = new THREE.Mesh(hexRingGeo, frameMat);
@@ -501,6 +513,14 @@ export function createDomeMesh(radius, detail) {
   const apex = placeHexCell(new THREE.Vector3(0, 18.0, 0), new THREE.Vector3(0, 1, 0), 0.72);
   apex.rotation.x = -Math.PI / 2;
   group.add(apex);
+
+  // Add an inner unbroken glass shell to guarantee no gaps are naked
+  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), glassMat);
+  innerGlassBase.position.y = 10.5 / 2 + 0.5;
+  group.add(innerGlassBase);
+  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), glassMat);
+  innerGlassRoof.position.y = 10;
+  group.add(innerGlassRoof);
 
   const baseGeo = new THREE.CylinderGeometry(radius + 0.1, radius + 0.1, 1.5, 18, 1, false);
   const brickMat = new THREE.MeshStandardMaterial({ color: 0x6d5b52, roughness: 0.9, flatShading: true });

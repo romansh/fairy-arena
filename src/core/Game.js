@@ -342,32 +342,16 @@ export class Game {
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.7, -1.05, 0.95);
     _playerMoveDir.normalize();
 
+    // Constant auto-flight in the direction we are looking
+    this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * dt * 2.5);
+    this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * dt * 1.2;
+    
+    // Constant momentum build-up for auto-fire
+    this.player.momentum += 6 * dt;
+
     if (this.input.wasClicked) {
-      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.52);
-      this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * 0.28;
-      this.audio.play('thrust', 0.3);
-
-      // boost momentum on click (player input contributes to momentum)
-      this.player.momentum += 6;
-      this._holdThrustCooldown = 0.08;
-    }
-
-    if (this.input.isPressed && this.input.getHoldDuration() > 90 && this._holdThrustCooldown <= 0) {
-      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.24);
-      this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * 0.2;
-      // continuously holding down helps charge weapon
-      this.player.momentum += 8 * dt;
-      this.audio.play('thrust', 0.12);
-      this._holdThrustCooldown = 0.09;
-    }
-
-    // rapid clicks = maintain altitude (flappy-like)
-    if (this.input.getClickRate() > 3) {
-      this.player.momentum += 1 * dt;
-    }
-
-    if (!this.input.isPressed && _playerLookDir.y > -0.12 && this.player.position.y > 1.5 && this.player.speed < STALL_SPEED + 1) {
-      this.player.velocity.y += THRUST_FORCE * dt * 0.12;
+      // Click only logs interaction for the first time now, no longer thrusts.
+      // But we can play a small sound if we want, or do nothing.
     }
 
     // slight forward drift in the viewed direction to keep third-person flight readable
@@ -481,6 +465,19 @@ export class Game {
   _onFairyDeath(fairy, killer) {
     if (!fairy.isDead) {
       fairy.onDeath();
+      this.particles.emit('deathPoof', fairy.position, {
+        count: 25,
+        color: fairy.color,
+      });
+      // A satisfying large pop indicating destruction
+      this.particles.emit('explosion', fairy.position, {
+        count: 15,
+        scale: 1.8,
+        color: '#ff2222'
+      });
+      this.audio.play('explosion', 0.8);
+      // maybe add screen shake
+      this.juice.addShake(fairies => 0.4);
     }
     if (fairy.mesh) fairy.mesh.visible = false;
 

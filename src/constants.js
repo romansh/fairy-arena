@@ -11,18 +11,18 @@ export const BOUNCE_FACTOR = 0.4;
 // === COMBAT ===
 export const MAX_HEALTH = 100;
 export const ROCKET_SPEED = 24;
-export const ROCKET_DIRECT_DAMAGE = 26;
-export const ROCKET_SPLASH_DAMAGE_MIN = 6;
-export const ROCKET_SPLASH_RADIUS = 3.4;
+export const ROCKET_DIRECT_DAMAGE = 35;
+export const ROCKET_SPLASH_DAMAGE_MIN = 10;
+export const ROCKET_SPLASH_RADIUS = 3.6;
 export const SELF_DAMAGE_MIN = 5;
 export const SELF_DAMAGE_MAX = 15;
 export const RECOIL_FORCE_MULTIPLIER = 0.8;
 export const ROCKET_LIFETIME = 5;
 
 // === MOMENTUM WEAPON ===
-export const MOMENTUM_FIRE_THRESHOLD = 8;
+export const MOMENTUM_FIRE_THRESHOLD = 18;
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 220;
+export const MOMENTUM_COOLDOWN = 450;
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
