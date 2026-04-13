@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
 import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN } from '../constants.js';
 
+const _spawnPos = new THREE.Vector3();
+const _tmpTargets = [];
+
 export class MomentumWeapon {
   constructor() {
     this._rockets = [];
@@ -14,13 +17,16 @@ export class MomentumWeapon {
       if (fairy.isDead) continue;
 
       if (fairy.canFire()) {
-        const targets = fairies.filter(f => f !== fairy && !f.isDead);
-        const dir = fairy.getAimDirection(targets);
+        _tmpTargets.length = 0;
+        for (let i = 0; i < fairies.length; i++) {
+          if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
+        }
+        const dir = fairy.getAimDirection(_tmpTargets);
         const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.5);
 
         // offset spawn slightly ahead
-        const spawnPos = fairy.position.clone().add(dir.clone().multiplyScalar(0.5));
-        const rocket = new Rocket(fairy, spawnPos, dir, power);
+        _spawnPos.copy(fairy.position).addScaledVector(dir, 0.95);
+        const rocket = new Rocket(fairy, _spawnPos, dir, power);
 
         fairy.onFire();
         scene.add(rocket.mesh);
@@ -83,12 +89,15 @@ export class MomentumWeapon {
 
   // Remove exploded rockets from array and scene — call after processing explosions
   removeExploded(scene) {
-    for (let i = this._rockets.length - 1; i >= 0; i--) {
+    let writeIdx = 0;
+    for (let i = 0; i < this._rockets.length; i++) {
       if (this._rockets[i].hasExploded) {
         scene.remove(this._rockets[i].mesh);
-        this._rockets.splice(i, 1);
+      } else {
+        this._rockets[writeIdx++] = this._rockets[i];
       }
     }
+    this._rockets.length = writeIdx;
   }
 
   get rockets() {

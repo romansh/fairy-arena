@@ -74,7 +74,7 @@ export class Destructibles {
 
       vel.y -= 3 * dt; // light gravity for petals
       vel.multiplyScalar(0.98); // air resistance
-      p.position.add(vel.clone().multiplyScalar(dt));
+      p.position.addScaledVector(vel, dt);
       p.rotation.x += rot.x * dt;
       p.rotation.y += rot.y * dt;
       p.rotation.z += rot.z * dt;

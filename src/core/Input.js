@@ -10,11 +10,16 @@ export class Input {
     this._mouseY = 0;
     this._ndcX = 0;
     this._ndcY = 0;
+    this._lookDeltaX = 0;
+    this._lookDeltaY = 0;
+    this._pointerLocked = false;
     this._anyClickEver = false;
+    this._interactionCallbacks = [];
 
     this._onDown = this._onDown.bind(this);
     this._onUp = this._onUp.bind(this);
     this._onMove = this._onMove.bind(this);
+    this._onPointerLockChange = this._onPointerLockChange.bind(this);
     this._onContext = (e) => e.preventDefault();
 
     canvas.addEventListener('mousedown', this._onDown);
@@ -23,18 +28,29 @@ export class Input {
     canvas.addEventListener('contextmenu', this._onContext);
     canvas.addEventListener('touchstart', this._onDown, { passive: false });
     canvas.addEventListener('touchend', this._onUp);
+    document.addEventListener('pointerlockchange', this._onPointerLockChange);
   }
 
   _onDown(e) {
     e.preventDefault();
+    if (!this._pointerLocked && this._canvas.requestPointerLock) {
+      this._canvas.requestPointerLock();
+    }
     this._pressed = true;
     this._clicked = true;
     this._pressTime = performance.now();
+    const isFirstInteraction = !this._anyClickEver;
     this._anyClickEver = true;
     const now = performance.now();
     this._clickTimes.push(now);
     // keep last 10 clicks
     if (this._clickTimes.length > 10) this._clickTimes.shift();
+
+    if (isFirstInteraction) {
+      for (const callback of this._interactionCallbacks) {
+        callback();
+      }
+    }
   }
 
   _onUp(e) {
@@ -45,6 +61,11 @@ export class Input {
   }
 
   _onMove(e) {
+    if (this._pointerLocked) {
+      this._lookDeltaX += e.movementX || 0;
+      this._lookDeltaY += e.movementY || 0;
+      return;
+    }
     const rect = this._canvas.getBoundingClientRect();
     this._mouseX = e.clientX - rect.left;
     this._mouseY = e.clientY - rect.top;
@@ -52,10 +73,15 @@ export class Input {
     this._ndcY = -(this._mouseY / rect.height) * 2 + 1;
   }
 
+  _onPointerLockChange() {
+    this._pointerLocked = document.pointerLockElement === this._canvas;
+  }
+
   get isPressed() { return this._pressed; }
   get wasClicked() { return this._clicked; }
   get wasReleased() { return this._released; }
   get anyClickEver() { return this._anyClickEver; }
+  get isPointerLocked() { return this._pointerLocked; }
   get mouseNDC() { return { x: this._ndcX, y: this._ndcY }; }
 
   getHoldDuration() {
@@ -68,6 +94,17 @@ export class Input {
     return recent.length / 2; // clicks per second
   }
 
+  onFirstInteraction(callback) {
+    this._interactionCallbacks.push(callback);
+  }
+
+  consumeLookDelta() {
+    const delta = { x: this._lookDeltaX, y: this._lookDeltaY };
+    this._lookDeltaX = 0;
+    this._lookDeltaY = 0;
+    return delta;
+  }
+
   endFrame() {
     this._clicked = false;
     this._released = false;
@@ -78,5 +115,6 @@ export class Input {
     this._canvas.removeEventListener('mouseup', this._onUp);
     this._canvas.removeEventListener('mousemove', this._onMove);
     this._canvas.removeEventListener('contextmenu', this._onContext);
+    document.removeEventListener('pointerlockchange', this._onPointerLockChange);
   }
 }

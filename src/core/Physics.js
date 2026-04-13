@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR } from '../constants.js';
 
 const _tmpV = new THREE.Vector3();
+const _tmpNormal = new THREE.Vector3();
 
 export class Physics {
   update(entities, dt) {
@@ -68,10 +69,10 @@ export class Physics {
       entity.position.z *= pushBack;
 
       // reflect velocity inward
-      const normal = new THREE.Vector3(entity.position.x, 0, entity.position.z).normalize();
+      const normal = _tmpNormal.set(entity.position.x, 0, entity.position.z).normalize();
       const dot = entity.velocity.dot(normal);
       if (dot > 0) {
-        entity.velocity.add(normal.multiplyScalar(-dot * (1 + BOUNCE_FACTOR)));
+        entity.velocity.addScaledVector(normal, -dot * (1 + BOUNCE_FACTOR));
       }
     }
   }

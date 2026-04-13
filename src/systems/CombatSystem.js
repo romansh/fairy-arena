@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER } from '../constants.js';
 
+const _pushDir = new THREE.Vector3();
+const _recoilDir = new THREE.Vector3();
+
 export class CombatSystem {
   constructor(events) {
     this.events = events; // event emitter
@@ -51,23 +54,29 @@ export class CombatSystem {
 
       // push entities away from explosion
       if (!e.isDead) {
-        const pushDir = new THREE.Vector3().subVectors(e.position, pos).normalize();
+        _pushDir.subVectors(e.position, pos).normalize();
         const pushForce = (1 - distance / ROCKET_SPLASH_RADIUS) * rocket.power * 8;
-        e.velocity.add(pushDir.multiplyScalar(pushForce));
+        e.velocity.addScaledVector(_pushDir, pushForce);
       }
     }
 
     // track explosion for spawn system
     this.recentExplosions.push({ position: pos.clone(), time: performance.now() });
-    // trim old
+    // trim old — compact in place instead of filter()
     const now = performance.now();
-    this.recentExplosions = this.recentExplosions.filter(e => now - e.time < 5000);
+    let w = 0;
+    for (let i = 0; i < this.recentExplosions.length; i++) {
+      if (now - this.recentExplosions[i].time < 5000) {
+        this.recentExplosions[w++] = this.recentExplosions[i];
+      }
+    }
+    this.recentExplosions.length = w;
 
     return results;
   }
 
   applyRecoil(entity, shotDirection, power) {
-    const recoilDir = shotDirection.clone().negate();
-    entity.velocity.add(recoilDir.multiplyScalar(power * RECOIL_FORCE_MULTIPLIER));
+    _recoilDir.copy(shotDirection).negate().multiplyScalar(power * RECOIL_FORCE_MULTIPLIER);
+    entity.velocity.add(_recoilDir);
   }
 }

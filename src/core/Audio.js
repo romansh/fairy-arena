@@ -25,6 +25,10 @@ export class Audio {
     }
   }
 
+  get isReady() {
+    return !!this._ctx && this._ctx.state === 'running';
+  }
+
   _generateAllSounds() {
     this._buffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
     this._buffers.charge = this._makeSineSweep(0.3, 220, 880);
@@ -40,7 +44,7 @@ export class Audio {
   }
 
   play(id, volume = 1) {
-    if (!this._initialized || !this._buffers[id]) return;
+    if (!this.isReady || !this._buffers[id]) return;
     const src = this._ctx.createBufferSource();
     src.buffer = this._buffers[id];
     const gain = this._ctx.createGain();
@@ -50,7 +54,7 @@ export class Audio {
   }
 
   playLoop(id, volume = 0.3) {
-    if (!this._initialized || !this._buffers[id]) return;
+    if (!this.isReady || !this._buffers[id]) return;
     if (this._loops[id]) return;
     const src = this._ctx.createBufferSource();
     src.buffer = this._buffers[id];

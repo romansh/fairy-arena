@@ -1,6 +1,6 @@
 // === PHYSICS ===
 export const GRAVITY = -15;
-export const THRUST_FORCE = 28;
+export const THRUST_FORCE = 26;
 export const AIR_RESISTANCE = 0.02;
 export const MAX_SPEED = 40;
 export const STALL_SPEED = 3;
@@ -10,19 +10,19 @@ export const BOUNCE_FACTOR = 0.4;
 
 // === COMBAT ===
 export const MAX_HEALTH = 100;
-export const ROCKET_SPEED = 35;
+export const ROCKET_SPEED = 48;
 export const ROCKET_DIRECT_DAMAGE = 40;
 export const ROCKET_SPLASH_DAMAGE_MIN = 10;
-export const ROCKET_SPLASH_RADIUS = 3;
+export const ROCKET_SPLASH_RADIUS = 3.8;
 export const SELF_DAMAGE_MIN = 5;
 export const SELF_DAMAGE_MAX = 15;
 export const RECOIL_FORCE_MULTIPLIER = 0.8;
-export const ROCKET_LIFETIME = 4;
+export const ROCKET_LIFETIME = 5;
 
 // === MOMENTUM WEAPON ===
-export const MOMENTUM_FIRE_THRESHOLD = 18;
+export const MOMENTUM_FIRE_THRESHOLD = 12;
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 600;
+export const MOMENTUM_COOLDOWN = 320;
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
@@ -31,7 +31,7 @@ export const NECTAR_HEAL_PENALTY = 5;
 export const NECTAR_MAX_RESERVE = 50;
 export const NECTAR_RECHARGE_TIME = 30000;
 export const LANDING_SPEED_THRESHOLD = 5;
-export const NECTAR_HEAL_RADIUS = 2.5;
+export const NECTAR_HEAL_RADIUS = 3.5;
 
 // === HAZARDS ===
 export const WATER_DAMAGE_PER_SEC = 5;
@@ -43,7 +43,7 @@ export const RESPAWN_DELAY = 2000;
 export const SPAWN_POINTS_COUNT = 8;
 
 // === BOTS ===
-export const BOT_COUNT = 5;
+export const BOT_COUNT = 9;
 export const BOT_EASY_REACTION = 800;
 export const BOT_MEDIUM_REACTION = 400;
 export const BOT_HARD_REACTION = 200;
@@ -84,8 +84,8 @@ export const PHYSICS_STEP = 1 / 60;
 export const TARGET_FPS = 60;
 
 // === ENTITY SIZES ===
-export const FAIRY_RADIUS = 0.3;
-export const ROCKET_RADIUS = 0.12;
+export const FAIRY_RADIUS = 0.42;
+export const ROCKET_RADIUS = 0.2;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
 // === COLORS ===

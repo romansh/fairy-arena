@@ -9,34 +9,45 @@ export class WowDetector {
   onKill(killer, victim, position) {
     const now = performance.now();
     this._recentKills.push({ killer, victim, position, time: now });
-    // trim old
-    this._recentKills = this._recentKills.filter(k => now - k.time < MULTIKILL_WINDOW);
+    // trim old — compact in place
+    let w = 0;
+    for (let i = 0; i < this._recentKills.length; i++) {
+      if (now - this._recentKills[i].time < MULTIKILL_WINDOW) {
+        this._recentKills[w++] = this._recentKills[i];
+      }
+    }
+    this._recentKills.length = w;
   }
 
   check(playerFairy) {
     const now = performance.now();
     if (now - this._lastReplayTime < REPLAY_COOLDOWN) return null;
 
-    const recentPlayerKills = this._recentKills.filter(
-      k => k.killer === playerFairy && now - k.time < MULTIKILL_WINDOW
-    );
+    let recentCount = 0;
+    let lastKill = null;
+    for (let i = 0; i < this._recentKills.length; i++) {
+      const k = this._recentKills[i];
+      if (k.killer === playerFairy && now - k.time < MULTIKILL_WINDOW) {
+        recentCount++;
+        lastKill = k;
+      }
+    }
 
-    if (recentPlayerKills.length === 0) return null;
+    if (recentCount === 0) return null;
 
     // multi-kill
-    if (recentPlayerKills.length >= 2) {
+    if (recentCount >= 2) {
       this._lastReplayTime = now;
       return {
         type: 'multikill',
-        count: recentPlayerKills.length,
+        count: recentCount,
         duration: REPLAY_MULTIKILL_DURATION,
-        text: recentPlayerKills.length >= 3 ? 'TRIPLE KILL' : 'DOUBLE KILL',
-        position: recentPlayerKills[recentPlayerKills.length - 1].position,
+        text: recentCount >= 3 ? 'TRIPLE KILL' : 'DOUBLE KILL',
+        position: lastKill.position,
       };
     }
 
     // clutch kill (low hp)
-    const lastKill = recentPlayerKills[recentPlayerKills.length - 1];
     if (playerFairy.health > 0 && playerFairy.health < 15) {
       this._lastReplayTime = now;
       return {

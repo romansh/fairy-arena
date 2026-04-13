@@ -16,11 +16,15 @@ import { ReplayCamera } from '../replay/ReplayCamera.js';
 import { HUD } from '../ui/HUD.js';
 import { IntroFlow } from '../ui/IntroFlow.js';
 import { ReplayOverlay } from '../ui/ReplayOverlay.js';
+import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
   BOT_COUNT, COLOR_BOTS, COLOR_PLAYER, THRUST_FORCE,
   RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED
 } from '../constants.js';
 import { clamp } from '../utils/math.js';
+
+const _playerLookDir = new THREE.Vector3();
+const _playerMoveDir = new THREE.Vector3();
 
 export class Game {
   constructor(canvas) {
@@ -48,18 +52,28 @@ export class Game {
     this.hud = new HUD(this.renderer);
     this.introFlow = new IntroFlow();
     this.replayOverlay = new ReplayOverlay();
+    this.perf = new PerfMonitor();
 
     // entities
     this.player = null;
     this.bots = [];
     this.allFairies = [];
     this.allEntities = []; // fairies + rockets
+    this._physicsEntities = []; // reusable array to avoid filter() per frame
 
     // state
     this._running = false;
     this._lastTime = 0;
     this._respawnTimers = new Map();
     this._stallBeepCooldown = 0;
+    this._holdThrustCooldown = 0;
+    this._musicStarted = false;
+    this._lookSensitivity = 0.0026;
+
+    this.input.onFirstInteraction(() => {
+      this.audio.init();
+      this.audio.resume();
+    });
 
     this._update = this._update.bind(this);
   }
@@ -69,8 +83,9 @@ export class Game {
     this.arena.create();
 
     // create bots first (they fight during spectator mode)
+    const botDifficulties = ['easy', 'medium', 'medium', 'hard'];
     for (let i = 0; i < BOT_COUNT; i++) {
-      const bot = new Bot(COLOR_BOTS[i % COLOR_BOTS.length], 'easy');
+      const bot = new Bot(COLOR_BOTS[i % COLOR_BOTS.length], botDifficulties[i % botDifficulties.length]);
       const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies);
       bot.respawn(spawnPos);
       this.renderer.add(bot.mesh);
@@ -80,6 +95,7 @@ export class Game {
 
     // player created but not spawned until first click
     this.player = new Fairy(COLOR_PLAYER);
+    this.player.useVelocityFacing = false;
     this.player.position.set(0, -100, 0); // off-screen initially
     this.player.isDead = true;
     this.player.mesh.visible = false;
@@ -101,6 +117,7 @@ export class Game {
     let rawDt = (now - this._lastTime) / 1000;
     this._lastTime = now;
     rawDt = Math.min(rawDt, 0.05); // cap at 50ms
+    this.perf.beginFrame();
 
     // replay slowmo
     let timeScale = 1;
@@ -147,14 +164,23 @@ export class Game {
     }
 
     // update all fairies
-    const physicsEntities = this.allFairies.filter(f => !f.isDead);
+    this._physicsEntities.length = 0;
+    for (let i = 0; i < this.allFairies.length; i++) {
+      if (!this.allFairies[i].isDead) this._physicsEntities.push(this.allFairies[i]);
+    }
+    const physicsEntities = this._physicsEntities;
+    let t0 = performance.now();
     this.physics.update(physicsEntities, dt);
     for (const f of this.allFairies) {
       if (!f.isDead) f.update(dt);
     }
+    this.perf.section('physics', performance.now() - t0);
 
     // momentum weapons
+    t0 = performance.now();
     const newRockets = this.weapon.update(this.allFairies, dt, this.renderer.scene);
+    this.perf.section('weapons', performance.now() - t0);
+    this.perf.event('rocketFires', newRockets.length);
 
     // rocket sound + particles
     for (const r of newRockets) {
@@ -163,9 +189,15 @@ export class Game {
     }
 
     // rocket trail particles
+    let trailBursts = 0;
     for (const r of this.weapon.rockets) {
       if (!r.hasExploded) {
-        this.particles.emit('rocketTrail', r.position);
+        r.trailCooldown = (r.trailCooldown ?? 0) - dt;
+        if (r.trailCooldown <= 0) {
+          this.particles.emit('rocketTrail', r.position, { count: 2 + Math.min(2, Math.round(r.power)) });
+          r.trailCooldown = 0.045;
+          trailBursts++;
+        }
       }
     }
 
@@ -174,6 +206,7 @@ export class Game {
 
     // process ALL exploded rockets (from hits, ground, bounds, expiry)
     const allExploded = this.weapon.collectExploded();
+    this.perf.event('explosions', allExploded.length);
     for (const rocket of allExploded) {
       this._onRocketExplode(rocket);
     }
@@ -221,15 +254,26 @@ export class Game {
 
     // wing trail particles for all alive fairies
     for (const f of this.allFairies) {
-      if (!f.isDead && f.speed > 3) {
-        this.particles.emit('wingTrail', f.position);
-        if (f.chargeLevel > 0.5) {
+      if (!f.isDead) {
+        f._wingTrailCooldown = Math.max(0, (f._wingTrailCooldown ?? 0) - dt);
+        f._chargeGlowCooldown = Math.max(0, (f._chargeGlowCooldown ?? 0) - dt);
+        f._spawnShimmerCooldown = Math.max(0, (f._spawnShimmerCooldown ?? 0) - dt);
+
+        if (f.speed > 3 && f._wingTrailCooldown <= 0) {
+          this.particles.emit('wingTrail', f.position);
+          f._wingTrailCooldown = 0.045;
+        }
+
+        if (f.chargeLevel > 0.5 && f._chargeGlowCooldown <= 0) {
           this.particles.emit('chargeGlow', f.position);
+          f._chargeGlowCooldown = 0.07;
         }
       }
+
       // spawn shimmer
-      if (!f.isDead && f.isInvulnerable) {
+      if (!f.isDead && f.isInvulnerable && f._spawnShimmerCooldown <= 0) {
         this.particles.emit('spawnShimmer', f.position);
+        f._spawnShimmerCooldown = 0.08;
       }
     }
 
@@ -242,10 +286,14 @@ export class Game {
     }
 
     // update arena
+    t0 = performance.now();
     this.arena.update(dt);
+    this.perf.section('arena', performance.now() - t0);
 
     // update particles
+    t0 = performance.now();
     this.particles.update(dt);
+    this.perf.section('particles', performance.now() - t0);
 
     // update juice
     this.juice.update(rawDt);
@@ -262,27 +310,49 @@ export class Game {
     }
 
     // render
+    t0 = performance.now();
     this.renderer.render();
+    this.perf.section('render', performance.now() - t0);
+    this.perf.setMetric('rockets', this.weapon.rockets.length);
+    this.perf.setMetric('particles', this.particles.activeCount);
+    this.perf.setMetric('fairies', physicsEntities.length);
+    this.perf.setMetric('trailBursts', trailBursts);
+    this.perf.endFrame();
 
     // end frame input
     this.input.endFrame();
   }
 
   _handlePlayerInput(dt) {
+    this._holdThrustCooldown -= dt;
+    const lookDelta = this.input.consumeLookDelta();
+
+    if (this.input.isPointerLocked || this.input.anyClickEver) {
+      this.player.facingYaw -= lookDelta.x * this._lookSensitivity;
+      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity, -0.75, 0.5);
+    }
+
+    this.player.getLookDirection(_playerLookDir);
+    _playerMoveDir.copy(_playerLookDir);
+    _playerMoveDir.y = clamp(_playerMoveDir.y, -0.15, 0.65);
+    _playerMoveDir.normalize();
+
     if (this.input.wasClicked) {
-      // thrust on click
-      this.audio.init(); // ensure audio context started on user gesture
-      this.audio.resume();
-      this.physics.applyThrust(this.player, THRUST_FORCE * 0.5);
+      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.52);
+      this.player.velocity.y += THRUST_FORCE * 0.1;
       this.audio.play('thrust', 0.3);
 
-      // also add directional thrust if mouse is on the side
-      const ndc = this.input.mouseNDC;
-      this.player.velocity.x += ndc.x * THRUST_FORCE * 0.3;
-      this.player.velocity.z -= ndc.y * THRUST_FORCE * 0.15;
-
       // boost momentum on click (player input contributes to momentum)
-      this.player.momentum += 3;
+      this.player.momentum += 4;
+      this._holdThrustCooldown = 0.08;
+    }
+
+    if (this.input.isPressed && this.input.getHoldDuration() > 90 && this._holdThrustCooldown <= 0) {
+      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.18);
+      this.player.velocity.y += THRUST_FORCE * 0.05;
+      this.player.momentum += 1.2;
+      this.audio.play('thrust', 0.12);
+      this._holdThrustCooldown = 0.12;
     }
 
     // rapid clicks = maintain altitude (flappy-like)
@@ -290,19 +360,27 @@ export class Game {
       this.player.momentum += 1 * dt;
     }
 
-    // constant slight forward drift
-    this.player.velocity.z -= FORWARD_SPEED * dt * 0.1;
+    if (!this.input.isPressed && this.player.position.y > 1.5 && this.player.speed < STALL_SPEED + 1) {
+      this.player.velocity.y += THRUST_FORCE * dt * 0.12;
+    }
+
+    // slight forward drift in the viewed direction to keep third-person flight readable
+    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * 0.22);
   }
 
   _spawnPlayer() {
     const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions);
     this.player.respawn(spawnPos);
+    this.player.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
+    this.player.lookPitch = -0.12;
     this.renderer.setCameraMode('follow');
+    this.renderer.startFlyIn(1.4);
 
     // start music on first spawn
-    this.audio.init();
-    this.audio.resume();
-    this.audio.playLoop('music', 0.15);
+    if (!this._musicStarted && this.audio.isReady) {
+      this.audio.playLoop('music', 0.15);
+      this._musicStarted = true;
+    }
   }
 
   _onRocketFired(rocket) {
@@ -413,6 +491,10 @@ export class Game {
     );
     entity.respawn(spawnPos);
     this.particles.emit('spawnShimmer', entity.position, { count: 10 });
+    if (entity === this.player) {
+      this.renderer.setCameraMode('follow');
+      this.renderer.startFlyIn(1.2);
+    }
   }
 
   _startReplay(wow) {

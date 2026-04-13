@@ -33,11 +33,6 @@ export class ParticleSystem {
     const count = Math.min(config.count || presets.count, this._maxParticles - this._particles.length);
 
     for (let i = 0; i < count; i++) {
-      if (this._particles.length >= this._maxParticles) {
-        // recycle oldest
-        this._particles.shift();
-      }
-
       const p = {
         x: position.x + (Math.random() - 0.5) * (presets.spread || 0.3),
         y: position.y + (Math.random() - 0.5) * (presets.spread || 0.3),
@@ -67,11 +62,11 @@ export class ParticleSystem {
   }
 
   update(dt) {
-    for (let i = this._particles.length - 1; i >= 0; i--) {
+    let writeIndex = 0;
+    for (let i = 0; i < this._particles.length; i++) {
       const p = this._particles[i];
       p.life -= dt;
       if (p.life <= 0) {
-        this._particles.splice(i, 1);
         continue;
       }
 
@@ -88,6 +83,12 @@ export class ParticleSystem {
         p.y = 0.05;
         p.vy *= -0.3;
       }
+
+      this._particles[writeIndex++] = p;
+    }
+
+    if (writeIndex !== this._particles.length) {
+      this._particles.length = writeIndex;
     }
 
     // sync to instanced mesh
@@ -120,43 +121,43 @@ export class ParticleSystem {
 
 const PARTICLE_PRESETS = {
   rocketTrail: {
-    count: 3, color: 0xff6633, speed: 0.5, life: 0.4, size: 0.12,
-    spread: 0.1, gravity: -1, drag: 0.95, upward: 0,
+    count: 3, color: 0xffcc66, speed: 1.1, life: 0.5, size: 0.2,
+    spread: 0.18, gravity: -0.3, drag: 0.94, upward: 0.3,
   },
   explosion: {
-    count: 30, color: 0xffaa33, speed: 8, life: 0.6, size: 0.2,
-    spread: 0.2, gravity: -5, drag: 0.92, upward: 2,
+    count: 30, color: 0xffaa33, speed: 9, life: 0.7, size: 0.3,
+    spread: 0.35, gravity: -4.5, drag: 0.92, upward: 2.5,
   },
   wingTrail: {
-    count: 2, color: 0xff88cc, speed: 0.3, life: 0.5, size: 0.06,
+    count: 2, color: 0xff88cc, speed: 0.3, life: 0.55, size: 0.08,
     spread: 0.15, gravity: -0.5, drag: 0.97, upward: 0.2,
   },
   chargeGlow: {
-    count: 1, color: 0xaa44ff, speed: 1.5, life: 0.3, size: 0.08,
+    count: 1, color: 0xaa44ff, speed: 1.5, life: 0.35, size: 0.1,
     spread: 0.3, gravity: 0, drag: 0.90, upward: 0.5,
   },
   nectarStream: {
-    count: 3, color: 0xffd700, speed: 1, life: 0.6, size: 0.08,
+    count: 3, color: 0xffd700, speed: 1, life: 0.65, size: 0.1,
     spread: 0.1, gravity: 1, drag: 0.96, upward: 1.5,
   },
   waterSplash: {
-    count: 8, color: 0x3388ff, speed: 3, life: 0.5, size: 0.1,
+    count: 10, color: 0x3388ff, speed: 3.5, life: 0.55, size: 0.12,
     spread: 0.3, gravity: -8, drag: 0.95, upward: 3,
   },
   petalBurst: {
-    count: 5, color: 0xffcccc, speed: 4, life: 1.5, size: 0.15,
+    count: 6, color: 0xffcccc, speed: 4, life: 1.5, size: 0.18,
     spread: 0.2, gravity: -2, drag: 0.96, upward: 1,
   },
   deathPoof: {
-    count: 20, color: 0xffffff, speed: 3, life: 0.8, size: 0.15,
+    count: 22, color: 0xffffff, speed: 3.5, life: 0.85, size: 0.18,
     spread: 0.3, gravity: -1, drag: 0.94, upward: 2,
   },
   spawnShimmer: {
-    count: 5, color: 0xffffaa, speed: 1, life: 0.5, size: 0.06,
+    count: 5, color: 0xffffaa, speed: 1, life: 0.55, size: 0.08,
     spread: 0.5, gravity: 0.5, drag: 0.97, upward: 1,
   },
   killFlash: {
-    count: 40, color: 0xffff44, speed: 10, life: 0.4, size: 0.25,
-    spread: 0.1, gravity: -3, drag: 0.90, upward: 0,
+    count: 45, color: 0xffff44, speed: 11, life: 0.45, size: 0.3,
+    spread: 0.12, gravity: -3, drag: 0.90, upward: 0,
   },
 };

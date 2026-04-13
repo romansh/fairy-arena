@@ -20,7 +20,7 @@ export class Bot extends Fairy {
     this.nextDecisionTime = 0;
     this._roamTarget = new THREE.Vector3(randRange(-10, 10), randRange(3, 12), randRange(-10, 10));
     this._thrustCooldown = 0;
-    this._mistakeChance = difficulty === 'easy' ? 0.3 : difficulty === 'medium' ? 0.15 : 0.05;
+    this._mistakeChance = difficulty === 'easy' ? 0.12 : difficulty === 'medium' ? 0.06 : 0.025;
   }
 
   get reactionTime() {
@@ -99,7 +99,7 @@ export class Bot extends Fairy {
   _doEvade(dt) {
     // move up and toward center
     _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
-    this.velocity.add(_tmpDir.clone().multiplyScalar(THRUST_FORCE * dt * 0.5));
+    this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.5);
     this._doThrust(dt);
   }
 
@@ -116,7 +116,7 @@ export class Bot extends Fairy {
     _tmpDir.subVectors(nearest.position, this.position);
     _tmpDir.y = Math.max(_tmpDir.y, 0);
     _tmpDir.normalize();
-    this.velocity.add(_tmpDir.clone().multiplyScalar(THRUST_FORCE * dt * 0.4));
+    this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.4);
   }
 
   _doAttack(dt) {
@@ -128,18 +128,23 @@ export class Bot extends Fairy {
     const distance = toTarget.length();
 
     // move toward target, but maintain distance for shooting
-    if (distance > 8) {
+    if (distance > 6) {
       toTarget.normalize();
-      this.velocity.add(toTarget.clone().multiplyScalar(THRUST_FORCE * dt * 0.35));
+      this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.55);
     } else if (distance < 3) {
       // too close, back off
       toTarget.normalize().negate();
-      this.velocity.add(toTarget.clone().multiplyScalar(THRUST_FORCE * dt * 0.3));
+      this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.42);
     }
 
-    // strafe
-    const strafe = new THREE.Vector3(-toTarget.z, 0, toTarget.x).normalize();
-    this.velocity.add(strafe.multiplyScalar(THRUST_FORCE * dt * 0.15 * (Math.sin(performance.now() * 0.002) > 0 ? 1 : -1)));
+    // strafe (reuse _tmpDir as strafe vector)
+    const sx = -toTarget.z, sz = toTarget.x;
+    const sl = Math.sqrt(sx * sx + sz * sz) || 1;
+    const strafeMul = THRUST_FORCE * dt * 0.28 * (Math.sin(performance.now() * 0.002) > 0 ? 1 : -1);
+    this.velocity.x += (sx / sl) * strafeMul;
+    this.velocity.z += (sz / sl) * strafeMul;
+
+    this.momentum += 10 * dt + 0.7;
 
     this._doThrust(dt);
   }
@@ -151,17 +156,18 @@ export class Bot extends Fairy {
       return;
     }
     toTarget.normalize();
-    this.velocity.add(toTarget.clone().multiplyScalar(THRUST_FORCE * dt * 0.25));
+    this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.35);
+    this.momentum += 4 * dt;
     this._doThrust(dt);
   }
 
   _doThrust(dt) {
     if (this._thrustCooldown > 0) return;
-    this.velocity.y += THRUST_FORCE * 0.15;
-    this._thrustCooldown = 150 + randRange(0, 200);
+    this.velocity.y += THRUST_FORCE * 0.22;
+    this._thrustCooldown = 90 + randRange(0, 120);
 
     // momentum builds from movement → enables auto-shoot
-    this.momentum += 2;
+    this.momentum += 3.5;
   }
 
   _isInHazard(hazards) {

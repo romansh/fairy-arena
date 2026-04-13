@@ -6,6 +6,7 @@ import { NECTAR_MAX_RESERVE, NECTAR_RECHARGE_TIME, NECTAR_HEAL_RADIUS,
 import { randRange, pointInCircle } from '../utils/math.js';
 
 const FLOWER_TYPES = ['daisy', 'lavender', 'poppy'];
+const FLOWER_BASE_HEIGHTS = { daisy: 10, lavender: 9, poppy: 10.5 };
 
 export class Flowers {
   constructor(parent) {
@@ -16,19 +17,22 @@ export class Flowers {
   create(count) {
     for (let i = 0; i < count; i++) {
       const type = FLOWER_TYPES[i % FLOWER_TYPES.length];
-      const height = randRange(1.4, 2.2);
+      const height = randRange(8.8, 13.4);
       const mesh = createFlowerMesh(type, height);
+      const baseHeight = FLOWER_BASE_HEIGHTS[type] || height;
+      const scale = height / baseHeight;
+      mesh.scale.setScalar(scale);
 
       // place in ring pattern with some randomness
       const angle = (i / count) * Math.PI * 2 + randRange(-0.3, 0.3);
-      const r = randRange(4, ARENA_RADIUS - 5);
+      const r = randRange(5, ARENA_RADIUS - 4);
       mesh.position.set(Math.cos(angle) * r, 0, Math.sin(angle) * r);
       mesh.rotation.y = randRange(0, Math.PI * 2);
 
       const flower = {
         mesh,
         type,
-        position: new THREE.Vector3(mesh.position.x, height, mesh.position.z),
+        position: new THREE.Vector3(mesh.position.x, height + 0.5, mesh.position.z),
         nectarReserve: NECTAR_MAX_RESERVE,
         maxReserve: NECTAR_MAX_RESERVE,
         isRecharging: false,
@@ -55,9 +59,11 @@ export class Flowers {
       }
 
       // nectar light indicates remaining reserve
-      const nectarLight = f.mesh.userData.nectarLight;
-      if (nectarLight) {
-        nectarLight.intensity = 0.1 + (f.nectarReserve / f.maxReserve) * 0.5;
+      const nectarCore = f.mesh.userData.nectarCore;
+      if (nectarCore?.material) {
+        nectarCore.material.emissiveIntensity = 0.2 + (f.nectarReserve / f.maxReserve) * 0.8;
+        const scale = 0.8 + (f.nectarReserve / f.maxReserve) * 0.35;
+        nectarCore.scale.setScalar(scale);
       }
 
       // shake animation

@@ -1,14 +1,24 @@
 import { Game } from './core/Game.js';
+import { preloadModelLibrary } from './assets/ModelLibrary.js';
 
 const canvas = document.getElementById('game-canvas');
 canvas.width = window.innerWidth;
 canvas.height = window.innerHeight;
 
-const game = new Game(canvas);
-game.start();
+let game;
+
+async function bootstrap() {
+  await preloadModelLibrary();
+  game = new Game(canvas);
+  game.start();
+}
+
+bootstrap();
 
 // Director mode: D key shows best replay
 document.addEventListener('keydown', (e) => {
+  if (!game) return;
+
   if (e.key === 'd' || e.key === 'D') {
     if (!game.replayCamera.isActive && game.player && !game.player.isDead) {
       // fake wow event at player position

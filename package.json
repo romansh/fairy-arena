@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "generate-models": "node scripts/generate-models.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

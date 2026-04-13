@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, ARENA_HEIGHT, FLOWER_COUNT, WATER_PUDDLE_COUNT,
          DEW_DROP_COUNT, DOME_SEGMENTS, SPAWN_POINTS_COUNT } from '../constants.js';
-import { createDomeMesh, createGroundMesh, createMushroomMesh } from '../utils/ProceduralModels.js';
+import { createDomeMesh, createGroundMesh, createMushroomMesh, createGrassPatch } from '../utils/ProceduralModels.js';
 import { Flowers } from './Flowers.js';
 import { Hazards } from './Hazards.js';
 import { Destructibles } from './Destructibles.js';
@@ -36,6 +36,9 @@ export class Greenhouse {
     // flowers
     this.flowers.create(FLOWER_COUNT);
 
+    // fewer, larger plants so the floor still reads well without dense clutter
+    this._createGrass(28);
+
     // hazards
     this.hazards.createPuddles(WATER_PUDDLE_COUNT);
     this.hazards.createDewDrops(DEW_DROP_COUNT);
@@ -65,18 +68,18 @@ export class Greenhouse {
 
   _createLightShafts() {
     const shaftMat = new THREE.SpriteMaterial({
-      color: 0xffeedd,
+      color: 0xfff5dd,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.1,
       blending: THREE.AdditiveBlending,
     });
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const sprite = new THREE.Sprite(shaftMat.clone());
       const angle = randRange(0, Math.PI * 2);
-      const r = randRange(5, ARENA_RADIUS - 5);
-      sprite.position.set(Math.cos(angle) * r, ARENA_HEIGHT * 0.6, Math.sin(angle) * r);
-      sprite.scale.set(3, ARENA_HEIGHT * 0.8, 1);
+      const r = randRange(4, ARENA_RADIUS - 4);
+      sprite.position.set(Math.cos(angle) * r, ARENA_HEIGHT * 0.55, Math.sin(angle) * r);
+      sprite.scale.set(3.5, ARENA_HEIGHT * 0.85, 1);
       this.group.add(sprite);
     }
   }
@@ -87,36 +90,62 @@ export class Greenhouse {
       const mush = createMushroomMesh();
       mush.position.set(p.x, 0, p.z);
       mush.rotation.y = randRange(0, Math.PI * 2);
-      const s = randRange(0.8, 1.5);
+      const s = randRange(1.6, 2.8);
       mush.scale.set(s, s, s);
       this.group.add(mush);
     }
   }
 
-  _createFireflies(count) {
-    const geo = new THREE.SphereGeometry(0.03, 4, 3);
-    const mat = new THREE.MeshBasicMaterial({ color: 0xaaffaa });
+  _createGrass(count) {
     for (let i = 0; i < count; i++) {
-      const mesh = new THREE.Mesh(geo, mat.clone());
-      mesh.position.set(randRange(-ARENA_RADIUS, ARENA_RADIUS), randRange(1, ARENA_HEIGHT - 2), randRange(-ARENA_RADIUS, ARENA_RADIUS));
-      mesh.userData.baseY = mesh.position.y;
-      mesh.userData.phase = Math.random() * Math.PI * 2;
-      mesh.userData.speed = randRange(0.3, 0.8);
-      this.group.add(mesh);
-      this._fireflies.push(mesh);
+      const p = pointInCircle(0, 0, ARENA_RADIUS - 2.5);
+      const patch = createGrassPatch();
+      const s = randRange(2.8, 5.2);
+      patch.position.set(p.x, 0.02, p.z);
+      patch.rotation.y = randRange(0, Math.PI * 2);
+      patch.scale.setScalar(s);
+      this.group.add(patch);
     }
   }
 
-  _updateFireflies(dt) {
-    for (const ff of this._fireflies) {
-      ff.userData.phase += dt * ff.userData.speed;
-      ff.position.y = ff.userData.baseY + Math.sin(ff.userData.phase) * 0.5;
-      ff.position.x += Math.sin(ff.userData.phase * 1.3) * dt * 0.2;
-      ff.position.z += Math.cos(ff.userData.phase * 0.7) * dt * 0.2;
-      // fade in/out
-      ff.material.opacity = 0.3 + Math.sin(ff.userData.phase * 2) * 0.3;
-      ff.material.transparent = true;
+  _createFireflies(count) {
+    const geo = new THREE.SphereGeometry(0.04, 5, 4);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xccffaa, transparent: true, opacity: 0.6,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    this._fireflyMesh = new THREE.InstancedMesh(geo, mat, count);
+    this._fireflyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this._fireflyMesh.frustumCulled = false;
+    this._fireflyDummy = new THREE.Object3D();
+    this._fireflyData = [];
+    for (let i = 0; i < count; i++) {
+      const x = randRange(-ARENA_RADIUS, ARENA_RADIUS);
+      const y = randRange(1, ARENA_HEIGHT - 2);
+      const z = randRange(-ARENA_RADIUS, ARENA_RADIUS);
+      this._fireflyData.push({
+        x, y, z, baseY: y,
+        phase: Math.random() * Math.PI * 2,
+        speed: randRange(0.3, 0.8),
+      });
     }
+    this.group.add(this._fireflyMesh);
+  }
+
+  _updateFireflies(dt) {
+    for (let i = 0; i < this._fireflyData.length; i++) {
+      const ff = this._fireflyData[i];
+      ff.phase += dt * ff.speed;
+      ff.y = ff.baseY + Math.sin(ff.phase) * 0.5;
+      ff.x += Math.sin(ff.phase * 1.3) * dt * 0.2;
+      ff.z += Math.cos(ff.phase * 0.7) * dt * 0.2;
+      const alpha = 0.3 + Math.sin(ff.phase * 2) * 0.3;
+      this._fireflyDummy.position.set(ff.x, ff.y, ff.z);
+      this._fireflyDummy.scale.setScalar(0.6 + alpha);
+      this._fireflyDummy.updateMatrix();
+      this._fireflyMesh.setMatrixAt(i, this._fireflyDummy.matrix);
+    }
+    this._fireflyMesh.instanceMatrix.needsUpdate = true;
   }
 
   _generateSpawnPoints() {
@@ -126,7 +155,7 @@ export class Greenhouse {
       const r = ARENA_RADIUS * 0.6;
       points.push(new THREE.Vector3(
         Math.cos(angle) * r,
-        randRange(3, 8),
+        randRange(5, 12),
         Math.sin(angle) * r,
       ));
     }

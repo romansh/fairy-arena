@@ -43,6 +43,9 @@ export class JuiceSystem {
 
     this._vignetteIntensity = 0;
     this._baseFOV = 65;
+    this._lastVignetteOp = '';
+    this._lastSpeedOp = '';
+    this._lastFlashOp = '';
   }
 
   update(dt) {
@@ -63,13 +66,21 @@ export class JuiceSystem {
       this._renderer.setShake(this._shakeOffset);
     }
 
-    // vignette decay
+    // vignette decay — skip DOM write when already at 0
     this._vignetteIntensity *= 0.93;
-    this._vignette.style.opacity = Math.min(1, this._vignetteIntensity).toFixed(3);
+    const vigOp = this._vignetteIntensity > 0.005 ? Math.min(1, this._vignetteIntensity).toFixed(3) : '0';
+    if (vigOp !== this._lastVignetteOp) {
+      this._vignette.style.opacity = vigOp;
+      this._lastVignetteOp = vigOp;
+    }
 
-    // speed lines based on chaos
+    // speed lines based on chaos — skip DOM write when unchanged
     const speedLineOpacity = clamp(this.chaosLevel - 0.4, 0, 0.3);
-    this._speedLines.style.opacity = speedLineOpacity.toFixed(3);
+    const slOp = speedLineOpacity > 0.005 ? speedLineOpacity.toFixed(3) : '0';
+    if (slOp !== this._lastSpeedOp) {
+      this._speedLines.style.opacity = slOp;
+      this._lastSpeedOp = slOp;
+    }
 
     // dynamic FOV based on chaos
     const fovBoost = this.chaosLevel * 8;
@@ -79,10 +90,14 @@ export class JuiceSystem {
     const bloom = lerp(BLOOM_INTENSITY_BASE, BLOOM_INTENSITY_CHAOS, this.chaosLevel);
     this._renderer.renderer.toneMappingExposure = 0.9 + bloom * 0.3;
 
-    // flash decay
+    // flash decay — skip DOM write when already at 0
     const flashOpacity = parseFloat(this._flash.style.opacity);
     if (flashOpacity > 0) {
-      this._flash.style.opacity = Math.max(0, flashOpacity - dt * 8).toFixed(3);
+      const newFlashOp = Math.max(0, flashOpacity - dt * 8).toFixed(3);
+      if (newFlashOp !== this._lastFlashOp) {
+        this._flash.style.opacity = newFlashOp;
+        this._lastFlashOp = newFlashOp;
+      }
     }
   }
 

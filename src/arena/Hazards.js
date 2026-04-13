@@ -8,11 +8,36 @@ export class Hazards {
     this._parent = parent;
     this._puddles = [];
     this._dewDrops = [];
+    this._hazardZones = [];
+  }
+
+  _applyToMaterials(object3d, callback) {
+    if (!object3d) return;
+
+    const apply = material => {
+      if (material) callback(material);
+    };
+
+    const applyNode = node => {
+      if (!node?.material) return false;
+      if (Array.isArray(node.material)) {
+        for (const material of node.material) apply(material);
+      } else {
+        apply(node.material);
+      }
+      return true;
+    };
+
+    if (applyNode(object3d)) return;
+
+    object3d.traverse(node => {
+      if (node.isMesh) applyNode(node);
+    });
   }
 
   createPuddles(count) {
     for (let i = 0; i < count; i++) {
-      const radius = randRange(1.5, 3.5);
+      const radius = randRange(2.4, 4.6);
       const mesh = createWaterMesh(radius);
       const p = pointInCircle(0, 0, ARENA_RADIUS - 5);
       mesh.position.set(p.x, 0.02, p.z);
@@ -27,6 +52,7 @@ export class Hazards {
 
       this._parent.add(mesh);
       this._puddles.push(puddle);
+      this._hazardZones.push(puddle);
     }
   }
 
@@ -34,13 +60,13 @@ export class Hazards {
     for (let i = 0; i < count; i++) {
       const mesh = createDewMesh();
       const p = pointInCircle(0, 0, ARENA_RADIUS - 3);
-      const y = randRange(0.5, 3);
+      const y = randRange(1.6, 5.5);
       mesh.position.set(p.x, y, p.z);
 
       const dew = {
         mesh,
         position: new THREE.Vector3(p.x, y, p.z),
-        radius: 0.3,
+        radius: 0.6,
         type: 'dew',
         damagePerSec: DEW_DAMAGE_PER_SEC,
         baseY: y,
@@ -49,13 +75,19 @@ export class Hazards {
 
       this._parent.add(mesh);
       this._dewDrops.push(dew);
+      this._hazardZones.push(dew);
     }
   }
 
   update(dt, time) {
     // animate water ripples
     for (const p of this._puddles) {
-      p.mesh.material.opacity = 0.4 + Math.sin(time * 2 + p.position.x) * 0.1;
+      const opacity = 0.58 + Math.sin(time * 2 + p.position.x) * 0.12;
+      this._applyToMaterials(p.mesh, material => {
+        material.transparent = true;
+        material.opacity = opacity;
+      });
+      p.mesh.rotation.y += dt * 0.25;
     }
 
     // animate dew drops (gentle bob)
@@ -93,24 +125,8 @@ export class Hazards {
     return { damage: totalDamage, inHazard };
   }
 
-  addRipple(position) {
-    // animate nearby puddles with a ripple effect
-    for (const p of this._puddles) {
-      const dx = position.x - p.position.x;
-      const dz = position.z - p.position.z;
-      const dist2d = Math.sqrt(dx * dx + dz * dz);
-      if (dist2d < p.radius + 5) {
-        // boost opacity briefly to simulate ripple
-        p.mesh.material.opacity = 0.8;
-      }
-    }
-  }
-
   getHazardZones() {
-    return [
-      ...this._puddles.map(p => ({ position: p.position, radius: p.radius, type: 'water' })),
-      ...this._dewDrops.map(d => ({ position: d.position, radius: d.radius, type: 'dew' })),
-    ];
+    return this._hazardZones;
   }
 
   addRipple(position) {
@@ -118,8 +134,12 @@ export class Hazards {
     for (const p of this._puddles) {
       const dx = position.x - p.position.x;
       const dz = position.z - p.position.z;
-      if (Math.sqrt(dx * dx + dz * dz) < p.radius + 2) {
-        p.mesh.material.opacity = 0.8;
+      if (Math.sqrt(dx * dx + dz * dz) < p.radius + 3) {
+        this._applyToMaterials(p.mesh, material => {
+          material.transparent = true;
+          material.opacity = 0.95;
+        });
+        if (p.mesh?.scale?.setScalar) p.mesh.scale.setScalar(1.08);
       }
     }
   }

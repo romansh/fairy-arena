@@ -6,6 +6,11 @@ import {
 } from '../constants.js';
 import { createFairyMesh } from '../utils/ProceduralModels.js';
 
+const _aimDefault = new THREE.Vector3(0, -0.2, -1).normalize();
+const _aimToTarget = new THREE.Vector3();
+const _aimForward = new THREE.Vector3();
+const _lookDir = new THREE.Vector3();
+
 export class Fairy extends Entity {
   constructor(color = COLOR_PLAYER) {
     super();
@@ -28,6 +33,8 @@ export class Fairy extends Entity {
 
     // aim assist (for intro flow)
     this.aimAssist = 0;
+    this.lookPitch = -0.12;
+    this.useVelocityFacing = true;
 
     // animation state
     this._wingTime = Math.random() * Math.PI * 2;
@@ -41,9 +48,22 @@ export class Fairy extends Entity {
   update(dt) {
     this.updateInvulnerability();
     this._updateMomentum(dt);
+    if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
+      this.facingYaw = Math.atan2(this.velocity.x, this.velocity.z);
+    }
     this._animateWings(dt);
     this._updateVisuals();
     this.syncMesh();
+  }
+
+  getLookDirection(target = _lookDir) {
+    const cosPitch = Math.cos(this.lookPitch);
+    target.set(
+      Math.sin(this.facingYaw) * cosPitch,
+      Math.sin(this.lookPitch),
+      Math.cos(this.facingYaw) * cosPitch,
+    );
+    return target.normalize();
   }
 
   _updateMomentum(dt) {
@@ -100,8 +120,7 @@ export class Fairy extends Entity {
 
   getAimDirection(targets) {
     if (targets.length === 0 || this.aimAssist <= 0) {
-      // default: forward + slightly down
-      return new THREE.Vector3(0, -0.2, -1).normalize();
+      return this.getLookDirection(_aimForward);
     }
 
     // find nearest alive target
@@ -116,14 +135,14 @@ export class Fairy extends Entity {
       }
     }
 
-    if (!nearest) return new THREE.Vector3(0, -0.2, -1).normalize();
+    if (!nearest) return this.getLookDirection(_aimForward);
 
-    const toTarget = new THREE.Vector3().subVectors(nearest.position, this.position).normalize();
-    const forward = new THREE.Vector3(0, -0.2, -1).normalize();
+    _aimToTarget.subVectors(nearest.position, this.position).normalize();
+    this.getLookDirection(_aimForward);
 
     // blend between forward and target based on aim assist
-    forward.lerp(toTarget, this.aimAssist);
-    return forward.normalize();
+    _aimForward.lerp(_aimToTarget, this.aimAssist);
+    return _aimForward.normalize();
   }
 
   _animateWings(dt) {
@@ -147,8 +166,10 @@ export class Fairy extends Entity {
 
     // body glow on invulnerability
     const glow = this.mesh.userData.glow;
-    if (glow) {
-      glow.intensity = this.isInvulnerable ? 1.5 : (0.4 + this.chargeLevel * 0.6);
+    if (glow?.material) {
+      glow.material.emissiveIntensity = this.isInvulnerable ? 1.6 : (0.45 + this.chargeLevel * 0.7);
+      const scale = this.isInvulnerable ? 1.4 : (1 + this.chargeLevel * 0.25);
+      glow.scale.setScalar(scale);
     }
 
     // invulnerability shimmer

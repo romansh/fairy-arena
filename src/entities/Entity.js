@@ -8,6 +8,7 @@ export class Entity {
     this.id = _nextId++;
     this.position = new THREE.Vector3();
     this.velocity = new THREE.Vector3();
+    this.facingYaw = 0;
     this.health = MAX_HEALTH;
     this.maxHealth = MAX_HEALTH;
     this.isDead = false;
@@ -60,6 +61,8 @@ export class Entity {
   syncMesh() {
     if (this.mesh) {
       this.mesh.position.copy(this.position);
+      this.mesh.rotation.order = 'YXZ';
+      this.mesh.rotation.y = this.facingYaw;
       // tilt based on velocity
       this.mesh.rotation.z = -this.velocity.x * 0.04;
       this.mesh.rotation.x = this.velocity.z * 0.04;
