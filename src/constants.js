@@ -1,28 +1,28 @@
 // === PHYSICS ===
-export const GRAVITY = -15;
-export const THRUST_FORCE = 26;
-export const AIR_RESISTANCE = 0.02;
-export const MAX_SPEED = 40;
-export const STALL_SPEED = 3;
+export const GRAVITY = -4;
+export const THRUST_FORCE = 12;
+export const AIR_RESISTANCE = 0.04;
+export const MAX_SPEED = 20;
+export const STALL_SPEED = 2;
 export const MOMENTUM_DECAY = 0.95;
-export const FORWARD_SPEED = 8;
+export const FORWARD_SPEED = 6;
 export const BOUNCE_FACTOR = 0.4;
 
 // === COMBAT ===
 export const MAX_HEALTH = 100;
-export const ROCKET_SPEED = 48;
-export const ROCKET_DIRECT_DAMAGE = 40;
-export const ROCKET_SPLASH_DAMAGE_MIN = 10;
-export const ROCKET_SPLASH_RADIUS = 3.8;
+export const ROCKET_SPEED = 24;
+export const ROCKET_DIRECT_DAMAGE = 26;
+export const ROCKET_SPLASH_DAMAGE_MIN = 6;
+export const ROCKET_SPLASH_RADIUS = 3.4;
 export const SELF_DAMAGE_MIN = 5;
 export const SELF_DAMAGE_MAX = 15;
 export const RECOIL_FORCE_MULTIPLIER = 0.8;
 export const ROCKET_LIFETIME = 5;
 
 // === MOMENTUM WEAPON ===
-export const MOMENTUM_FIRE_THRESHOLD = 12;
+export const MOMENTUM_FIRE_THRESHOLD = 8;
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 320;
+export const MOMENTUM_COOLDOWN = 220;
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
@@ -64,7 +64,7 @@ export const MULTIKILL_WINDOW = 3000;
 export const REPLAY_COOLDOWN = 5000;
 
 // === VISUAL / JUICE ===
-export const MAX_PARTICLES = 1000;
+export const MAX_PARTICLES = 700;
 export const SCREEN_SHAKE_DECAY = 0.9;
 export const CHAOS_ESCALATION_RATE = 0.15;
 export const CHAOS_DECAY_RATE = 0.008;
@@ -85,7 +85,7 @@ export const TARGET_FPS = 60;
 
 // === ENTITY SIZES ===
 export const FAIRY_RADIUS = 0.42;
-export const ROCKET_RADIUS = 0.2;
+export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
 // === COLORS ===

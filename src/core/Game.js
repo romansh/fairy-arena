@@ -171,6 +171,7 @@ export class Game {
     const physicsEntities = this._physicsEntities;
     let t0 = performance.now();
     this.physics.update(physicsEntities, dt);
+    this.physics.handleStaticCollisions(physicsEntities, this.arena);
     for (const f of this.allFairies) {
       if (!f.isDead) f.update(dt);
     }
@@ -194,8 +195,11 @@ export class Game {
       if (!r.hasExploded) {
         r.trailCooldown = (r.trailCooldown ?? 0) - dt;
         if (r.trailCooldown <= 0) {
-          this.particles.emit('rocketTrail', r.position, { count: 2 + Math.min(2, Math.round(r.power)) });
-          r.trailCooldown = 0.045;
+          this.particles.emit('rocketTrail', r.position, {
+            count: 1,
+            direction: r.velocity.clone().normalize().multiplyScalar(-0.2),
+          });
+          r.trailCooldown = 0.08;
           trailBursts++;
         }
       }
@@ -227,6 +231,7 @@ export class Game {
           this.audio.play('water', 0.3);
           this.particles.emit('waterSplash', f.position);
         }
+        this._playLowHealthPain(f, actual);
         if (f.isDead) {
           this._onFairyDeath(f, null);
         }
@@ -329,30 +334,31 @@ export class Game {
 
     if (this.input.isPointerLocked || this.input.anyClickEver) {
       this.player.facingYaw -= lookDelta.x * this._lookSensitivity;
-      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity, -0.75, 0.5);
+      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity * 1.28, -0.95, 0.62);
     }
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
-    _playerMoveDir.y = clamp(_playerMoveDir.y, -0.15, 0.65);
+    _playerMoveDir.y = clamp(_playerMoveDir.y * 1.7, -1.05, 0.95);
     _playerMoveDir.normalize();
 
     if (this.input.wasClicked) {
       this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.52);
-      this.player.velocity.y += THRUST_FORCE * 0.1;
+      this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * 0.28;
       this.audio.play('thrust', 0.3);
 
       // boost momentum on click (player input contributes to momentum)
-      this.player.momentum += 4;
+      this.player.momentum += 6;
       this._holdThrustCooldown = 0.08;
     }
 
     if (this.input.isPressed && this.input.getHoldDuration() > 90 && this._holdThrustCooldown <= 0) {
-      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.18);
-      this.player.velocity.y += THRUST_FORCE * 0.05;
-      this.player.momentum += 1.2;
+      this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * 0.24);
+      this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * 0.2;
+      // continuously holding down helps charge weapon
+      this.player.momentum += 8 * dt;
       this.audio.play('thrust', 0.12);
-      this._holdThrustCooldown = 0.12;
+      this._holdThrustCooldown = 0.09;
     }
 
     // rapid clicks = maintain altitude (flappy-like)
@@ -360,12 +366,12 @@ export class Game {
       this.player.momentum += 1 * dt;
     }
 
-    if (!this.input.isPressed && this.player.position.y > 1.5 && this.player.speed < STALL_SPEED + 1) {
+    if (!this.input.isPressed && _playerLookDir.y > -0.12 && this.player.position.y > 1.5 && this.player.speed < STALL_SPEED + 1) {
       this.player.velocity.y += THRUST_FORCE * dt * 0.12;
     }
 
     // slight forward drift in the viewed direction to keep third-person flight readable
-    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * 0.22);
+    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * (0.12 + Math.max(0, 0.08 - Math.abs(_playerMoveDir.y) * 0.04)));
   }
 
   _spawnPlayer() {
@@ -418,10 +424,12 @@ export class Game {
       this.audio.play('hit', 0.6);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      this._playLowHealthPain(hit.entity, hit.damage);
     }
     for (const hit of results.splashHits) {
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'splash', this.renderer.camera);
       if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      this._playLowHealthPain(hit.entity, hit.damage);
     }
     if (results.selfDamage > 0 && rocket.owner === this.player) {
       this.hud.showDamageNumber(this.player.position, results.selfDamage, 'self', this.renderer.camera);
@@ -512,5 +520,15 @@ export class Game {
       if (kills >= 5) bot.difficulty = 'hard';
       else if (kills >= 2) bot.difficulty = 'medium';
     }
+  }
+
+  _playLowHealthPain(entity, damage) {
+    if (!entity || damage <= 0 || entity.isDead) return;
+    if (entity.health > entity.maxHealth * 0.28) return;
+    const now = performance.now();
+    entity._painAudioCooldown = entity._painAudioCooldown ?? 0;
+    if (now < entity._painAudioCooldown) return;
+    this.audio.play('pain', entity === this.player ? 0.34 : 0.2);
+    entity._painAudioCooldown = now + 550;
   }
 }

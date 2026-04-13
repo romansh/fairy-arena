@@ -22,7 +22,7 @@ export class Rocket extends Entity {
     this.hasExploded = false;
 
     this.mesh = createRocketMesh();
-    this.mesh.scale.setScalar(1 + power * 0.18);
+    this.mesh.scale.setScalar(0.7 + power * 0.06);
     this.mesh.lookAt(this.position.clone().add(this.direction));
     this.mesh.userData.entity = this;
   }

@@ -1,6 +1,8 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 
 const MODEL_URLS = {
   fairy: '/models/fairy.glb',
@@ -45,14 +47,24 @@ function applyShadowProfile(key, root) {
 
 function attachRuntimeHandles(key, root) {
   if (key === 'fairy') {
-    root.userData.wings = [
-      root.getObjectByName('fairyWingL'),
-      root.getObjectByName('fairyWingR'),
-    ].filter(Boolean);
+    const wingL = root.getObjectByName('fairyWingL');
+    const wingR = root.getObjectByName('fairyWingR');
+    if (wingL) {
+      wingL.userData.baseRotZ = 0.42;
+      wingL.userData.baseRotX = 0.16;
+    }
+    if (wingR) {
+      wingR.userData.baseRotZ = -0.42;
+      wingR.userData.baseRotX = 0.16;
+    }
+    root.userData.wings = [wingL, wingR].filter(Boolean);
     root.userData.bodyMat = root.getObjectByName('fairyTorso')?.material ?? null;
-    root.userData.wingMat = root.getObjectByName('fairyWingL')?.material ?? null;
+    root.userData.wingMat = root.getObjectByName('fairyWingLMesh')?.material ?? root.getObjectByName('fairyWingL')?.children?.[0]?.material ?? null;
     root.userData.star = root.getObjectByName('fairyStar') ?? null;
     root.userData.glow = root.getObjectByName('fairyGlow') ?? null;
+    root.userData.launcher = root.getObjectByName('fairyLauncher') ?? null;
+    root.userData.launcherBarrel = root.getObjectByName('fairyLauncherBarrel') ?? null;
+    root.userData.groundOffsetY = root.userData.groundOffsetY ?? 0;
   }
 
   if (key === 'rocket') {

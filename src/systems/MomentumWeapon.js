@@ -22,10 +22,10 @@ export class MomentumWeapon {
           if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
         }
         const dir = fairy.getAimDirection(_tmpTargets);
-        const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.5);
+        const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.15);
 
         // offset spawn slightly ahead
-        _spawnPos.copy(fairy.position).addScaledVector(dir, 0.95);
+        _spawnPos.copy(fairy.position).addScaledVector(dir, 1.15);
         const rocket = new Rocket(fairy, _spawnPos, dir, power);
 
         fairy.onFire();
@@ -67,7 +67,7 @@ export class MomentumWeapon {
         if (e.isDead || e === r.owner || e.type === 'rocket') continue;
 
         const dist = r.position.distanceTo(e.position);
-        if (dist < e.radius + r.radius) {
+        if (dist < e.radius + r.radius + 0.18) {
           r.explode();
           exploded.push(r);
           break;

@@ -37,7 +37,7 @@ export class Greenhouse {
     this.flowers.create(FLOWER_COUNT);
 
     // fewer, larger plants so the floor still reads well without dense clutter
-    this._createGrass(28);
+    this._createGrass(3);
 
     // hazards
     this.hazards.createPuddles(WATER_PUDDLE_COUNT);
@@ -104,6 +104,11 @@ export class Greenhouse {
       patch.position.set(p.x, 0.02, p.z);
       patch.rotation.y = randRange(0, Math.PI * 2);
       patch.scale.setScalar(s);
+      
+      // Tag it as an obstacle for physics
+      patch.userData.isObstacle = true;
+      patch.userData.radius = 1.9 * (s / 4); // Appropriate trunk scale
+      
       this.group.add(patch);
     }
   }

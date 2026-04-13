@@ -121,11 +121,11 @@ export class ParticleSystem {
 
 const PARTICLE_PRESETS = {
   rocketTrail: {
-    count: 3, color: 0xffcc66, speed: 1.1, life: 0.5, size: 0.2,
-    spread: 0.18, gravity: -0.3, drag: 0.94, upward: 0.3,
+    count: 1, color: 0xc7c3bc, speed: 0.18, life: 0.45, size: 0.18,
+    spread: 0.02, gravity: 0.08, drag: 0.96, upward: 0.03,
   },
   explosion: {
-    count: 30, color: 0xffaa33, speed: 9, life: 0.7, size: 0.3,
+    count: 18, color: 0xffaa33, speed: 8, life: 0.6, size: 0.24,
     spread: 0.35, gravity: -4.5, drag: 0.92, upward: 2.5,
   },
   wingTrail: {
@@ -149,7 +149,7 @@ const PARTICLE_PRESETS = {
     spread: 0.2, gravity: -2, drag: 0.96, upward: 1,
   },
   deathPoof: {
-    count: 22, color: 0xffffff, speed: 3.5, life: 0.85, size: 0.18,
+    count: 14, color: 0xffffff, speed: 3.1, life: 0.7, size: 0.16,
     spread: 0.3, gravity: -1, drag: 0.94, upward: 2,
   },
   spawnShimmer: {
@@ -157,7 +157,7 @@ const PARTICLE_PRESETS = {
     spread: 0.5, gravity: 0.5, drag: 0.97, upward: 1,
   },
   killFlash: {
-    count: 45, color: 0xffff44, speed: 11, life: 0.45, size: 0.3,
+    count: 24, color: 0xffff44, speed: 9, life: 0.35, size: 0.24,
     spread: 0.12, gravity: -3, drag: 0.90, upward: 0,
   },
 };

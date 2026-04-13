@@ -39,6 +39,7 @@ export class Fairy extends Entity {
     // animation state
     this._wingTime = Math.random() * Math.PI * 2;
     this._isStalling = false;
+    this._fireVisual = 0;
 
     // create mesh
     this.mesh = createFairyMesh(color);
@@ -48,6 +49,7 @@ export class Fairy extends Entity {
   update(dt) {
     this.updateInvulnerability();
     this._updateMomentum(dt);
+    this._fireVisual = Math.max(0, this._fireVisual - dt * 5.5);
     if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
       this.facingYaw = Math.atan2(this.velocity.x, this.velocity.z);
     }
@@ -67,22 +69,19 @@ export class Fairy extends Entity {
   }
 
   _updateMomentum(dt) {
-    // momentum builds from speed + acceleration changes
-    const speed = this.speed;
-    const accelMag = this.velocity.length(); // approximate
+    const planarSpeed = Math.sqrt(this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z);
+    const verticalSpeed = Math.abs(this.velocity.y);
+    const glideBonus = planarSpeed > STALL_SPEED ? 1.4 : 0;
+    const addMomentum = dt * (planarSpeed * 2.4 + verticalSpeed * 1.3 + glideBonus);
 
-    // momentum based on flying skill: speed + directional changes
-    const speedContrib = speed * 0.5;
-    const addMomentum = speedContrib * dt * 2;
-
+    this.momentum = Math.max(0, this.momentum - dt * 1.2);
     this.momentum += addMomentum;
-    this.momentum *= MOMENTUM_DECAY;
 
     // charge level for visual display (0-1)
     this.chargeLevel = Math.min(this.momentum / MOMENTUM_FIRE_THRESHOLD, 1);
 
     // stall detection
-    this._isStalling = speed < STALL_SPEED && this.position.y > 1;
+    this._isStalling = this.speed < STALL_SPEED && this.position.y > 1;
   }
 
   canFire() {
@@ -95,6 +94,7 @@ export class Fairy extends Entity {
   onFire() {
     this.momentum *= 0.2; // spend most momentum
     this.lastFireTime = performance.now();
+    this._fireVisual = 1;
   }
 
   onKill() {
@@ -119,7 +119,8 @@ export class Fairy extends Entity {
   }
 
   getAimDirection(targets) {
-    if (targets.length === 0 || this.aimAssist <= 0) {
+    const assist = Math.max(this.aimAssist, this.type === 'fairy' ? 0.32 : 0);
+    if (targets.length === 0 || assist <= 0) {
       return this.getLookDirection(_aimForward);
     }
 
@@ -141,17 +142,23 @@ export class Fairy extends Entity {
     this.getLookDirection(_aimForward);
 
     // blend between forward and target based on aim assist
-    _aimForward.lerp(_aimToTarget, this.aimAssist);
+    _aimForward.lerp(_aimToTarget, assist);
     return _aimForward.normalize();
   }
 
   _animateWings(dt) {
-    this._wingTime += dt * (this._isStalling ? 20 : 12);
+    const upwardBoost = Math.max(0, this.velocity.y) * 0.32;
+    const downwardDrag = Math.max(0, -this.velocity.y) * 0.12;
+    const flapRate = 2.4 + upwardBoost + (this._isStalling ? 0.9 : 0) - downwardDrag;
+    this._wingTime += dt * Math.max(1.8, flapRate);
     const wings = this.mesh?.userData.wings;
     if (!wings) return;
-    const flutter = Math.sin(this._wingTime) * 0.4;
+    const flutter = Math.sin(this._wingTime) * 0.42;
+    const lift = Math.cos(this._wingTime * 0.5) * 0.08;
     wings[0].rotation.z = wings[0].userData.baseRotZ + flutter;
     wings[1].rotation.z = wings[1].userData.baseRotZ - flutter;
+    wings[0].rotation.x = wings[0].userData.baseRotX + lift;
+    wings[1].rotation.x = wings[1].userData.baseRotX + lift;
   }
 
   _updateVisuals() {
@@ -160,16 +167,41 @@ export class Fairy extends Entity {
     // wing glow based on charge
     const wingMat = this.mesh.userData.wingMat;
     if (wingMat) {
-      wingMat.emissiveIntensity = 0.3 + this.chargeLevel * 0.7;
-      wingMat.opacity = 0.35 + this.chargeLevel * 0.3;
+      wingMat.emissiveIntensity = 0.06 + this.chargeLevel * 0.18;
+      wingMat.opacity = 0.82;
     }
 
     // body glow on invulnerability
     const glow = this.mesh.userData.glow;
     if (glow?.material) {
-      glow.material.emissiveIntensity = this.isInvulnerable ? 1.6 : (0.45 + this.chargeLevel * 0.7);
-      const scale = this.isInvulnerable ? 1.4 : (1 + this.chargeLevel * 0.25);
+      glow.material.emissiveIntensity = this.isInvulnerable ? 1.3 : (0.18 + this.chargeLevel * 0.22 + this._fireVisual * 0.35);
+      const scale = this.isInvulnerable ? 1.28 : (0.9 + this.chargeLevel * 0.12 + this._fireVisual * 0.08);
       glow.scale.setScalar(scale);
+    }
+
+    const launcher = this.mesh.userData.launcher;
+    const launcherBarrel = this.mesh.userData.launcherBarrel;
+    const star = this.mesh.userData.star;
+    if (launcher) {
+      launcher.scale.set(
+        1 + this.chargeLevel * 0.08 - this._fireVisual * 0.04,
+        1 + this.chargeLevel * 0.08 - this._fireVisual * 0.04,
+        1 + this.chargeLevel * 0.12 + this._fireVisual * 0.08,
+      );
+    }
+    if (launcherBarrel) {
+      launcherBarrel.scale.set(
+        1 + this.chargeLevel * 0.45 - this._fireVisual * 0.35,
+        1 + this.chargeLevel * 0.45 - this._fireVisual * 0.35,
+        1 + this.chargeLevel * 0.12 + this._fireVisual * 0.18,
+      );
+    }
+    if (star) {
+      const starScale = 0.8 + this.chargeLevel * 0.8 + this._fireVisual * 1.25;
+      star.scale.setScalar(starScale);
+      if (star.material) {
+        star.material.emissiveIntensity = 0.5 + this.chargeLevel * 0.6 + this._fireVisual * 1.1;
+      }
     }
 
     // invulnerability shimmer

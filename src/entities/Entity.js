@@ -61,11 +61,12 @@ export class Entity {
   syncMesh() {
     if (this.mesh) {
       this.mesh.position.copy(this.position);
+      this.mesh.position.y += this.mesh.userData.groundOffsetY ?? 0;
       this.mesh.rotation.order = 'YXZ';
       this.mesh.rotation.y = this.facingYaw;
       // tilt based on velocity
-      this.mesh.rotation.z = -this.velocity.x * 0.04;
-      this.mesh.rotation.x = this.velocity.z * 0.04;
+      this.mesh.rotation.z = -this.velocity.x * 0.016;
+      this.mesh.rotation.x = this.velocity.z * 0.016;
     }
   }
 

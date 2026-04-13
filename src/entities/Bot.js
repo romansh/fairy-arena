@@ -63,16 +63,18 @@ export class Bot extends Fairy {
     }
 
     // Priority 3: Attack nearest enemy
-    const enemies = (entities || []).filter(e => e !== this && !e.isDead && e.type !== 'rocket');
-    if (enemies.length > 0 && this.health > 30) {
+    if (entities && this.health > 30) {
       let nearest = null, nearestDist = Infinity;
-      for (const e of enemies) {
+      for (const e of entities) {
+        if (e === this || e.isDead || e.type === 'rocket') continue;
         const d = dist(this.position, e.position);
         if (d < nearestDist) { nearestDist = d; nearest = e; }
       }
-      this.targetEntity = nearest;
-      this.aiState = 'attack';
-      return;
+      if (nearest) {
+        this.targetEntity = nearest;
+        this.aiState = 'attack';
+        return;
+      }
     }
 
     // Default: roam
@@ -144,7 +146,7 @@ export class Bot extends Fairy {
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
 
-    this.momentum += 10 * dt + 0.7;
+    this.momentum += 7 * dt;
 
     this._doThrust(dt);
   }

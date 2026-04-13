@@ -12,6 +12,64 @@ export class Physics {
       this.applyAirResistance(e, dt);
       this.clampSpeed(e);
       e.position.add(_tmpV.copy(e.velocity).multiplyScalar(dt));
+    }
+  }
+
+  handleStaticCollisions(entities, greenhouse) {
+    if (!greenhouse) return;
+    
+    // Trees (grass patches)
+    const obstacles = greenhouse.group.children.filter(c => c.userData.isObstacle);
+    
+    // Flowers
+    const flowers = greenhouse.flowers ? greenhouse.flowers.getFlowers() : [];
+    
+    for (const e of entities) {
+      if (e.isDead) continue;
+      
+      // Flowers: block stems and broad leaf/flower heads so entities don't pass through them.
+      for (const f of flowers) {
+        if (!f.mesh) continue;
+        const dx = e.position.x - f.mesh.position.x;
+        const dz = e.position.z - f.mesh.position.z;
+        const distSq = dx * dx + dz * dz;
+        const canopyHeight = f.collisionTop ?? (f.height + 0.5);
+        const trunkRadius = f.collisionBaseRadius ?? 0.5;
+        const canopyRadius = f.collisionRadius ?? trunkRadius;
+        const collisionRadius = e.position.y < canopyHeight * 0.58 ? trunkRadius : canopyRadius;
+        const minDist = e.radius + collisionRadius;
+        
+        if (e.position.y < canopyHeight + e.radius * 0.45 && distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 0) {
+            const overlap = minDist - dist;
+            e.position.x += (dx / dist) * overlap;
+            e.position.z += (dz / dist) * overlap;
+          } else {
+            e.position.x += minDist;
+          }
+        }
+      }
+      
+      // Other obstacles (trees)
+      for (const p of obstacles) {
+        const dx = e.position.x - p.position.x;
+        const dz = e.position.z - p.position.z;
+        const distSq = dx * dx + dz * dz;
+        const trunkRadius = p.userData.radius || 1.0;
+        const minDist = e.radius + trunkRadius;
+        
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq);
+          if (dist > 0) {
+            const overlap = minDist - dist;
+            e.position.x += (dx / dist) * overlap;
+            e.position.z += (dz / dist) * overlap;
+          }
+        }
+      }
+      
+      // Enforce bounds after all static collision resolutions
       this.enforceBounds(e);
     }
   }
@@ -21,7 +79,7 @@ export class Physics {
   }
 
   applyAirResistance(entity, dt) {
-    entity.velocity.multiplyScalar(1 - AIR_RESISTANCE);
+    entity.velocity.multiplyScalar(Math.pow(1 - AIR_RESISTANCE, dt * 60));
   }
 
   clampSpeed(entity) {
@@ -50,9 +108,10 @@ export class Physics {
 
   enforceBounds(entity) {
     // ground
-    if (entity.position.y < entity.radius) {
-      entity.position.y = entity.radius;
-      entity.velocity.y = Math.abs(entity.velocity.y) * BOUNCE_FACTOR;
+    const MIN_Y = entity.radius + 0.22;
+    if (entity.position.y < MIN_Y) {
+      entity.position.y = MIN_Y;
+      entity.velocity.y = Math.max(0, entity.velocity.y) * 0.12;
     }
 
     // ceiling
@@ -63,8 +122,8 @@ export class Physics {
 
     // arena cylinder boundary
     const distFromCenter = Math.sqrt(entity.position.x * entity.position.x + entity.position.z * entity.position.z);
-    if (distFromCenter > ARENA_RADIUS - 1) {
-      const pushBack = (ARENA_RADIUS - 1) / distFromCenter;
+    if (distFromCenter > ARENA_RADIUS - 1.5) {
+      const pushBack = (ARENA_RADIUS - 1.5) / distFromCenter;
       entity.position.x *= pushBack;
       entity.position.z *= pushBack;
 

@@ -36,6 +36,7 @@ export class Audio {
     this._buffers.explosion = this._makeExplosion();
     this._buffers.hit = this._makeImpact(0.1, 800);
     this._buffers.damage = this._makeImpact(0.15, 300);
+    this._buffers.pain = this._makePain();
     this._buffers.water = this._makeSizzle();
     this._buffers.nectar = this._makeChime();
     this._buffers.stall = this._makeStallBeep();
@@ -135,6 +136,18 @@ export class Audio {
       for (let i = 0; i < len; i++) {
         const t = i / len;
         d[i] = Math.sin(2 * Math.PI * freq * i / sr) * (1 - t) * 0.5;
+      }
+    });
+  }
+
+  _makePain() {
+    return this._createBuffer(0.22, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const tone = Math.sin(2 * Math.PI * (420 - t * 130) * i / sr) * 0.28;
+        const overtone = Math.sin(2 * Math.PI * (760 - t * 200) * i / sr) * 0.12;
+        const rasp = (Math.random() * 2 - 1) * 0.06 * (1 - t);
+        d[i] = (tone + overtone + rasp) * Math.exp(-t * 3.8);
       }
     });
   }

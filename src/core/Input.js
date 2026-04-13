@@ -90,8 +90,15 @@ export class Input {
 
   getClickRate() {
     const now = performance.now();
-    const recent = this._clickTimes.filter(t => now - t < 2000);
-    return recent.length / 2; // clicks per second
+    let count = 0;
+    for (let i = this._clickTimes.length - 1; i >= 0; i--) {
+      if (now - this._clickTimes[i] < 2000) count++;
+      else break;
+    }
+    if (this._clickTimes.length > 50) {
+      this._clickTimes = this._clickTimes.slice(-count);
+    }
+    return count / 2; // clicks per second
   }
 
   onFirstInteraction(callback) {

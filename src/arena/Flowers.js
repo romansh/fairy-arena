@@ -39,6 +39,9 @@ export class Flowers {
         rechargeTimer: 0,
         healRadius: NECTAR_HEAL_RADIUS,
         height,
+        collisionBaseRadius: 0.45 * scale,
+        collisionRadius: (type === 'daisy' ? 1.35 : type === 'poppy' ? 1.2 : 0.9) * scale,
+        collisionTop: height * scale + (type === 'lavender' ? 0.9 : 0.5),
         shakeAmount: 0,
       };
 

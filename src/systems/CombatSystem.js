@@ -24,11 +24,11 @@ export class CombatSystem {
       if (damage <= 0) continue;
 
       const isSelf = e === rocket.owner;
-      const isDirect = distance < e.radius * 2;
+      const isDirect = distance < e.radius + rocket.radius + 0.22;
 
       if (isSelf) {
         // self damage is reduced
-        const selfDmg = Math.min(SELF_DAMAGE_MAX, Math.max(SELF_DAMAGE_MIN, damage * 0.3));
+        const selfDmg = Math.min(SELF_DAMAGE_MAX, Math.max(SELF_DAMAGE_MIN, damage * 0.22));
         const actual = e.takeDamage(selfDmg, rocket.owner);
         results.selfDamage = actual;
         // check self-kill
@@ -37,7 +37,7 @@ export class CombatSystem {
           if (e.onDeath) e.onDeath();
         }
       } else {
-        const actual = e.takeDamage(damage, rocket.owner);
+        const actual = e.takeDamage(isDirect ? damage : damage * 0.9, rocket.owner);
         if (isDirect) {
           results.directHits.push({ entity: e, damage: actual });
         } else {
@@ -55,7 +55,7 @@ export class CombatSystem {
       // push entities away from explosion
       if (!e.isDead) {
         _pushDir.subVectors(e.position, pos).normalize();
-        const pushForce = (1 - distance / ROCKET_SPLASH_RADIUS) * rocket.power * 8;
+        const pushForce = (1 - distance / ROCKET_SPLASH_RADIUS) * rocket.power * 6.5;
         e.velocity.addScaledVector(_pushDir, pushForce);
       }
     }
