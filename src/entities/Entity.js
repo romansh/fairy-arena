@@ -17,16 +17,35 @@ export class Entity {
     this.radius = FAIRY_RADIUS;
     this.mesh = null;
     this.type = 'entity';
+    this.gameState = 'active'; // 'active', 'stunned', 'tethered'
     this.knockbackTimer = 0;
+    this.leader = null;
+    this.tail = [];
+    this.colorPulseTime = 0;
   }
 
   takeDamage(amount, source = null) {
-    if (this.isDead || this.isInvulnerable) return 0;
+    if (this.isDead || this.isInvulnerable || this.gameState !== 'active') return 0;
     const actual = Math.min(this.health, amount);
     this.health -= actual;
+    
     if (this.health <= 0) {
       this.health = 0;
       this.isDead = true;
+      if (this.type === 'bot' || this.type === 'fairy') {
+        // Instead of immediate death, become stunned (unless it's the player, but let's just make bots stun)
+        if (this.type !== 'player' && source && source.type === 'fairy') { // if killed by player or generally 
+          this.isDead = false;
+          this.gameState = 'stunned';
+          this.health = this.maxHealth * 0.5; // restore some health so it doesn't instantly die to splash
+          this.momentum = 0;
+          this.velocity.y += 4.0; // slight pop-up
+          
+          if (this.mesh && this.mesh.userData.bodyMat) {
+            this.colorPulseTime = performance.now();
+          }
+        }
+      }
     }
     return actual;
   }
@@ -55,11 +74,27 @@ export class Entity {
     }
   }
 
+  updateStunVisuals(dt) {
+    if (this.gameState === 'stunned' && this.mesh && this.mesh.userData.bodyMat) {
+      const g = (Math.sin(performance.now() * 0.01) * 0.5 + 0.5) * 0.5;
+      this.mesh.userData.bodyMat.color.setRGB(g, g, g);
+      this.mesh.userData.bodyMat.emissive.setRGB(g*0.5, g*0.5, g*0.5);
+      this.lookPitch += dt * 4.0; // tumble
+    } else if (this.gameState === 'tethered' && this.mesh && this.mesh.userData.bodyMat) {
+      this.mesh.userData.bodyMat.color.setHex(0x00ffff);
+      this.mesh.userData.bodyMat.emissive.setHex(0x00aaff);
+      this.lookPitch = -0.5; // looking forward/down slightly
+    }
+  }
+
   respawn(pos) {
     this.position.copy(pos);
     this.velocity.set(0, 0, 0);
     this.health = this.maxHealth;
     this.isDead = false;
+    this.gameState = 'active';
+    this.leader = null;
+    this.tail = [];
     this._deathProcessed = false;
     this.setInvulnerable(SPAWN_PROTECTION_DURATION);
     if (this.mesh) this.mesh.visible = true;

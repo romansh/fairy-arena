@@ -49,6 +49,7 @@ export class Fairy extends Entity {
   update(dt) {
     this.updateInvulnerability();
     this.updateKnockback(dt);
+    this.updateStunVisuals(dt);
     this._updateMomentum(dt);
     this._fireVisual = Math.max(0, this._fireVisual - dt * 5.5);
     if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
@@ -90,7 +91,7 @@ export class Fairy extends Entity {
     if (this.activeRocket && !this.activeRocket.hasExploded) return false;
     return this.momentum >= MOMENTUM_FIRE_THRESHOLD &&
            now - this.lastFireTime >= MOMENTUM_COOLDOWN &&
-           !this.isDead;
+           !this.isDead && this.gameState === 'active';
   }
 
   onFire() {
