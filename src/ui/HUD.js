@@ -14,7 +14,7 @@ export class HUD {
     this._damageNumbers = [];
   }
 
-  update(player, camera) {
+  update(player, camera, cloud) {
     if (!player) return;
 
     // health bar
@@ -35,9 +35,10 @@ export class HUD {
     }
 
     // stats
-    this._statKills.textContent = player.kills;
-    this._statDeaths.textContent = player.deaths;
-    this._statStreak.textContent = player.killStreak;
+    if (cloud) {
+      if (cloud.health <= 0) this._statKills.textContent = 'DEAD';
+      else this._statKills.textContent = `${Math.round((cloud.health / cloud.maxHealth) * 100)} | ${cloud.tail.length}`;
+    }
 
     // update floating damage numbers
     this._updateDamageNumbers(camera);
