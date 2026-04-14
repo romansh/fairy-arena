@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER, HIT_EFFECT_RADIUS, FAIRY_RADIUS } from '../constants.js';
+import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER, HIT_EFFECT_RADIUS, FAIRY_RADIUS, LASER_DAMAGE, LASER_CLOUD_DAMAGE, LASER_PUSH_FORCE, LASER_SIDE_FORCE } from '../constants.js';
 
 const _pushDir = new THREE.Vector3();
 const _recoilDir = new THREE.Vector3();
+const _sideDir = new THREE.Vector3();
 
 export class CombatSystem {
   constructor(events) {
@@ -10,10 +11,18 @@ export class CombatSystem {
     this.recentExplosions = [];
   }
 
-  processRocketHit(rocket, entities) {
-    const results = { directHits: [], splashHits: [], selfDamage: 0, kills: [] };
+  processRocketHit(rocket, entities, cloud = null) {
+    const results = { directHits: [], splashHits: [], selfDamage: 0, kills: [], hitCloud: false };
     const pos = rocket.position;
     const effectRadius = Math.max(ROCKET_SPLASH_RADIUS, HIT_EFFECT_RADIUS);
+    
+    if (cloud && cloud.health > 0) {
+      const distance = pos.distanceTo(cloud.position);
+      if (distance < cloud.radius + effectRadius) {
+        cloud.takeHit(14, pos);
+        results.hitCloud = true;
+      }
+    }
 
     for (const e of entities) {
       if (e.isDead || e.type === 'rocket') continue;
@@ -102,5 +111,41 @@ export class CombatSystem {
   applyRecoil(entity, shotDirection, power) {
     _recoilDir.copy(shotDirection).negate().multiplyScalar(power * RECOIL_FORCE_MULTIPLIER);
     entity.velocity.add(_recoilDir);
+  }
+
+  processLaserHit(shot, entities, cloud = null) {
+    const results = { hits: [], kills: [], hitCloud: false, cloudDamage: 0 };
+
+    if (shot.hitCloud && cloud && cloud.health > 0) {
+      cloud.takeHit(LASER_CLOUD_DAMAGE, shot.endPoint);
+      results.hitCloud = true;
+      results.cloudDamage = LASER_CLOUD_DAMAGE;
+    }
+
+    const target = shot.hitEntity;
+    if (!target || target.isDead) return results;
+
+    const actual = target.takeDamage(LASER_DAMAGE, shot.owner);
+    results.hits.push({ entity: target, damage: actual });
+
+    if (!target.isDead) {
+      _pushDir.copy(shot.direction).multiplyScalar(LASER_PUSH_FORCE * shot.power);
+      _sideDir.set(-shot.direction.z, 0, shot.direction.x);
+      if (_sideDir.lengthSq() > 0.0001) {
+        _sideDir.normalize().multiplyScalar((shot.sideSign || 1) * LASER_SIDE_FORCE * shot.power);
+        _pushDir.add(_sideDir);
+      }
+      _pushDir.y += 4.2 * shot.power;
+      target.velocity.add(_pushDir);
+      target.knockbackTimer = Math.max(target.knockbackTimer || 0, 0.45);
+    }
+
+    if (target.isDead) {
+      results.kills.push({ victim: target, killer: shot.owner });
+      if (shot.owner?.onKill) shot.owner.onKill();
+      if (target.onDeath) target.onDeath();
+    }
+
+    return results;
   }
 }

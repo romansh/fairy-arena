@@ -180,4 +180,8 @@ const PARTICLE_PRESETS = {
     count: 24, color: 0xffff44, speed: 9, life: 0.35, size: 0.24,
     spread: 0.12, gravity: -3, drag: 0.90, upward: 0,
   },
+  laserImpact: {
+    count: 10, color: 0x88eeff, speed: 4.4, life: 0.22, size: 0.14,
+    spread: 0.08, gravity: -0.5, drag: 0.9, upward: 0.2,
+  },
 };
