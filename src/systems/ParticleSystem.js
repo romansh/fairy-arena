@@ -10,7 +10,7 @@ export class ParticleSystem {
     this._maxParticles = MAX_PARTICLES;
 
     // GPU particle mesh using instanced mesh
-    const geo = new THREE.PlaneGeometry(0.1, 0.1);
+    const geo = new THREE.SphereGeometry(0.11, 6, 5);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff, transparent: true, opacity: 0.8,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
@@ -30,31 +30,39 @@ export class ParticleSystem {
     const presets = PARTICLE_PRESETS[type];
     if (!presets) return;
 
-    const count = Math.min(config.count || presets.count, this._maxParticles - this._particles.length);
+    const count = Math.min(config.count ?? presets.count, this._maxParticles - this._particles.length);
+    const speed = config.speed ?? presets.speed ?? 2;
+    const life = config.life ?? presets.life ?? 1;
+    const size = config.size ?? presets.size ?? 0.1;
+    const spread = config.spread ?? presets.spread ?? 0.3;
+    const gravity = config.gravity ?? presets.gravity ?? 0;
+    const drag = config.drag ?? presets.drag ?? 0.98;
+    const upward = config.upward ?? presets.upward ?? 0;
+    _tmpColor.set(config.color ?? presets.color ?? 0xffffff);
 
     for (let i = 0; i < count; i++) {
       const p = {
-        x: position.x + (Math.random() - 0.5) * (presets.spread || 0.3),
-        y: position.y + (Math.random() - 0.5) * (presets.spread || 0.3),
-        z: position.z + (Math.random() - 0.5) * (presets.spread || 0.3),
-        vx: (Math.random() - 0.5) * (presets.speed || 2),
-        vy: (Math.random() - 0.5) * (presets.speed || 2) + (presets.upward || 0),
-        vz: (Math.random() - 0.5) * (presets.speed || 2),
-        life: presets.life || 1,
-        maxLife: presets.life || 1,
-        size: (presets.size || 0.1) * (0.8 + Math.random() * 0.4),
-        r: ((presets.color >> 16) & 255) / 255,
-        g: ((presets.color >> 8) & 255) / 255,
-        b: (presets.color & 255) / 255,
-        gravity: presets.gravity || 0,
-        drag: presets.drag || 0.98,
+        x: position.x + (Math.random() - 0.5) * spread,
+        y: position.y + (Math.random() - 0.5) * spread,
+        z: position.z + (Math.random() - 0.5) * spread,
+        vx: (Math.random() - 0.5) * speed,
+        vy: (Math.random() - 0.5) * speed + upward,
+        vz: (Math.random() - 0.5) * speed,
+        life,
+        maxLife: life,
+        size: size * (config.scale ?? 1) * (0.8 + Math.random() * 0.4),
+        r: _tmpColor.r,
+        g: _tmpColor.g,
+        b: _tmpColor.b,
+        gravity,
+        drag,
       };
 
       // direction override
       if (config.direction) {
-        p.vx = config.direction.x * (presets.speed || 2) + (Math.random() - 0.5) * 0.5;
-        p.vy = config.direction.y * (presets.speed || 2) + (Math.random() - 0.5) * 0.5;
-        p.vz = config.direction.z * (presets.speed || 2) + (Math.random() - 0.5) * 0.5;
+        p.vx = config.direction.x * speed + (Math.random() - 0.5) * 0.35;
+        p.vy = config.direction.y * speed + (Math.random() - 0.5) * 0.35;
+        p.vz = config.direction.z * speed + (Math.random() - 0.5) * 0.35;
       }
 
       this._particles.push(p);
@@ -121,12 +129,16 @@ export class ParticleSystem {
 
 const PARTICLE_PRESETS = {
   rocketTrail: {
-    count: 1, color: 0xc7c3bc, speed: 0.18, life: 0.45, size: 0.18,
-    spread: 0.02, gravity: 0.08, drag: 0.96, upward: 0.03,
+    count: 3, color: 0x8d8b88, speed: 0.26, life: 1.05, size: 0.34,
+    spread: 0.14, gravity: 0.02, drag: 0.985, upward: 0.1,
+  },
+  rocketFire: {
+    count: 3, color: 0xffa326, speed: 1.3, life: 0.28, size: 0.36,
+    spread: 0.09, gravity: -0.1, drag: 0.9, upward: 0.08,
   },
   explosion: {
-    count: 18, color: 0xffaa33, speed: 8, life: 0.6, size: 0.24,
-    spread: 0.35, gravity: -4.5, drag: 0.92, upward: 2.5,
+    count: 28, color: 0xffaa33, speed: 8.8, life: 0.8, size: 0.32,
+    spread: 0.42, gravity: -4.8, drag: 0.92, upward: 2.8,
   },
   wingTrail: {
     count: 2, color: 0xff88cc, speed: 0.3, life: 0.55, size: 0.08,
@@ -151,6 +163,14 @@ const PARTICLE_PRESETS = {
   deathPoof: {
     count: 14, color: 0xffffff, speed: 3.1, life: 0.7, size: 0.16,
     spread: 0.3, gravity: -1, drag: 0.94, upward: 2,
+  },
+  deathShard: {
+    count: 18, color: 0xffe0f3, speed: 5.6, life: 0.8, size: 0.18,
+    spread: 0.22, gravity: -6.4, drag: 0.92, upward: 2.6,
+  },
+  deathCloud: {
+    count: 16, color: 0xf7f0ff, speed: 1.8, life: 0.85, size: 0.34,
+    spread: 0.42, gravity: 0.5, drag: 0.97, upward: 0.35,
   },
   spawnShimmer: {
     count: 5, color: 0xffffaa, speed: 1, life: 0.55, size: 0.08,

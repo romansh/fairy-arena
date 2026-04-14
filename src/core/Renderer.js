@@ -1,6 +1,39 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 
+export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
+  const forward = reusable.forward ?? new THREE.Vector3();
+  const side = reusable.side ?? new THREE.Vector3();
+  const desiredPos = reusable.desiredPos ?? new THREE.Vector3();
+  const lookAt = reusable.lookAt ?? new THREE.Vector3();
+  const lookDir = reusable.lookDir ?? new THREE.Vector3();
+  const up = reusable.up ?? new THREE.Vector3(0, 1, 0);
+
+  if (typeof target.getLookDirection === 'function') {
+    target.getLookDirection(forward).setY(0);
+    if (forward.lengthSq() < 0.001) forward.set(0, 0, 1);
+    forward.normalize();
+  } else if (target.velocity.lengthSq() > 0.4) {
+    forward.copy(target.velocity).setY(0).normalize();
+  } else {
+    forward.set(0, 0, 1);
+  }
+
+  side.crossVectors(up, forward).normalize();
+  desiredPos.copy(target.position)
+    .addScaledVector(forward, -cameraOffset.z)
+    .addScaledVector(side, cameraOffset.x);
+  desiredPos.y += cameraOffset.y;
+
+  lookAt.copy(target.position);
+  if (typeof target.getLookDirection === 'function') {
+    lookAt.addScaledVector(target.getLookDirection(lookDir), 4.2);
+  }
+  lookAt.y += 1.02;
+
+  return { desiredPos, lookAt };
+}
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -50,7 +83,7 @@ export class Renderer {
     // camera state
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
-    this._cameraOffset = new THREE.Vector3(1.2, 2.2, 4.5);
+    this._cameraOffset = new THREE.Vector3(1.02, 1.92, 3.35);
 
     // reusable vectors to avoid per-frame allocations
     this._tmpForward = new THREE.Vector3();
@@ -96,27 +129,14 @@ export class Renderer {
   }
 
   _getFollowPose(target) {
-    const forward = this._tmpForward;
-    if (typeof target.getLookDirection === 'function') {
-      target.getLookDirection(forward).setY(0);
-      if (forward.lengthSq() < 0.001) forward.set(0, 0, 1);
-      forward.normalize();
-    } else if (target.velocity.lengthSq() > 0.4) {
-      forward.copy(target.velocity).setY(0).normalize();
-    } else {
-      forward.set(0, 0, 1);
-    }
-    const side = this._tmpSide.crossVectors(this._tmpUp, forward).normalize();
-    const desiredPos = this._tmpDesired.copy(target.position)
-      .addScaledVector(forward, -this._cameraOffset.z)
-      .addScaledVector(side, this._cameraOffset.x * 0.2);
-    desiredPos.y += this._cameraOffset.y;
-    const lookAt = this._tmpLookAt.copy(target.position);
-    if (typeof target.getLookDirection === 'function') {
-      lookAt.addScaledVector(target.getLookDirection(this._tmpCenter), 3.2);
-    }
-    lookAt.y += 1.1;
-    return { desiredPos, lookAt };
+    return buildFollowCameraPose(target, this._cameraOffset, {
+      forward: this._tmpForward,
+      side: this._tmpSide,
+      desiredPos: this._tmpDesired,
+      lookAt: this._tmpLookAt,
+      lookDir: this._tmpCenter,
+      up: this._tmpUp,
+    });
   }
 
   updateCamera(dt, target, allEntities) {

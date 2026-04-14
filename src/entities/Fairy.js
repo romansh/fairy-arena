@@ -48,6 +48,7 @@ export class Fairy extends Entity {
 
   update(dt) {
     this.updateInvulnerability();
+    this.updateKnockback(dt);
     this._updateMomentum(dt);
     this._fireVisual = Math.max(0, this._fireVisual - dt * 5.5);
     if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
@@ -86,8 +87,9 @@ export class Fairy extends Entity {
 
   canFire() {
     const now = performance.now();
+    if (this.activeRocket && !this.activeRocket.hasExploded) return false;
     return this.momentum >= MOMENTUM_FIRE_THRESHOLD &&
-           now - this.lastFireTime > MOMENTUM_COOLDOWN &&
+           now - this.lastFireTime >= MOMENTUM_COOLDOWN &&
            !this.isDead;
   }
 
@@ -119,7 +121,7 @@ export class Fairy extends Entity {
   }
 
   getAimDirection(targets) {
-    const assist = Math.max(this.aimAssist, this.type === 'fairy' ? 0.32 : 0);
+    const assist = Math.max(this.aimAssist, 0);
     if (targets.length === 0 || assist <= 0) {
       return this.getLookDirection(_aimForward);
     }

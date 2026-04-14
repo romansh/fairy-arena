@@ -11,6 +11,9 @@ import { MomentumWeapon } from '../systems/MomentumWeapon.js';
 import { NectarSystem } from '../systems/NectarSystem.js';
 import { ParticleSystem } from '../systems/ParticleSystem.js';
 import { JuiceSystem } from '../systems/JuiceSystem.js';
+import { emitRocketFlightEffects, emitLauncherBackblast } from '../systems/RocketEffects.js';
+import { applyBalancedFlight } from '../systems/FlightModel.js';
+import { emitFairyDeathEffects } from '../systems/DeathEffects.js';
 import { WowDetector } from '../replay/WowDetector.js';
 import { ReplayCamera } from '../replay/ReplayCamera.js';
 import { HUD } from '../ui/HUD.js';
@@ -68,7 +71,7 @@ export class Game {
     this._stallBeepCooldown = 0;
     this._holdThrustCooldown = 0;
     this._musicStarted = false;
-    this._lookSensitivity = 0.0026;
+    this._lookSensitivity = 0.0032;
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -179,7 +182,7 @@ export class Game {
 
     // momentum weapons
     t0 = performance.now();
-    const newRockets = this.weapon.update(this.allFairies, dt, this.renderer.scene);
+    const newRockets = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena);
     this.perf.section('weapons', performance.now() - t0);
     this.perf.event('rocketFires', newRockets.length);
 
@@ -192,16 +195,8 @@ export class Game {
     // rocket trail particles
     let trailBursts = 0;
     for (const r of this.weapon.rockets) {
-      if (!r.hasExploded) {
-        r.trailCooldown = (r.trailCooldown ?? 0) - dt;
-        if (r.trailCooldown <= 0) {
-          this.particles.emit('rocketTrail', r.position, {
-            count: 1,
-            direction: r.velocity.clone().normalize().multiplyScalar(-0.2),
-          });
-          r.trailCooldown = 0.08;
-          trailBursts++;
-        }
+      if (emitRocketFlightEffects(this.particles, r, dt)) {
+        trailBursts++;
       }
     }
 
@@ -334,20 +329,24 @@ export class Game {
 
     if (this.input.isPointerLocked || this.input.anyClickEver) {
       this.player.facingYaw -= lookDelta.x * this._lookSensitivity;
-      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity * 1.28, -0.95, 0.62);
+      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity * 1.52, -1.02, 0.72);
     }
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
-    _playerMoveDir.y = clamp(_playerMoveDir.y * 1.7, -1.05, 0.95);
+    _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
     _playerMoveDir.normalize();
 
-    // Constant auto-flight in the direction we are looking
-    this.player.velocity.addScaledVector(_playerMoveDir, THRUST_FORCE * dt * 2.5);
-    this.player.velocity.y += _playerMoveDir.y * THRUST_FORCE * dt * 1.2;
+    applyBalancedFlight(this.player, _playerMoveDir, dt, {
+      thrust: THRUST_FORCE * 1.9,
+      cruiseSpeed: FORWARD_SPEED + 3.8,
+      response: 4.15,
+      climbAssist: 0.42,
+      diveAssist: 0.7,
+    });
     
     // Constant momentum build-up for auto-fire
-    this.player.momentum += 6 * dt;
+    this.player.momentum += 5.2 * dt;
 
     if (this.input.wasClicked) {
       // Click only logs interaction for the first time now, no longer thrusts.
@@ -355,7 +354,7 @@ export class Game {
     }
 
     // slight forward drift in the viewed direction to keep third-person flight readable
-    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * (0.12 + Math.max(0, 0.08 - Math.abs(_playerMoveDir.y) * 0.04)));
+    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * 0.08);
   }
 
   _spawnPlayer() {
@@ -377,6 +376,7 @@ export class Game {
     // apply recoil to shooter
     if (rocket.owner) {
       this.combat.applyRecoil(rocket.owner, rocket.direction, rocket.power * 3);
+      emitLauncherBackblast(this.particles, rocket.owner, rocket.direction);
     }
   }
 
@@ -388,7 +388,7 @@ export class Game {
 
     // effects
     this.audio.play('explosion', 0.6);
-    this.particles.emit('explosion', pos);
+    this.particles.emit('explosion', pos, rocket.owner !== this.player ? { count: 36, scale: 1.45 } : { count: 28, scale: 1.12 });
 
     // shake flowers
     this.arena.flowers.shakeNearby(pos, 8, 1);
@@ -448,7 +448,7 @@ export class Game {
     this.wowDetector.onKill(killer, victim, victim.position.clone());
     if (killer === this.player) {
       const wow = this.wowDetector.check(this.player);
-      if (wow && !this.replayCamera.isActive) {
+      if (wow && wow.type === 'multikill' && !this.replayCamera.isActive) {
         this._startReplay(wow);
       }
     }
@@ -463,22 +463,15 @@ export class Game {
   }
 
   _onFairyDeath(fairy, killer) {
-    if (!fairy.isDead) {
-      fairy.onDeath();
-      this.particles.emit('deathPoof', fairy.position, {
-        count: 25,
-        color: fairy.color,
-      });
-      // A satisfying large pop indicating destruction
-      this.particles.emit('explosion', fairy.position, {
-        count: 15,
-        scale: 1.8,
-        color: '#ff2222'
-      });
-      this.audio.play('explosion', 0.8);
-      // maybe add screen shake
-      this.juice.addShake(fairies => 0.4);
-    }
+    fairy.onDeath();
+    emitFairyDeathEffects(this.particles, fairy);
+    this.particles.emit('deathPoof', fairy.position, {
+      count: 18,
+      color: fairy.color,
+      scale: 1.2,
+    });
+    this.audio.play('explosion', 0.8);
+    this.juice.addScreenShake(0.45);
     if (fairy.mesh) fairy.mesh.visible = false;
 
     // schedule respawn

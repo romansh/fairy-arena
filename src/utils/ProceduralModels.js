@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FAIRY_RADIUS, COLOR_PLAYER, COLOR_BOTS, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
+import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, COLOR_PLAYER, COLOR_BOTS, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
 import { createModelInstance } from '../assets/ModelLibrary.js';
 
 const _shared = {};
@@ -252,7 +252,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.bodyMat = dressMat;
   group.userData.wingMat = wingMat;
   group.userData.star = star;
-  group.userData.groundOffsetY = FAIRY_RADIUS * 0.2;
+  group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
 
   return group;
 }

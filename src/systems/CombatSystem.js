@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER } from '../constants.js';
+import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER, HIT_EFFECT_RADIUS, FAIRY_RADIUS } from '../constants.js';
 
 const _pushDir = new THREE.Vector3();
 const _recoilDir = new THREE.Vector3();
@@ -13,12 +13,13 @@ export class CombatSystem {
   processRocketHit(rocket, entities) {
     const results = { directHits: [], splashHits: [], selfDamage: 0, kills: [] };
     const pos = rocket.position;
+    const effectRadius = Math.max(ROCKET_SPLASH_RADIUS, HIT_EFFECT_RADIUS);
 
     for (const e of entities) {
       if (e.isDead || e.type === 'rocket') continue;
 
       const distance = pos.distanceTo(e.position);
-      if (distance > ROCKET_SPLASH_RADIUS) continue;
+      if (distance > effectRadius) continue;
 
       const damage = rocket.getSplashDamage(distance);
       if (damage <= 0) continue;
@@ -54,9 +55,32 @@ export class CombatSystem {
 
       // push entities away from explosion
       if (!e.isDead) {
-        _pushDir.subVectors(e.position, pos).normalize();
-        const pushForce = (1 - distance / ROCKET_SPLASH_RADIUS) * rocket.power * 6.5;
+        _pushDir.subVectors(e.position, pos);
+        if (_pushDir.lengthSq() < 0.0001) {
+          _pushDir.set(0, 1, 0);
+        } else {
+          _pushDir.normalize();
+        }
+        _pushDir.y += isDirect ? 0.28 : 0.12;
+        _pushDir.normalize();
+        const proximity = Math.max(0, 1 - distance / HIT_EFFECT_RADIUS);
+        
+        // Distance traveled against air resistance is ~ V0 / 2.4
+        // Calculate bounds to enforce 12x to 30x fairy radii knockback
+        const V_FACTOR = 2.4;
+        const minForce = 12 * FAIRY_RADIUS * V_FACTOR;
+        const maxForce = 30 * FAIRY_RADIUS * V_FACTOR;
+        const proximityFactor = isDirect ? 1.0 : (0.2 + 0.8 * proximity);
+        
+        // "чувствительное ускорение": impulse guarantees a rapid jolt
+        let pushForce = maxForce * Math.max(0.5, rocket.power) * proximityFactor;
+        pushForce = Math.max(minForce, Math.min(pushForce, maxForce));
+        
         e.velocity.addScaledVector(_pushDir, pushForce);
+        
+        // Disable flight controls and clamping briefly based on force
+        const kbTime = pushForce / maxForce * 0.8 + 0.2;
+        e.knockbackTimer = Math.max(e.knockbackTimer || 0, kbTime);
       }
     }
 

@@ -17,6 +17,7 @@ export class Entity {
     this.radius = FAIRY_RADIUS;
     this.mesh = null;
     this.type = 'entity';
+    this.knockbackTimer = 0;
   }
 
   takeDamage(amount, source = null) {
@@ -48,6 +49,12 @@ export class Entity {
     }
   }
 
+  updateKnockback(dt) {
+    if (this.knockbackTimer > 0) {
+      this.knockbackTimer -= dt;
+    }
+  }
+
   respawn(pos) {
     this.position.copy(pos);
     this.velocity.set(0, 0, 0);
@@ -64,9 +71,12 @@ export class Entity {
       this.mesh.position.y += this.mesh.userData.groundOffsetY ?? 0;
       this.mesh.rotation.order = 'YXZ';
       this.mesh.rotation.y = this.facingYaw;
-      // tilt based on velocity
-      this.mesh.rotation.z = -this.velocity.x * 0.016;
-      this.mesh.rotation.x = this.velocity.z * 0.016;
+      const cos = Math.cos(-this.facingYaw);
+      const sin = Math.sin(-this.facingYaw);
+      const localVx = this.velocity.x * cos - this.velocity.z * sin;
+      const localVz = this.velocity.x * sin + this.velocity.z * cos;
+      this.mesh.rotation.z = THREE.MathUtils.clamp(-localVx * 0.042, -1.02, 1.02);
+      this.mesh.rotation.x = THREE.MathUtils.clamp(localVz * 0.042, -1.02, 1.02);
     }
   }
 

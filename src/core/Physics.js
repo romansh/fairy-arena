@@ -1,8 +1,29 @@
 import * as THREE from 'three';
-import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR } from '../constants.js';
+import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR, FAIRY_FLOOR_HEIGHT } from '../constants.js';
 
 const _tmpV = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
+const _tmpRelVel = new THREE.Vector3();
+
+const ARENA_WALL_MARGIN = 1.55;
+const DOME_CENTER_Y = 10;
+const DOME_INNER_RADIUS = ARENA_RADIUS - 1.8;
+const CYLINDER_TOP_Y = 9.2;
+
+export function getArenaFloorY(entityRadius) {
+  return Math.max(entityRadius + 0.22, FAIRY_FLOOR_HEIGHT);
+}
+
+export function getArenaMaxRadiusAtHeight(y, entityRadius = 0) {
+  const clearance = ARENA_WALL_MARGIN + entityRadius;
+  if (y <= CYLINDER_TOP_Y) {
+    return Math.max(0, ARENA_RADIUS - clearance);
+  }
+
+  const verticalOffset = Math.max(0, y - DOME_CENTER_Y);
+  const roofRadius = Math.sqrt(Math.max(0, DOME_INNER_RADIUS * DOME_INNER_RADIUS - verticalOffset * verticalOffset));
+  return Math.max(0, roofRadius - entityRadius - 0.2);
+}
 
 export class Physics {
   update(entities, dt) {
@@ -90,9 +111,10 @@ export class Physics {
   }
 
   clampSpeed(entity) {
+    const limit = entity.knockbackTimer > 0 ? MAX_SPEED * 2.5 : MAX_SPEED;
     const speed = entity.velocity.length();
-    if (speed > MAX_SPEED) {
-      entity.velocity.multiplyScalar(MAX_SPEED / speed);
+    if (speed > limit) {
+      entity.velocity.multiplyScalar(limit / speed);
     }
   }
 
@@ -115,10 +137,10 @@ export class Physics {
 
   enforceBounds(entity) {
     // ground
-    const MIN_Y = entity.radius + 0.22;
+    const MIN_Y = getArenaFloorY(entity.radius);
     if (entity.position.y < MIN_Y) {
       entity.position.y = MIN_Y;
-      entity.velocity.y = Math.max(0, entity.velocity.y) * 0.12;
+      entity.velocity.y = 0;
     }
 
     // ceiling
@@ -127,10 +149,11 @@ export class Physics {
       entity.velocity.y = -Math.abs(entity.velocity.y) * BOUNCE_FACTOR;
     }
 
-    // arena cylinder boundary
+    // greenhouse boundary: cylindrical lower wall plus narrowing dome roof
     const distFromCenter = Math.sqrt(entity.position.x * entity.position.x + entity.position.z * entity.position.z);
-    if (distFromCenter > ARENA_RADIUS - 1.5) {
-      const pushBack = (ARENA_RADIUS - 1.5) / distFromCenter;
+    const maxRadius = getArenaMaxRadiusAtHeight(entity.position.y, entity.radius);
+    if (distFromCenter > maxRadius && distFromCenter > 0) {
+      const pushBack = maxRadius / distFromCenter;
       entity.position.x *= pushBack;
       entity.position.z *= pushBack;
 
@@ -153,10 +176,23 @@ export class Physics {
         const minDist = a.radius + b.radius;
         if (d < minDist) {
           collisions.push({ a, b, overlap: minDist - d });
-          // push apart
-          _tmpV.subVectors(a.position, b.position).normalize().multiplyScalar((minDist - d) * 0.5);
-          a.position.add(_tmpV);
-          b.position.sub(_tmpV);
+          const overlap = minDist - d;
+          if (d > 0.0001) {
+            _tmpNormal.subVectors(a.position, b.position).multiplyScalar(1 / d);
+          } else {
+            _tmpNormal.set(1, 0, 0);
+          }
+
+          a.position.addScaledVector(_tmpNormal, overlap * 0.5);
+          b.position.addScaledVector(_tmpNormal, -overlap * 0.5);
+
+          _tmpRelVel.subVectors(a.velocity, b.velocity);
+          const closingSpeed = _tmpRelVel.dot(_tmpNormal);
+          if (closingSpeed < 0) {
+            const impulse = Math.min(8.5, -closingSpeed * 0.45 + overlap * 9.5);
+            a.velocity.addScaledVector(_tmpNormal, impulse * 0.5);
+            b.velocity.addScaledVector(_tmpNormal, -impulse * 0.5);
+          }
         }
       }
     }

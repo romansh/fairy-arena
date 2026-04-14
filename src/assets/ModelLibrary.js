@@ -1,5 +1,6 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -20,6 +21,17 @@ const MODEL_URLS = {
 
 const templates = new Map();
 let preloadPromise = null;
+
+export function isLargeTransparentShellMesh(node) {
+  if (!node?.isMesh || !node.material?.transparent) return false;
+  node.geometry.computeBoundingBox();
+  const bbox = node.geometry.boundingBox;
+  if (!bbox) return false;
+  const sizeX = bbox.max.x - bbox.min.x;
+  const sizeY = bbox.max.y - bbox.min.y;
+  const sizeZ = bbox.max.z - bbox.min.z;
+  return (sizeX > 40 || sizeZ > 40) && sizeY > 8;
+}
 
 function cloneMaterials(root) {
   root.traverse((node) => {
@@ -64,11 +76,21 @@ function attachRuntimeHandles(key, root) {
     root.userData.glow = root.getObjectByName('fairyGlow') ?? null;
     root.userData.launcher = root.getObjectByName('fairyLauncher') ?? null;
     root.userData.launcherBarrel = root.getObjectByName('fairyLauncherBarrel') ?? null;
-    root.userData.groundOffsetY = root.userData.groundOffsetY ?? 0;
+    root.userData.groundOffsetY = root.userData.groundOffsetY ?? FAIRY_VISUAL_GROUND_OFFSET;
   }
 
   if (key === 'rocket') {
     root.userData.exhaust = root.getObjectByName('rocketExhaust') ?? null;
+  }
+
+  if (key === 'dome') {
+    root.traverse((node) => {
+      if (!node.isMesh || !node.material?.transparent) return;
+      node.material.depthWrite = false;
+      if (isLargeTransparentShellMesh(node)) {
+        node.visible = false;
+      }
+    });
   }
 
   if (key.startsWith('flower-')) {

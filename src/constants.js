@@ -10,19 +10,23 @@ export const BOUNCE_FACTOR = 0.4;
 
 // === COMBAT ===
 export const MAX_HEALTH = 100;
-export const ROCKET_SPEED = 24;
+export const ROCKET_SPEED = 14;
 export const ROCKET_DIRECT_DAMAGE = 35;
 export const ROCKET_SPLASH_DAMAGE_MIN = 10;
 export const ROCKET_SPLASH_RADIUS = 3.6;
 export const SELF_DAMAGE_MIN = 5;
 export const SELF_DAMAGE_MAX = 15;
-export const RECOIL_FORCE_MULTIPLIER = 0.8;
-export const ROCKET_LIFETIME = 5;
+export const RECOIL_FORCE_MULTIPLIER = 1.35;
+export const ROCKET_LIFETIME = 2.4;
+export const ROCKET_BOUNCE_RESTITUTION = 0.62;
+export const ROCKET_SURFACE_FRICTION = 0.68;
+export const ROCKET_BOUNCE_GRACE = 0.06;
+export const ROCKET_MAX_BOUNCES = 6;
 
 // === MOMENTUM WEAPON ===
 export const MOMENTUM_FIRE_THRESHOLD = 18;
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 450;
+export const MOMENTUM_COOLDOWN = 1000;
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
@@ -85,6 +89,9 @@ export const TARGET_FPS = 60;
 
 // === ENTITY SIZES ===
 export const FAIRY_RADIUS = 0.42;
+export const FAIRY_VISUAL_GROUND_OFFSET = 0.28;
+export const FAIRY_FLOOR_HEIGHT = 0.88;
+export const HIT_EFFECT_RADIUS = FAIRY_RADIUS * 5;
 export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 

@@ -3,7 +3,7 @@ import { MULTIKILL_WINDOW, REPLAY_KILL_DURATION, REPLAY_MULTIKILL_DURATION, REPL
 export class WowDetector {
   constructor() {
     this._recentKills = [];
-    this._lastReplayTime = 0;
+    this._lastReplayTime = -Infinity;
   }
 
   onKill(killer, victim, position) {
@@ -47,25 +47,7 @@ export class WowDetector {
       };
     }
 
-    // clutch kill (low hp)
-    if (playerFairy.health > 0 && playerFairy.health < 15) {
-      this._lastReplayTime = now;
-      return {
-        type: 'clutch',
-        duration: REPLAY_KILL_DURATION,
-        text: 'CLUTCH',
-        position: lastKill.position,
-      };
-    }
-
-    // normal kill
-    this._lastReplayTime = now;
-    return {
-      type: 'kill',
-      duration: REPLAY_KILL_DURATION,
-      text: 'ELIMINATED',
-      position: lastKill.position,
-    };
+    return null;
   }
 
   reset() {
