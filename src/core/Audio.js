@@ -1,4 +1,9 @@
-const AudioCtx = window.AudioContext || window.webkitAudioContext;
+function getAudioCtx() {
+  if (typeof window !== 'undefined') {
+    return window.AudioContext || window.webkitAudioContext;
+  }
+  return null;
+}
 
 export class Audio {
   constructor() {
@@ -11,7 +16,9 @@ export class Audio {
 
   init() {
     if (this._initialized) return;
-    this._ctx = new AudioCtx();
+    const Ctx = getAudioCtx();
+    if (!Ctx) return;
+    this._ctx = new Ctx();
     this._master = this._ctx.createGain();
     this._master.gain.value = 0.5;
     this._master.connect(this._ctx.destination);

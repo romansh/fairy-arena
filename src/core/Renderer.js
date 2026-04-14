@@ -38,10 +38,10 @@ export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x1a2e1a, 0.01);
-    this.scene.background = new THREE.Color(0x0e1f0e);
+    this.scene.fog = new THREE.FogExp2(0x060211, 0.015);
+    this.scene.background = new THREE.Color(0x04020a);
 
-    this.camera = new THREE.PerspectiveCamera(67, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
     this.camera.position.set(0, 12, 20);
     this.camera.lookAt(0, 5, 0);
 
@@ -50,15 +50,16 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Overexpose highlights for fake neon glow
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.6; // High contrast
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     // lights
-    this.ambientLight = new THREE.AmbientLight(0x556655, 0.9);
+    this.ambientLight = new THREE.AmbientLight(0x222233, 1.2);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffeedd, 1.3);
+    this.sunLight = new THREE.DirectionalLight(0xaaddff, 1.6);
     this.sunLight.position.set(10, 25, 8);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -156,6 +157,15 @@ export class Renderer {
       }
       this.camera.lookAt(this._cameraTarget);
     } else if (this._cameraMode === 'follow' && target) {
+      // Dynamic FOV based on speed for extreme game feel
+      const speed = target.velocity.length();
+      const currentFOV = this.camera.fov;
+      const targetFOV = Math.min(105, 75 + (speed / 15) * 25);
+      if (Math.abs(currentFOV - targetFOV) > 0.1) {
+        this.camera.fov += (targetFOV - currentFOV) * dt * 6.0;
+        this.camera.updateProjectionMatrix();
+      }
+
       const pose = this._getFollowPose(target);
       if (this._flyIn.active) {
         this._flyIn.progress = Math.min(1, this._flyIn.progress + dt / this._flyIn.duration);

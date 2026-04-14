@@ -95,15 +95,15 @@ export const HIT_EFFECT_RADIUS = FAIRY_RADIUS * 5;
 export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
-// === COLORS ===
-export const COLOR_PLAYER = 0xff69b4;
-export const COLOR_BOTS = [0xff8844, 0x44cc88, 0x4488ff, 0xffcc44, 0xcc44ff];
-export const COLOR_ROCKET = 0xff6633;
-export const COLOR_EXPLOSION = 0xffaa33;
-export const COLOR_NECTAR = 0xffd700;
-export const COLOR_WATER = 0x3388ff;
-export const COLOR_DAMAGE_SELF = '#ffcc00';
-export const COLOR_DAMAGE_SPLASH = '#ff8800';
-export const COLOR_DAMAGE_DIRECT = '#ff2222';
-export const COLOR_HEAL = '#44ff88';
+// === COLORS (Neon Redesign) ===
+export const COLOR_PLAYER = 0x00ffff; // Cyan Glow
+export const COLOR_BOTS = [0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344];
+export const COLOR_ROCKET = 0xff0055; // Hot Pink/Red
+export const COLOR_EXPLOSION = 0xffaaaa; // Bright White-Pink
+export const COLOR_NECTAR = 0xffff00;
+export const COLOR_WATER = 0x1100aa;
+export const COLOR_DAMAGE_SELF = '#ff00aa';
+export const COLOR_DAMAGE_SPLASH = '#ffaa00';
+export const COLOR_DAMAGE_DIRECT = '#ffffff';
+export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)

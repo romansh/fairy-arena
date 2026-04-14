@@ -70,6 +70,7 @@ export class Game {
     this._respawnTimers = new Map();
     this._stallBeepCooldown = 0;
     this._holdThrustCooldown = 0;
+    this._hitStopTimer = 0; // Freeze frame timer
     this._musicStarted = false;
     this._lookSensitivity = 0.0032;
 
@@ -124,10 +125,13 @@ export class Game {
 
     // replay slowmo
     let timeScale = 1;
-    if (this.replayCamera.isActive) {
+    if (this._hitStopTimer > 0) {
+      this._hitStopTimer -= rawDt;
+      timeScale = 0.02; // slow motion freeze-frame effect
+    } else if (this.replayCamera.isActive) {
       timeScale = this.replayCamera.update(rawDt);
     }
-    const dt = rawDt * timeScale;
+    const dt = Math.max(0.0001, rawDt * timeScale);
 
     // intro flow
     this.introFlow.update(rawDt, this.input);
@@ -202,6 +206,25 @@ export class Game {
 
     // check rocket hits (direct entity collisions)
     this.weapon.checkHits(this.allFairies);
+
+    // GRAZE MECHANIC: Near misses give momentum & FX
+    for (const r of this.weapon.rockets) {
+      if (r.hasExploded) continue;
+      for (const f of physicsEntities) {
+        if (f === r.owner || f.isDead) continue;
+        const dist = r.position.distanceTo(f.position);
+        if (dist > f.radius * 2.0 && dist < f.radius * 6.0) {
+          // Graze detected
+          r._grazed = r._grazed || new Set();
+          if (!r._grazed.has(f.id)) {
+            r._grazed.add(f.id);
+            f.momentum += 6.0; // reward with momentum
+            this.particles.emit('chargeGlow', f.position); // instant visual feedback
+            if (f === this.player) this.audio.play('hit', 0.2); // subtle ping
+          }
+        }
+      }
+    }
 
     // process ALL exploded rockets (from hits, ground, bounds, expiry)
     const allExploded = this.weapon.collectExploded();
@@ -404,7 +427,9 @@ export class Game {
     this.juice.onExplosion(distToPlayer);
 
     // damage feedback
+    let isBigHit = false;
     for (const hit of results.directHits) {
+      isBigHit = true;
       this.audio.play('hit', 0.6);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
@@ -417,6 +442,10 @@ export class Game {
     }
     if (results.selfDamage > 0 && rocket.owner === this.player) {
       this.hud.showDamageNumber(this.player.position, results.selfDamage, 'self', this.renderer.camera);
+    }
+
+    if (isBigHit || results.kills.length > 0) {
+      this._hitStopTimer = Math.max(this._hitStopTimer, 0.08); // 80ms freeze on direct hit/kill for AAA feel
     }
 
     // kills
