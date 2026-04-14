@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
-import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE } from '../constants.js';
+import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE } from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight } from '../core/Physics.js';
 
 const _spawnPos = new THREE.Vector3();
@@ -8,6 +8,9 @@ const _tmpTargets = [];
 const _bounceNormal = new THREE.Vector3();
 const _bounceTangent = new THREE.Vector3();
 const _spawnWorld = new THREE.Vector3();
+const _targetOffset = new THREE.Vector3();
+const _segmentDir = new THREE.Vector3();
+const _segmentToCenter = new THREE.Vector3();
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
   const launcherBarrel = fairy.mesh?.userData?.launcherBarrel;
@@ -37,15 +40,21 @@ function reflectRocket(rocket, normal) {
 export class MomentumWeapon {
   constructor() {
     this._rockets = [];
+    this._plasmaBolts = [];
+    this._resolvedShots = [];
   }
 
-  update(fairies, dt, scene, arena) {
-    const newRockets = [];
+  update(fairies, dt, scene, arena, cloud = null) {
+    const newShots = [];
+
+    this._updatePlasmaBolts(dt, fairies, cloud, scene);
 
     for (const fairy of fairies) {
       if (fairy.isDead) continue;
 
       if (fairy.canFire()) {
+        if (fairy.type !== 'bot' && !fairy.intentToFire) continue;
+        
         _tmpTargets.length = 0;
         for (let i = 0; i < fairies.length; i++) {
           if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
@@ -54,13 +63,10 @@ export class MomentumWeapon {
         const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.15);
 
         getRocketSpawnPosition(fairy, dir, _spawnPos);
-        const rocket = new Rocket(fairy, _spawnPos, dir, power);
-        fairy.activeRocket = rocket;
-
+        const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
+        fairy.activeRocket = null;
         fairy.onFire();
-        scene.add(rocket.mesh);
-        this._rockets.push(rocket);
-        newRockets.push(rocket);
+        newShots.push(shot);
       }
     }
 
@@ -73,7 +79,161 @@ export class MomentumWeapon {
       this._handleRocketBounce(r, arena);
     }
 
-    return newRockets;
+    return newShots;
+  }
+
+  _firePlasma(fairy, origin, direction, power, scene) {
+    const sideVector = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
+    const sideSign = Math.sign(sideVector.x + sideVector.z) || 1;
+
+    const mesh = this._createPlasmaMesh(power);
+    mesh.position.copy(origin);
+    scene.add(mesh);
+    this._plasmaBolts.push({
+      owner: fairy,
+      position: origin.clone(),
+      previousPosition: origin.clone(),
+      direction: direction.clone(),
+      power,
+      sideSign,
+      life: LASER_PROJECTILE_LIFE,
+      remainingRange: LASER_RANGE,
+      speed: LASER_PROJECTILE_SPEED * (0.92 + power * 0.18),
+      mesh,
+    });
+
+    return {
+      type: 'plasma',
+      owner: fairy,
+      origin: origin.clone(),
+      direction: direction.clone(),
+      power,
+      sideSign,
+    };
+  }
+
+  _createPlasmaMesh(power) {
+    const group = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11 + power * 0.04, 10, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xc8fbff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const glow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24 + power * 0.05, 10, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0x43d9ff,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    group.add(glow);
+    group.add(core);
+    return group;
+  }
+
+  _intersectSphere(origin, direction, center, radius, maxDist) {
+    _targetOffset.subVectors(center, origin);
+    const tca = _targetOffset.dot(direction);
+    if (tca < 0 || tca > maxDist) return null;
+    const d2 = _targetOffset.lengthSq() - tca * tca;
+    const r2 = radius * radius;
+    if (d2 > r2) return null;
+    const thc = Math.sqrt(r2 - d2);
+    const t = tca - thc;
+    if (t < 0 || t > maxDist) return null;
+    return t;
+  }
+
+  _updatePlasmaBolts(dt, fairies, cloud, scene) {
+    let write = 0;
+    for (let i = 0; i < this._plasmaBolts.length; i++) {
+      const bolt = this._plasmaBolts[i];
+      bolt.life -= dt;
+      if (bolt.life <= 0 || bolt.remainingRange <= 0) {
+        scene.remove(bolt.mesh);
+        bolt.mesh.traverse((child) => child.material?.dispose?.());
+        continue;
+      }
+
+      bolt.previousPosition.copy(bolt.position);
+      const step = Math.min(bolt.remainingRange, bolt.speed * dt);
+      bolt.position.addScaledVector(bolt.direction, step);
+      bolt.remainingRange -= step;
+      bolt.mesh.position.copy(bolt.position);
+
+      let hitEntity = null;
+      let hitCloud = false;
+      let hitDistance = step + 1;
+      for (const entity of fairies) {
+        if (entity === bolt.owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+        const distance = this._intersectSegmentSphere(bolt.previousPosition, bolt.position, entity.position, entity.radius);
+        if (distance !== null && distance < hitDistance) {
+          hitDistance = distance;
+          hitEntity = entity;
+          hitCloud = false;
+        }
+      }
+
+      if (cloud && cloud.health > 0) {
+        const distance = this._intersectSegmentSphere(bolt.previousPosition, bolt.position, cloud.position, cloud.radius);
+        if (distance !== null && distance < hitDistance) {
+          hitDistance = distance;
+          hitEntity = null;
+          hitCloud = true;
+        }
+      }
+
+      if (hitEntity || hitCloud) {
+        const hitPoint = bolt.previousPosition.clone().addScaledVector(bolt.direction, Math.min(step, hitDistance));
+        this._resolvedShots.push({
+          type: 'plasma',
+          owner: bolt.owner,
+          direction: bolt.direction.clone(),
+          power: bolt.power,
+          position: hitPoint.clone(),
+          endPoint: hitPoint.clone(),
+          hitEntity,
+          hitCloud,
+          sideSign: bolt.sideSign,
+        });
+        scene.remove(bolt.mesh);
+        bolt.mesh.traverse((child) => child.material?.dispose?.());
+        continue;
+      }
+
+      this._plasmaBolts[write++] = bolt;
+    }
+    this._plasmaBolts.length = write;
+  }
+
+  _intersectSegmentSphere(start, end, center, radius) {
+    _segmentDir.subVectors(end, start);
+    const len = _segmentDir.length();
+    if (len <= 0.0001) return null;
+    _segmentDir.multiplyScalar(1 / len);
+    _segmentToCenter.subVectors(center, start);
+    const tca = _segmentToCenter.dot(_segmentDir);
+    if (tca < 0 || tca > len) return null;
+    const d2 = _segmentToCenter.lengthSq() - tca * tca;
+    if (d2 > radius * radius) return null;
+    const thc = Math.sqrt(radius * radius - d2);
+    const hitT = tca - thc;
+    if (hitT < 0 || hitT > len) return null;
+    return hitT;
+  }
+
+  collectResolvedShots() {
+    const resolved = this._resolvedShots;
+    this._resolvedShots = [];
+    return resolved;
   }
 
   _handleRocketBounce(rocket, arena) {
@@ -136,7 +296,7 @@ export class MomentumWeapon {
     }
   }
 
-  checkHits(entities) {
+  checkHits(entities, cloud = null) {
     const exploded = [];
 
     for (const r of this._rockets) {
@@ -157,6 +317,11 @@ export class MomentumWeapon {
           r.velocity.lerp(_spawnPos, 0.40); // 0.4 lerp makes it noticeably turn and pull towards target
           r.direction.copy(r.velocity).normalize();
         }
+      }
+      
+      // Cloud check
+      if (cloud && r.position.distanceTo(cloud.position) <= cloud.radius) {
+        proximityHit = true;
       }
 
       if (proximityHit) {
@@ -195,6 +360,11 @@ export class MomentumWeapon {
   }
 
   cleanup(scene) {
+    for (const bolt of this._plasmaBolts) {
+      scene.remove(bolt.mesh);
+    }
+    this._plasmaBolts = [];
+    this._resolvedShots = [];
     for (const r of this._rockets) {
       scene.remove(r.mesh);
     }

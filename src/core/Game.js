@@ -9,6 +9,7 @@ import { Greenhouse } from '../arena/Greenhouse.js';
 import { CombatSystem } from '../systems/CombatSystem.js';
 import { MomentumWeapon } from '../systems/MomentumWeapon.js';
 import { NectarSystem } from '../systems/NectarSystem.js';
+import { CloudMonster } from '../entities/CloudMonster.js';
 import { ParticleSystem } from '../systems/ParticleSystem.js';
 import { JuiceSystem } from '../systems/JuiceSystem.js';
 import { emitRocketFlightEffects, emitLauncherBackblast } from '../systems/RocketEffects.js';
@@ -46,6 +47,7 @@ export class Game {
     this.combat = new CombatSystem();
     this.weapon = new MomentumWeapon();
     this.nectar = new NectarSystem();
+    this.cloud = new CloudMonster(this.renderer.scene);
     this.particles = new ParticleSystem(this.renderer.scene);
     this.juice = new JuiceSystem(this.renderer);
     this.wowDetector = new WowDetector();
@@ -99,6 +101,7 @@ export class Game {
 
     // player created but not spawned until first click
     this.player = new Fairy(COLOR_PLAYER);
+    this.player.type = 'player';
     this.player.useVelocityFacing = false;
     this.player.position.set(0, -100, 0); // off-screen initially
     this.player.isDead = true;
@@ -163,9 +166,10 @@ export class Game {
       entities: this.allFairies,
       flowers: this.arena.flowers.getFlowers(),
       hazards: this.arena.getHazardZones(),
+      cloud: this.cloud,
     };
     for (const bot of this.bots) {
-      if (!bot.isDead) {
+      if (!bot.isDead && bot.gameState === 'active') {
         bot.updateAI(dt, gameState);
       }
     }
@@ -173,27 +177,36 @@ export class Game {
     // update all fairies
     this._physicsEntities.length = 0;
     for (let i = 0; i < this.allFairies.length; i++) {
-      if (!this.allFairies[i].isDead) this._physicsEntities.push(this.allFairies[i]);
+      if (!this.allFairies[i].isDead && this.allFairies[i].gameState === 'active') this._physicsEntities.push(this.allFairies[i]);
     }
     const physicsEntities = this._physicsEntities;
     let t0 = performance.now();
     this.physics.update(physicsEntities, dt);
     this.physics.handleStaticCollisions(physicsEntities, this.arena);
     for (const f of this.allFairies) {
-      if (!f.isDead) f.update(dt);
+      if (!f.isDead && f.gameState === 'active') f.update(dt);
     }
     this.perf.section('physics', performance.now() - t0);
 
     // momentum weapons
     t0 = performance.now();
-    const newRockets = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena);
+    if (!this.player.isDead) {
+      this.player.intentToFire = this.input.wasClicked;
+    }
+    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud);
     this.perf.section('weapons', performance.now() - t0);
-    this.perf.event('rocketFires', newRockets.length);
+    this.perf.event('rocketFires', newShots.length);
 
-    // rocket sound + particles
-    for (const r of newRockets) {
-      this.audio.play('shoot', 0.5);
-      this._onRocketFired(r);
+    // weapon sound + particles
+    for (const shot of newShots) {
+      this.audio.play('shoot', shot.type === 'plasma' ? 0.42 : 0.5);
+      if (shot.type === 'plasma') this._onPlasmaFired(shot);
+      else this._onRocketFired(shot);
+    }
+
+    const resolvedShots = this.weapon.collectResolvedShots();
+    for (const shot of resolvedShots) {
+      if (shot.type === 'plasma') this._onPlasmaImpact(shot);
     }
 
     // rocket trail particles
@@ -205,7 +218,7 @@ export class Game {
     }
 
     // check rocket hits (direct entity collisions)
-    this.weapon.checkHits(this.allFairies);
+    this.weapon.checkHits(this.allFairies, this.cloud);
 
     // GRAZE MECHANIC: Near misses give momentum & FX
     for (const r of this.weapon.rockets) {
@@ -241,7 +254,7 @@ export class Game {
 
     // hazard damage
     for (const f of this.allFairies) {
-      if (f.isDead) continue;
+      if (f.isDead || f.gameState !== 'active') continue;
       const { damage, inHazard } = this.arena.hazards.checkDamage(f, dt);
       if (damage > 0) {
         const actual = f.takeDamage(damage);
@@ -257,7 +270,8 @@ export class Game {
     }
 
     // nectar healing
-    const healEvents = this.nectar.update(this.allFairies, this.arena.flowers.getFlowers(), dt);
+    const activeFairies = this.allFairies.filter(f => !f.isDead && f.gameState === 'active');
+    const healEvents = this.nectar.update(activeFairies, this.arena.flowers.getFlowers(), dt);
     if (healEvents) {
       for (const evt of healEvents) {
         if (evt.entity === this.player && evt.amount > 0.5) {
@@ -268,6 +282,29 @@ export class Game {
       }
     }
 
+    // cloud monster logic
+    const cloudState = this.cloud.update(dt, this.player, this.bots);
+    if (cloudState.consumedPlayer && !this.player.isDead) {
+      this._onFairyDeath(this.player, null);
+    }
+    
+    // win condition check (kill the cloud?)
+    if (this.cloud && this.cloud.health <= 0 && !this._won) {
+      this._won = true;
+      const winEl = document.createElement('div');
+      winEl.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,40,0,0.8);color:#0f0;font-size:80px;display:flex;align-items:center;justify-content:center;z-index:9999;font-family:sans-serif;font-weight:900;letter-spacing:10px;text-shadow:0 0 30px #0f0;flex-direction:column;';
+      winEl.innerHTML = '<div>CLOUD PURGED</div><div style="font-size:24px;margin-top:20px;color:#fff;">You cleared the arena!</div>';
+      document.body.appendChild(winEl);
+
+      for (const bot of this.bots) {
+        bot.velocity.set(0, 0, 0);
+        bot.gameState = 'inactive';
+      }
+      this.cloud.mesh.visible = false;
+      this._running = false;
+    }
+
+
     // stall warning for player
     this._stallBeepCooldown -= dt * 1000;
     if (this.player && !this.player.isDead && this.player.isStalling && this._stallBeepCooldown <= 0) {
@@ -277,7 +314,7 @@ export class Game {
 
     // wing trail particles for all alive fairies
     for (const f of this.allFairies) {
-      if (!f.isDead) {
+      if (!f.isDead && f.gameState === 'active') {
         f._wingTrailCooldown = Math.max(0, (f._wingTrailCooldown ?? 0) - dt);
         f._chargeGlowCooldown = Math.max(0, (f._chargeGlowCooldown ?? 0) - dt);
         f._spawnShimmerCooldown = Math.max(0, (f._spawnShimmerCooldown ?? 0) - dt);
@@ -294,7 +331,7 @@ export class Game {
       }
 
       // spawn shimmer
-      if (!f.isDead && f.isInvulnerable && f._spawnShimmerCooldown <= 0) {
+      if (!f.isDead && f.gameState === 'active' && f.isInvulnerable && f._spawnShimmerCooldown <= 0) {
         this.particles.emit('spawnShimmer', f.position);
         f._spawnShimmerCooldown = 0.08;
       }
@@ -327,7 +364,7 @@ export class Game {
     // update HUD
     if (this.introFlow.isPlaying()) {
       this.hud.show();
-      this.hud.update(this.player, this.renderer.camera);
+      this.hud.update(this.player, this.renderer.camera, this.cloud);
     } else {
       this.hud.hide();
     }
@@ -403,11 +440,50 @@ export class Game {
     }
   }
 
+  _onPlasmaFired(shot) {
+    if (shot.owner) {
+      this.combat.applyRecoil(shot.owner, shot.direction, shot.power * 2.8);
+      emitLauncherBackblast(this.particles, shot.owner, shot.direction);
+    }
+  }
+
+  _onPlasmaImpact(shot) {
+    this.particles.emit('laserImpact', shot.endPoint, {
+      count: shot.hitEntity || shot.hitCloud ? 12 : 6,
+      scale: shot.hitEntity || shot.hitCloud ? 1.15 : 0.8,
+      direction: new THREE.Vector3().copy(shot.direction).negate(),
+    });
+
+    const results = this.combat.processLaserHit(shot, this.allFairies, this.cloud);
+    if (results.hitCloud || results.hits.length > 0) {
+      this.audio.play('hit', 0.48);
+      this.juice.addScreenShake(0.18);
+    }
+
+    for (const hit of results.hits) {
+      this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
+      if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      this._playLowHealthPain(hit.entity, hit.damage);
+    }
+
+    if (results.hitCloud) {
+      this.hud.showDamageNumber(shot.endPoint, results.cloudDamage, 'direct', this.renderer.camera);
+    }
+
+    if (results.hits.length > 0 || results.kills.length > 0) {
+      this._hitStopTimer = Math.max(this._hitStopTimer, 0.04);
+    }
+
+    for (const kill of results.kills) {
+      this._onKill(kill.killer, kill.victim);
+    }
+  }
+
   _onRocketExplode(rocket) {
     const pos = rocket.position;
 
     // combat damage
-    const results = this.combat.processRocketHit(rocket, this.allFairies);
+    const results = this.combat.processRocketHit(rocket, this.allFairies, this.cloud);
 
     // effects
     this.audio.play('explosion', 0.6);

@@ -22,11 +22,26 @@ export const ROCKET_BOUNCE_RESTITUTION = 0.62;
 export const ROCKET_SURFACE_FRICTION = 0.68;
 export const ROCKET_BOUNCE_GRACE = 0.06;
 export const ROCKET_MAX_BOUNCES = 6;
+export const LASER_RANGE = 48;
+export const LASER_DAMAGE = 9;
+export const LASER_CLOUD_DAMAGE = 5;
+export const LASER_PUSH_FORCE = 26;
+export const LASER_SIDE_FORCE = 10;
+export const LASER_BEAM_TIME = 0.09;
+export const LASER_PROJECTILE_SPEED = 52;
+export const LASER_PROJECTILE_LIFE = 0.42;
 
-// === MOMENTUM WEAPON ===
-export const MOMENTUM_FIRE_THRESHOLD = 18;
+// === CORE GAMEPLAY (SWARM MECHANIC) ===
+export const SWARM_WIN_SCORE = 10;
+export const SWARM_TETHER_RADIUS = 3.5;
+export const DROPOFF_RADIUS = 5.0; // Base/flower dropoff area
+export const AUTO_FIRE_RANGE = 20.0;
+export const AUTO_FIRE_ANGLE = 0.5; // roughly 30 degrees
+
+// === MOMENTUM WEAPON === // Momentum is now mostly for boost and defense
+export const MOMENTUM_FIRE_THRESHOLD = 5; // Reduced since it's just cooldown now
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 1000;
+export const MOMENTUM_COOLDOWN = 1000; // 1 second minimum between shots
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
