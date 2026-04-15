@@ -21,6 +21,7 @@ import { HUD } from '../ui/HUD.js';
 import { IntroFlow } from '../ui/IntroFlow.js';
 import { ReplayOverlay } from '../ui/ReplayOverlay.js';
 import { TuningPanel } from '../ui/TuningPanel.js';
+import { ScreenEffects } from '../ui/ScreenEffects.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
   BOT_COUNT, COLOR_BOTS, COLOR_PLAYER, THRUST_FORCE,
@@ -105,6 +106,7 @@ export class Game {
     this.hud = new HUD(this.renderer);
     this.introFlow = new IntroFlow();
     this.replayOverlay = new ReplayOverlay();
+    this.screenEffects = new ScreenEffects();
     this.perf = new PerfMonitor();
     this.tuningPanel = new TuningPanel(this.runtimeTuning, (nextTuning) => {
       this.applyRuntimeTuning(nextTuning);
@@ -437,6 +439,9 @@ export class Game {
 
     // update camera
     this.renderer.updateCamera(rawDt, this.player.isDead ? null : this.player, this.allFairies);
+
+    // screen effects (crystal glow, freeze glow)
+    this.screenEffects.update(this.player);
 
     // update HUD
     if (this.introFlow.isPlaying()) {

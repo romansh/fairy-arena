@@ -4,24 +4,31 @@ import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 const _tmpDiff = new THREE.Vector3();
 
 /**
- * Floating power crystals that spawn periodically and grant temporary buffs.
- * - Speed boost (cyan)
- * - Shield (gold)
- * - Rapid fire (magenta)
+ * Green speed crystals that grant 1.5x speed boost for 5 seconds.
+ * Settings tunable via runtime panel.
  */
-const CRYSTAL_TYPES = [
-  { name: 'speed', color: 0x00ffcc, emissive: 0x00aa88, duration: 5000, label: 'SPEED BOOST' },
-  { name: 'shield', color: 0xffdd00, emissive: 0xaa8800, duration: 4000, label: 'SHIELD' },
-  { name: 'rapid', color: 0xff44ff, emissive: 0xaa22aa, duration: 4000, label: 'RAPID FIRE' },
-];
+const CRYSTAL_CONFIG = {
+  color: 0x22ff66,
+  emissive: 0x11aa44,
+  boostMultiplier: 1.5,
+  boostDuration: 5000, // ms
+  label: 'SPEED BOOST',
+};
 
 export class PowerCrystals {
   constructor(scene) {
     this.scene = scene;
     this.crystals = [];
-    this._spawnTimer = 8; // first crystal after 8s
+    this._spawnTimer = 8;
     this._maxCrystals = 3;
     this._time = 0;
+    this._boostMultiplier = CRYSTAL_CONFIG.boostMultiplier;
+    this._boostDuration = CRYSTAL_CONFIG.boostDuration;
+  }
+
+  setRuntimeTuning(tuning = {}) {
+    if (Number.isFinite(tuning.crystalSpeedMul)) this._boostMultiplier = tuning.crystalSpeedMul;
+    if (Number.isFinite(tuning.crystalDuration)) this._boostDuration = tuning.crystalDuration * 1000;
   }
 
   update(dt, entities, particles, hud) {
@@ -30,26 +37,22 @@ export class PowerCrystals {
 
     if (this._spawnTimer <= 0 && this.crystals.length < this._maxCrystals) {
       this._spawn();
-      this._spawnTimer = 12 + Math.random() * 8; // 12-20s between spawns
+      this._spawnTimer = 12 + Math.random() * 8;
     }
 
-    // Update active crystals
     let write = 0;
     for (let i = 0; i < this.crystals.length; i++) {
       const crystal = this.crystals[i];
       crystal.life -= dt;
 
-      // Floating bob + spin
       crystal.mesh.rotation.y += dt * 2;
       crystal.mesh.rotation.x += dt * 0.5;
       crystal.mesh.position.y = crystal.baseY + Math.sin(this._time * 2 + crystal.phase) * 0.5;
 
-      // Glow pulse
       const pulse = 0.6 + Math.sin(this._time * 3 + crystal.phase) * 0.3;
       crystal.glow.material.opacity = pulse * 0.3;
       crystal.glow.scale.setScalar(1.5 + pulse * 0.3);
 
-      // Check collection
       let collected = false;
       for (const entity of entities) {
         if (entity.isDead || entity.gameState !== 'active') continue;
@@ -70,12 +73,10 @@ export class PowerCrystals {
     }
     this.crystals.length = write;
 
-    // Update active buffs
     this._updateBuffs(entities, dt);
   }
 
   _spawn() {
-    const type = CRYSTAL_TYPES[Math.floor(Math.random() * CRYSTAL_TYPES.length)];
     const angle = Math.random() * Math.PI * 2;
     const r = 4 + Math.random() * (ARENA_RADIUS - 8);
     const x = Math.cos(angle) * r;
@@ -84,11 +85,10 @@ export class PowerCrystals {
 
     const group = new THREE.Group();
 
-    // Crystal body
     const geo = new THREE.OctahedronGeometry(0.4, 0);
     const mat = new THREE.MeshStandardMaterial({
-      color: type.color,
-      emissive: type.emissive,
+      color: CRYSTAL_CONFIG.color,
+      emissive: CRYSTAL_CONFIG.emissive,
       emissiveIntensity: 0.8,
       flatShading: true,
       metalness: 0.4,
@@ -97,10 +97,9 @@ export class PowerCrystals {
     const body = new THREE.Mesh(geo, mat);
     group.add(body);
 
-    // Outer glow
     const glowGeo = new THREE.SphereGeometry(0.7, 10, 8);
     const glowMat = new THREE.MeshBasicMaterial({
-      color: type.color,
+      color: CRYSTAL_CONFIG.color,
       transparent: true,
       opacity: 0.2,
       blending: THREE.AdditiveBlending,
@@ -115,7 +114,6 @@ export class PowerCrystals {
     this.crystals.push({
       mesh: group,
       glow,
-      type,
       baseY: y,
       phase: Math.random() * Math.PI * 2,
       life: 20 + Math.random() * 10,
@@ -123,15 +121,13 @@ export class PowerCrystals {
   }
 
   _collect(crystal, entity, particles) {
-    // Apply buff
-    entity._powerBuff = entity._powerBuff || {};
-    entity._powerBuff[crystal.type.name] = performance.now() + crystal.type.duration;
+    entity._speedBoostUntil = performance.now() + this._boostDuration;
+    entity._speedBoostMul = this._boostMultiplier;
 
-    // Effect
     if (particles) {
       particles.emit('chargeGlow', crystal.mesh.position, {
         count: 15,
-        color: crystal.type.color,
+        color: CRYSTAL_CONFIG.color,
         scale: 1.5,
       });
     }
@@ -140,24 +136,10 @@ export class PowerCrystals {
   _updateBuffs(entities, dt) {
     const now = performance.now();
     for (const entity of entities) {
-      if (!entity._powerBuff) continue;
-
-      // Speed buff
-      if (entity._powerBuff.speed && now < entity._powerBuff.speed) {
-        entity.velocity.multiplyScalar(1 + dt * 1.5); // boost
-      }
-
-      // Shield buff
-      if (entity._powerBuff.shield && now < entity._powerBuff.shield) {
-        if (!entity.isInvulnerable) {
-          entity.isInvulnerable = true;
-          entity.invulnerableUntil = entity._powerBuff.shield;
-        }
-      }
-
-      // Rapid fire buff
-      if (entity._powerBuff.rapid && now < entity._powerBuff.rapid) {
-        entity.momentum += dt * 15; // much faster fire rate
+      if (entity._speedBoostUntil && now < entity._speedBoostUntil) {
+        const mul = entity._speedBoostMul || this._boostMultiplier;
+        // Apply speed multiplier per frame
+        entity.velocity.multiplyScalar(1 + (mul - 1) * dt);
       }
     }
   }
