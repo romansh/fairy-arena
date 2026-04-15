@@ -112,7 +112,10 @@ export const FLOWER_HEAL_HEIGHT = 1.5;
 
 // === COLORS (Neon Redesign) ===
 export const COLOR_PLAYER = 0x00ffff; // Cyan Glow
-export const COLOR_BOTS = [0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344];
+export const COLOR_BOTS = [
+  0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344,
+  0x44bbff, 0xff8844, 0x88ff44, 0xff44aa, 0x44ffdd,
+];
 export const COLOR_ROCKET = 0xff0055; // Hot Pink/Red
 export const COLOR_EXPLOSION = 0xffaaaa; // Bright White-Pink
 export const COLOR_NECTAR = 0xffff00;

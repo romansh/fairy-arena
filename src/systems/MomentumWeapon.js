@@ -71,18 +71,11 @@ export class MomentumWeapon {
 
         getRocketSpawnPosition(fairy, dir, _spawnPos);
 
-        // Player fires hitscan (instant hit); bots fire projectiles
-        if (fairy.type === 'player') {
-          const shot = this._fireHitscan(fairy, _spawnPos, dir, power, fairies, cloud, scene);
-          fairy.activeRocket = null;
-          fairy.onFire();
-          newShots.push(shot);
-        } else {
-          const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
-          fairy.activeRocket = null;
-          fairy.onFire();
-          newShots.push(shot);
-        }
+        // Everyone fires plasma bolts
+        const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
+        fairy.activeRocket = null;
+        fairy.onFire();
+        newShots.push(shot);
       }
     }
 
@@ -102,7 +95,7 @@ export class MomentumWeapon {
     const sideVector = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
     const sideSign = Math.sign(sideVector.x + sideVector.z) || 1;
 
-    const mesh = this._createPlasmaMesh(power);
+    const mesh = this._createPlasmaMesh(power, fairy.color || 0x00ffff);
     mesh.position.copy(origin);
     scene.add(mesh);
     this._plasmaBolts.push({
@@ -128,12 +121,18 @@ export class MomentumWeapon {
     };
   }
 
-  _createPlasmaMesh(power) {
+  _createPlasmaMesh(power, ownerColor = 0x00ffff) {
     const group = new THREE.Group();
+    // Lighten the owner color for the bright core
+    const tmpColor = new THREE.Color(ownerColor);
+    const hsl = { h: 0, s: 0, l: 0 };
+    tmpColor.getHSL(hsl);
+    const coreColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.6), Math.min(1, hsl.l * 0.5 + 0.5));
+    const glowColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.8), Math.min(1, hsl.l * 0.3 + 0.35));
     const core = new THREE.Mesh(
       new THREE.SphereGeometry(0.11 + power * 0.04, 10, 10),
       new THREE.MeshBasicMaterial({
-        color: 0xc8fbff,
+        color: coreColor,
         transparent: true,
         opacity: 0.96,
         blending: THREE.AdditiveBlending,
@@ -143,7 +142,7 @@ export class MomentumWeapon {
     const glow = new THREE.Mesh(
       new THREE.SphereGeometry(0.24 + power * 0.05, 10, 10),
       new THREE.MeshBasicMaterial({
-        color: 0x43d9ff,
+        color: glowColor,
         transparent: true,
         opacity: 0.35,
         blending: THREE.AdditiveBlending,
