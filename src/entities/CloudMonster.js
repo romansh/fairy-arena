@@ -109,6 +109,7 @@ export class CloudMonster {
     this.mesh = createCloudPuffMesh(this.radius, true);
     this.mesh.position.copy(this.position);
     this.scene.add(this.mesh);
+    this._lightningMesh = this.mesh.getObjectByName('lightning'); // cache for perf
 
     this.tail = [];
   }
@@ -368,6 +369,7 @@ export class CloudMonster {
   }
 
   _updateTail(dt) {
+    const now = performance.now();
     let anchor = this.position;
     for (let i = 0; i < this.tail.length; i++) {
       const node = this.tail[i];
@@ -394,7 +396,7 @@ export class CloudMonster {
       node.bot.velocity.set(0, 0, 0);
       // Slowly spin and bob on the cloud puff
       node.bot.facingYaw += dt * 0.8;
-      node.bot.lookPitch = Math.sin(performance.now() * 0.002 + node.bot._cloudOrbitPhase) * 0.15;
+      node.bot.lookPitch = Math.sin(now * 0.002 + node.bot._cloudOrbitPhase) * 0.15;
       node.bot.syncMesh();
 
       node.segmentMesh.position.copy(node.segmentPosition);
@@ -414,8 +416,8 @@ export class CloudMonster {
         child.scale.z = child.userData.baseScaleZ * breath;
       }
     }
-    // Lightning flash
-    const lightning = this.mesh.getObjectByName('lightning');
+    // Lightning flash — use cached reference
+    const lightning = this._lightningMesh;
     if (lightning) {
       const flash = Math.sin(now * 0.015) > 0.97 ? 0.22 : 0.04 + Math.sin(now * 0.004) * 0.02;
       lightning.material.opacity = flash;
