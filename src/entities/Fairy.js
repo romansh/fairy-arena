@@ -90,6 +90,7 @@ export class Fairy extends Entity {
     const now = performance.now();
     if (this.activeRocket && !this.activeRocket.hasExploded) return false;
     if (this.isDead || this.gameState !== 'active') return false;
+    if (this.freezeTimer > 0) return false;
     if (now - this.lastFireTime < MOMENTUM_COOLDOWN) return false;
     // Player can fire whenever cooldown is ready (item 14)
     if (this.type === 'player') return true;

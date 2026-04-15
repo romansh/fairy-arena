@@ -211,7 +211,7 @@ export class Game {
     }
 
     // handle player input
-    if (this.introFlow.isPlaying() && !this.player.isDead) {
+    if (this.introFlow.isPlaying() && !this.player.isDead && !this.player.isFrozen) {
       this._handlePlayerInput(dt);
     }
 
@@ -230,7 +230,7 @@ export class Game {
       cloud: this.cloud,
     };
     for (const bot of this.bots) {
-      if (!bot.isDead && bot.gameState === 'active') {
+      if (!bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
         bot.updateAI(dt, gameState);
       }
     }

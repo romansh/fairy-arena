@@ -5,10 +5,17 @@ const _pushDir = new THREE.Vector3();
 const _recoilDir = new THREE.Vector3();
 const _sideDir = new THREE.Vector3();
 
+// Default freeze duration on hit (seconds) — overridden by runtime tuning
+let _freezeDuration = 1.0;
+
 export class CombatSystem {
   constructor(events) {
     this.events = events; // event emitter
     this.recentExplosions = [];
+  }
+
+  setFreezeDuration(seconds) {
+    _freezeDuration = seconds;
   }
 
   processRocketHit(rocket, entities, cloud = null) {
@@ -129,15 +136,24 @@ export class CombatSystem {
     results.hits.push({ entity: target, damage: actual });
 
     if (!target.isDead) {
-      _pushDir.copy(shot.direction).multiplyScalar(LASER_PUSH_FORCE * shot.power);
+      // Close-range hits push harder (item 2)
+      const shotDist = shot.distance ?? Infinity;
+      const closeRangeMul = shotDist < 6 ? (1.5 + (6 - shotDist) * 0.25) : 1.0;
+
+      _pushDir.copy(shot.direction).multiplyScalar(LASER_PUSH_FORCE * shot.power * closeRangeMul);
       _sideDir.set(-shot.direction.z, 0, shot.direction.x);
       if (_sideDir.lengthSq() > 0.0001) {
-        _sideDir.normalize().multiplyScalar((shot.sideSign || 1) * LASER_SIDE_FORCE * shot.power);
+        _sideDir.normalize().multiplyScalar((shot.sideSign || 1) * LASER_SIDE_FORCE * shot.power * closeRangeMul);
         _pushDir.add(_sideDir);
       }
-      _pushDir.y += 4.2 * shot.power;
+      _pushDir.y += 4.2 * shot.power * closeRangeMul;
       target.velocity.add(_pushDir);
       target.knockbackTimer = Math.max(target.knockbackTimer || 0, 0.45);
+
+      // Freeze on hit (item 1)
+      if (_freezeDuration > 0) {
+        target.freezeTimer = Math.max(target.freezeTimer || 0, _freezeDuration);
+      }
     }
 
     if (target.isDead) {

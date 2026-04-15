@@ -19,6 +19,7 @@ export class Entity {
     this.type = 'entity';
     this.gameState = 'active'; // 'active', 'stunned', 'tethered'
     this.knockbackTimer = 0;
+    this.freezeTimer = 0; // freeze (stun) on hit
     this.leader = null;
     this.tail = [];
     this.colorPulseTime = 0;
@@ -72,6 +73,14 @@ export class Entity {
     if (this.knockbackTimer > 0) {
       this.knockbackTimer -= dt;
     }
+    if (this.freezeTimer > 0) {
+      this.freezeTimer -= dt;
+      this.velocity.set(0, 0, 0);
+    }
+  }
+
+  get isFrozen() {
+    return this.freezeTimer > 0;
   }
 
   updateStunVisuals(dt) {

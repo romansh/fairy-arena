@@ -309,7 +309,7 @@ export class MomentumWeapon {
       let hitDistance = step + 1;
       for (const entity of fairies) {
         if (entity === bolt.owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
-        const distance = this._intersectSegmentSphere(bolt.previousPosition, bolt.position, entity.position, entity.radius);
+        const distance = this._intersectSegmentSphere(bolt.previousPosition, bolt.position, entity.position, entity.radius * 1.6);
         if (distance !== null && distance < hitDistance) {
           hitDistance = distance;
           hitEntity = entity;
@@ -338,6 +338,7 @@ export class MomentumWeapon {
           hitEntity,
           hitCloud,
           sideSign: bolt.sideSign,
+          distance: hitDistance,
         });
         scene.remove(bolt.mesh);
         bolt.mesh.traverse((child) => child.material?.dispose?.());
