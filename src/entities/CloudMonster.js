@@ -116,8 +116,9 @@ export class CloudMonster {
   setRuntimeTuning(tuning = {}) {
     const aggression = Number.isFinite(tuning.cloudAggression) ? tuning.cloudAggression : 0.82;
     const captureDiameter = Number.isFinite(tuning.cloudCaptureDiameter) ? tuning.cloudCaptureDiameter : 5.1;
+    const cloudSpeed = Number.isFinite(tuning.cloudSpeed) ? tuning.cloudSpeed : 3.5;
 
-    this.baseSpeed = 7.2 + aggression * 2.1;
+    this.baseSpeed = cloudSpeed + aggression * 2.1;
     this._aggressionMin = THREE.MathUtils.clamp(0.48 + aggression * 0.18, 0.48, 0.82);
     this._aggressionMax = THREE.MathUtils.clamp(0.62 + aggression * 0.22, 0.64, 0.95);
     this._steerBase = 1.8 + aggression * 0.7;

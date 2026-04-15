@@ -194,6 +194,8 @@ export class Game {
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);
+    this.combat.setFreezeDuration(this.runtimeTuning.freezeDuration);
+    this.arena.powerCrystals?.setRuntimeTuning(this.runtimeTuning);
     this.tuningPanel?.setValue(this.runtimeTuning);
   }
 

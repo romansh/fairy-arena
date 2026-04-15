@@ -49,7 +49,12 @@ export class TuningPanel {
       '</div>',
       this._controlMarkup('cloudAggression', 'Cloud Aggression', '0.45', '1.40', '0.01'),
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '3.2', '8.2', '0.1'),
+      this._controlMarkup('cloudSpeed', 'Cloud Speed', '1.0', '8.0', '0.1'),
       this._controlMarkup('fanLift', 'Fan Lift Force', '0.6', '2.8', '0.05'),
+      this._controlMarkup('freezeDuration', 'Freeze Duration (s)', '0.2', '3.0', '0.1'),
+      this._controlMarkup('crystalSpeedMul', 'Crystal Speed Boost', '1.0', '3.0', '0.1'),
+      this._controlMarkup('crystalDuration', 'Crystal Duration (s)', '1.0', '15.0', '0.5'),
+      this._controlMarkup('botCount', 'Bot Count (restart)', '1', '20', '1'),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
       '<div data-role="status" style="color:#8ac6a2;font-size:12px">Ready</div>',
       '<div style="color:#7e97b0;font-size:12px">Saved to public/game-tuning.json in dev mode</div>',
@@ -60,12 +65,22 @@ export class TuningPanel {
     this._inputs = {
       cloudAggression: this._root.querySelector('[data-key="cloudAggression"]'),
       cloudCaptureDiameter: this._root.querySelector('[data-key="cloudCaptureDiameter"]'),
+      cloudSpeed: this._root.querySelector('[data-key="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-key="fanLift"]'),
+      freezeDuration: this._root.querySelector('[data-key="freezeDuration"]'),
+      crystalSpeedMul: this._root.querySelector('[data-key="crystalSpeedMul"]'),
+      crystalDuration: this._root.querySelector('[data-key="crystalDuration"]'),
+      botCount: this._root.querySelector('[data-key="botCount"]'),
     };
     this._outputs = {
       cloudAggression: this._root.querySelector('[data-out="cloudAggression"]'),
       cloudCaptureDiameter: this._root.querySelector('[data-out="cloudCaptureDiameter"]'),
+      cloudSpeed: this._root.querySelector('[data-out="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-out="fanLift"]'),
+      freezeDuration: this._root.querySelector('[data-out="freezeDuration"]'),
+      crystalSpeedMul: this._root.querySelector('[data-out="crystalSpeedMul"]'),
+      crystalDuration: this._root.querySelector('[data-out="crystalDuration"]'),
+      botCount: this._root.querySelector('[data-out="botCount"]'),
     };
 
     for (const input of Object.values(this._inputs)) {
@@ -94,6 +109,10 @@ export class TuningPanel {
 
   _formatValue(key, value) {
     if (key === 'cloudCaptureDiameter') return `${value.toFixed(1)} m`;
+    if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
+    if (key === 'freezeDuration' || key === 'crystalDuration') return `${value.toFixed(1)}s`;
+    if (key === 'crystalSpeedMul') return `x${value.toFixed(1)}`;
+    if (key === 'botCount') return `${Math.round(value)}`;
     return value.toFixed(2);
   }
 
