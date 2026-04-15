@@ -132,6 +132,7 @@ export class Game {
     this._lookSensitivity = 0.0032;
     this._roundResetPending = false;
     this._roundOverlay = null;
+    this._cloudBeepCooldown = 0;
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -269,7 +270,13 @@ export class Game {
 
     // weapon sound + particles
     for (const shot of newShots) {
-      this.audio.play('shoot', shot.type === 'plasma' ? 0.42 : 0.5);
+      const shootVol = shot.type === 'plasma' ? 0.42 : 0.5;
+      if (shot.owner === this.player) {
+        this.audio.play('shoot', shootVol);
+      } else {
+        const d = this.player ? shot.origin.distanceTo(this.player.position) : 0;
+        this.audio.playAtDistance('shoot', shootVol, d);
+      }
       if (shot.type === 'plasma') this._onPlasmaFired(shot);
       else this._onRocketFired(shot);
     }
@@ -358,6 +365,21 @@ export class Game {
       this._onPlayerCaughtByCloud();
     }
 
+    // Cloud proximity beeping — closer = faster beeps (item 3)
+    this._cloudBeepCooldown -= dt;
+    if (this.cloud.isActive() && this.player && !this.player.isDead) {
+      const cloudDist = this.player.position.distanceTo(this.cloud.position);
+      const dangerRadius = 18;
+      if (cloudDist < dangerRadius) {
+        const urgency = 1 - cloudDist / dangerRadius; // 0..1
+        const beepInterval = 1.5 - urgency * 1.3; // 1.5s → 0.2s
+        if (this._cloudBeepCooldown <= 0) {
+          this.audio.play('cloudBeep', 0.15 + urgency * 0.4);
+          this._cloudBeepCooldown = Math.max(0.15, beepInterval);
+        }
+      }
+    }
+
     // Notify player when bots are captured by the cloud
     if (cloudState.capturedBotNames && cloudState.capturedBotNames.length > 0) {
       for (let ci = 0; ci < cloudState.capturedBotNames.length; ci++) {
@@ -365,6 +387,9 @@ export class Game {
         const botId = cloudState.capturedBotIds?.[ci];
         const msg = _pick(BOT_CAPTURE_PHRASES).replace('{name}', botName);
         this.hud.showKillFeed('Cloud', msg);
+        // Play capture "sh-sh-sh" sound at distance (item 6)
+        const captureDist = this.player.position.distanceTo(this.cloud.position);
+        this.audio.playAtDistance('capture', 0.6, captureDist);
         // Scoring: freeze-capture bonus
         if (botId != null) {
           const bonus = this.scoring.onBotCapturedByCloud(botId);
@@ -560,7 +585,12 @@ export class Game {
 
     const results = this.combat.processLaserHit(shot, this.allFairies, this.cloud);
     if (results.hitCloud || results.hits.length > 0) {
-      this.audio.play('hit', 0.48);
+      if (shot.owner === this.player) {
+        this.audio.play('hit', 0.48);
+      } else {
+        const d = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
+        this.audio.playAtDistance('hit', 0.48, d);
+      }
       this.juice.addScreenShake(0.18);
     }
 
@@ -594,7 +624,12 @@ export class Game {
     const results = this.combat.processRocketHit(rocket, this.allFairies, this.cloud);
 
     // effects
-    this.audio.play('explosion', 0.6);
+    if (rocket.owner === this.player) {
+      this.audio.play('explosion', 0.6);
+    } else {
+      const d = this.player ? pos.distanceTo(this.player.position) : 0;
+      this.audio.playAtDistance('explosion', 0.6, d);
+    }
     this.particles.emit('explosion', pos, rocket.owner !== this.player ? { count: 36, scale: 1.45 } : { count: 28, scale: 1.12 });
 
     // shake flowers
@@ -645,7 +680,12 @@ export class Game {
     const isSelfKill = killer === null;
 
     this.hud.showKillFeed(isSelfKill ? victimName : killerName, victimName + (isSelfKill ? ' (self)' : ''));
-    this.audio.play('kill', 0.5);
+    if (killer === this.player || victim === this.player) {
+      this.audio.play('kill', 0.5);
+    } else {
+      const d = this.player ? victim.position.distanceTo(this.player.position) : 0;
+      this.audio.playAtDistance('kill', 0.5, d);
+    }
     this.particles.emit('deathPoof', victim.position);
     this.particles.emit('killFlash', victim.position);
 
@@ -835,7 +875,12 @@ export class Game {
     const now = performance.now();
     entity._painAudioCooldown = entity._painAudioCooldown ?? 0;
     if (now < entity._painAudioCooldown) return;
-    this.audio.play('pain', entity === this.player ? 0.34 : 0.2);
+    if (entity === this.player) {
+      this.audio.play('pain', 0.34);
+    } else {
+      const d = this.player ? entity.position.distanceTo(this.player.position) : 0;
+      this.audio.playAtDistance('pain', 0.2, d);
+    }
     entity._painAudioCooldown = now + 550;
   }
 }

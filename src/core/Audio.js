@@ -49,6 +49,8 @@ export class Audio {
     this._buffers.stall = this._makeStallBeep();
     this._buffers.kill = this._makeKillFanfare();
     this._buffers.music = this._makeMusic();
+    this._buffers.cloudBeep = this._makeCloudBeep();
+    this._buffers.capture = this._makeCaptureSound();
   }
 
   play(id, volume = 1) {
@@ -59,6 +61,19 @@ export class Audio {
     gain.gain.value = volume;
     src.connect(gain).connect(this._master);
     src.start();
+  }
+
+  /**
+   * Play a sound with volume attenuated by distance.
+   * @param {string} id Sound identifier
+   * @param {number} baseVolume Base volume at zero distance
+   * @param {number} distance Distance from the listener
+   * @param {number} maxDist Distance at which sound is inaudible (default 50)
+   */
+  playAtDistance(id, baseVolume, distance, maxDist = 50) {
+    const attenuation = Math.max(0, 1 - distance / maxDist);
+    const vol = baseVolume * attenuation * attenuation; // quadratic falloff
+    if (vol > 0.01) this.play(id, vol);
   }
 
   playLoop(id, volume = 0.3) {
@@ -236,6 +251,39 @@ export class Audio {
                      Math.sin(2 * Math.PI * 330 * i / sr) * 0.5) * 0.03;
 
         d[i] = bass + kick + hh + pad;
+      }
+    });
+  }
+
+  _makeCloudBeep() {
+    // Radar-style pulse — short, urgent beep
+    return this._createBuffer(0.12, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const freq = 880 + 220 * t;
+        d[i] = Math.sin(2 * Math.PI * freq * i / sr) * 0.35 * (1 - t);
+      }
+    });
+  }
+
+  _makeCaptureSound() {
+    // "sh-sh-sh" fading white noise, then a low moan
+    return this._createBuffer(1.2, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        // First 0.4s: fading sh-sh-sh (amplitude-modulated noise)
+        if (t < 0.35) {
+          const localT = t / 0.35;
+          const mod = Math.abs(Math.sin(localT * Math.PI * 6)) * (1 - localT);
+          d[i] = (Math.random() * 2 - 1) * 0.32 * mod;
+        }
+        // 0.35-1.0: low moan with slight vibrato
+        if (t > 0.25) {
+          const moanT = (t - 0.25) / 0.75;
+          const moanEnv = Math.sin(moanT * Math.PI) * 0.25;
+          const vibrato = Math.sin(moanT * 22) * 8;
+          d[i] += Math.sin(2 * Math.PI * (180 + vibrato) * i / sr) * moanEnv;
+        }
       }
     });
   }
