@@ -1,5 +1,10 @@
 {
   "cloudAggression": 0.47,
   "cloudCaptureDiameter": 3.6,
-  "fanLift": 2
+  "cloudSpeed": 3.5,
+  "fanLift": 2.8,
+  "freezeDuration": 1,
+  "crystalSpeedMul": 1.5,
+  "crystalDuration": 5,
+  "botCount": 20
 }

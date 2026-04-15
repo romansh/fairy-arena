@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { MomentumWeapon, getRocketSpawnPosition } from '../src/systems/MomentumWeapon.js';
+import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection } from '../src/systems/MomentumWeapon.js';
 import { Rocket } from '../src/entities/Rocket.js';
 
 describe('MomentumWeapon ricochets', () => {
@@ -52,5 +52,34 @@ describe('MomentumWeapon ricochets', () => {
     expect(spawn.x).toBeCloseTo(2, 5);
     expect(spawn.y).toBeCloseTo(3, 5);
     expect(spawn.z).toBeGreaterThan(4);
+  });
+
+  it('aims player shots at the bot under the camera crosshair to avoid third-person parallax misses', () => {
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
+    const targetPoint = new THREE.Vector3(0, 1.2, 0);
+    camera.position.set(2.2, 2.6, 6.5);
+    camera.lookAt(targetPoint);
+    camera.updateMatrixWorld(true);
+
+    const origin = new THREE.Vector3(1.7, 1.1, 1.2);
+    const fallbackDirection = new THREE.Vector3();
+    camera.getWorldDirection(fallbackDirection);
+    const targetBot = {
+      isDead: false,
+      type: 'bot',
+      gameState: 'active',
+      position: targetPoint.clone(),
+      radius: 0.6,
+    };
+    const dir = getPlayerShotDirection(origin, camera, fallbackDirection, [targetBot], null, null, 20);
+    const fallbackClosestPoint = origin.clone().addScaledVector(
+      fallbackDirection,
+      targetPoint.clone().sub(origin).dot(fallbackDirection),
+    );
+    const fallbackDistance = fallbackClosestPoint.distanceTo(targetPoint);
+
+    const closestPoint = origin.clone().addScaledVector(dir, targetPoint.clone().sub(origin).dot(dir));
+    expect(fallbackDistance).toBeGreaterThan(targetBot.radius * 1.6);
+    expect(closestPoint.distanceTo(targetPoint)).toBeLessThan(targetBot.radius * 1.6);
   });
 });

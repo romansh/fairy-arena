@@ -76,6 +76,13 @@ const BOT_CAPTURE_PHRASES = [
   '{name} couldn\'t escape the storm!',
   '{name} was engulfed!',
 ];
+const NEW_RIVAL_PHRASES = [
+  'Fresh rivals flutter into the arena!',
+  'New challengers drift in on the wind!',
+  'The greenhouse admits a new wave of contenders!',
+  'More fairies rush in to face the storm!',
+  'New opponents sparkle into the fight!',
+];
 
 function _pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
@@ -150,7 +157,8 @@ export class Game {
         e.preventDefault();
         this.pauseMenu.toggle(
           () => { /* resume — game loop continues automatically */ },
-          () => { this._resetRound(); }, // restart
+          () => { this._resetRound({ rebuildBots: true }); },
+          () => { this._resetRound({ rebuildBots: true, toSpectator: true }); },
         );
       }
     };
@@ -161,17 +169,6 @@ export class Game {
     // build arena
     this.arena.create();
     this.arena.setRuntimeTuning(this.runtimeTuning);
-
-    // create bots first (they fight during spectator mode)
-    const botDifficulties = ['easy', 'medium', 'medium', 'hard'];
-    for (let i = 0; i < BOT_COUNT; i++) {
-      const bot = new Bot(COLOR_BOTS[i % COLOR_BOTS.length], botDifficulties[i % botDifficulties.length]);
-      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies);
-      bot.respawn(spawnPos);
-      this.renderer.add(bot.mesh);
-      this.bots.push(bot);
-      this.allFairies.push(bot);
-    }
 
     // player created but not spawned until first click
     this.player = new Fairy(COLOR_PLAYER);
@@ -184,19 +181,85 @@ export class Game {
     this.allFairies.push(this.player);
     this.renderer.add(this.player.mesh);
 
+    this._rebuildBotRoster();
+
     // start game loop
     this._running = true;
     this._lastTime = performance.now();
     this._update();
   }
 
+  _getDesiredBotCount() {
+    return this.runtimeTuning?.botCount ?? BOT_COUNT;
+  }
+
+  _getRespawnWaveSize() {
+    return this.runtimeTuning?.capturedBotsForRespawn ?? 3;
+  }
+
+  _getActiveBotCount() {
+    let count = 0;
+    for (const bot of this.bots) {
+      if (!bot.isDead && bot.gameState === 'active') count++;
+    }
+    return count;
+  }
+
+  _createBot(index = this.bots.length) {
+    const botDifficulties = ['easy', 'medium', 'medium', 'hard'];
+    const bot = new Bot(COLOR_BOTS[index % COLOR_BOTS.length], botDifficulties[index % botDifficulties.length]);
+    this.renderer.add(bot.mesh);
+    this.bots.push(bot);
+    this.allFairies.push(bot);
+    return bot;
+  }
+
+  _rebuildBotRoster() {
+    for (const bot of this.bots) {
+      this._respawnTimers.delete(bot.id);
+      this.renderer.remove(bot.mesh);
+    }
+    this.allFairies = this.allFairies.filter((entity) => entity.type !== 'bot');
+    this.bots = [];
+
+    for (let i = 0; i < this._getDesiredBotCount(); i++) {
+      const bot = this._createBot(i);
+      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== this.player));
+      bot.respawn(spawnPos);
+    }
+  }
+
+  _spawnRivalWave(count) {
+    const wasAlone = this._getActiveBotCount() === 0;
+    let spawned = 0;
+    for (let i = 0; i < count; i++) {
+      const bot = this._createBot();
+      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== bot), this.combat.recentExplosions);
+      bot.respawn(spawnPos);
+      this.particles.emit('spawnShimmer', bot.position, { count: 10, scale: 0.9 });
+      spawned++;
+    }
+
+    if (spawned > 0) {
+      const phrase = wasAlone ? _pick(NEW_RIVAL_PHRASES) : `${spawned} new rivals join the arena!`;
+      this.hud.showKillFeed('Arena', phrase);
+      this.hud.showCaptureAlert(phrase);
+    }
+  }
+
   applyRuntimeTuning(nextTuning) {
+    const prevBotCount = this._getDesiredBotCount();
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);
     this.combat.setFreezeDuration(this.runtimeTuning.freezeDuration);
     this.arena.powerCrystals?.setRuntimeTuning(this.runtimeTuning);
     this.tuningPanel?.setValue(this.runtimeTuning);
+
+    if (this._running && prevBotCount !== this._getDesiredBotCount()) {
+      this._resetRound({ rebuildBots: true });
+      this.hud.showKillFeed('Arena', `Roster restarted with ${this._getDesiredBotCount()} bots`);
+    }
   }
 
   _update() {
@@ -284,7 +347,7 @@ export class Game {
     if (!this.player.isDead) {
       this.player.intentToFire = this.input.wasClicked;
     }
-    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud);
+    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, this.renderer.camera);
     this.perf.section('weapons', performance.now() - t0);
     this.perf.event('rocketFires', newShots.length);
 
@@ -419,18 +482,10 @@ export class Game {
       }
       // Track captured count for respawn wave (item 10)
       this._capturedBotCount += cloudState.capturedBotNames.length;
-      if (this._capturedBotCount >= 3) {
-        this._capturedBotCount = 0;
-        let respawned = 0;
-        for (const bot of this.bots) {
-          if (bot.isDead && respawned < 3) {
-            this._doRespawn(bot);
-            respawned++;
-          }
-        }
-        if (respawned > 0) {
-          this.hud.showKillFeed('☀', `${respawned} fairies respawned!`);
-        }
+      const waveSize = this._getRespawnWaveSize();
+      while (this._capturedBotCount >= waveSize) {
+        this._capturedBotCount -= waveSize;
+        this._spawnRivalWave(waveSize);
       }
     }
 
@@ -835,7 +890,8 @@ export class Game {
     }, delayMs);
   }
 
-  _resetRound() {
+  _resetRound(options = {}) {
+    const { rebuildBots = false, toSpectator = false } = options;
     this.weapon.cleanup(this.renderer.scene);
     this.combat.recentExplosions.length = 0;
     this._respawnTimers.clear();
@@ -843,8 +899,24 @@ export class Game {
     this.cloud.reset(this.bots);
     this.scoring.reset();
 
-    for (const bot of this.bots) {
-      this._doRespawn(bot);
+    if (rebuildBots || this.bots.length !== this._getDesiredBotCount()) {
+      this._rebuildBotRoster();
+    } else {
+      for (const bot of this.bots) {
+        this._doRespawn(bot);
+      }
+    }
+
+    if (toSpectator) {
+      this.introFlow.resetToSpectator();
+      this.player.isDead = true;
+      this.player.gameState = 'inactive';
+      this.player.velocity.set(0, 0, 0);
+      this.player.position.set(0, -100, 0);
+      if (this.player.mesh) this.player.mesh.visible = false;
+      this.renderer.setCameraMode('spectator');
+      this._hitStopTimer = 0;
+      return;
     }
 
     this._spawnPlayer();

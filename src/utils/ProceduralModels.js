@@ -45,6 +45,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
 
   const skirtGeo = getSharedGeo('fairySkirt', () => new THREE.ConeGeometry(FAIRY_RADIUS * 0.82, FAIRY_RADIUS * 1.18, 12));
   const skirt = new THREE.Mesh(skirtGeo, dressMat);
+  skirt.name = 'fairySkirt';
   skirt.position.set(0, FAIRY_RADIUS * 0.2, 0.04);
   skirt.castShadow = true;
   group.add(skirt);
@@ -729,6 +730,7 @@ export function createGrassPatch() {
 
 function applyFairyColor(group, color) {
   const torso = group.getObjectByName('fairyTorso');
+  const skirt = group.getObjectByName('fairySkirt');
   const hair = group.getObjectByName('fairyHair');
   const wingL = group.getObjectByName('fairyWingL');
   const wingR = group.getObjectByName('fairyWingR');
@@ -738,11 +740,16 @@ function applyFairyColor(group, color) {
   const glow = group.getObjectByName('fairyGlow');
   const launcher = group.getObjectByName('fairyLauncher');
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
+  const torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : null;
 
-  if (torso?.material) {
-    torso.material.color.setHex(color);
-    torso.material.emissive.setHex(color);
-  }
+  const recolorDressMaterial = (material) => {
+    if (!material?.color) return;
+    material.color.setHex(color);
+    if (material.emissive) material.emissive.setHex(color);
+  };
+
+  if (torso?.material) recolorDressMaterial(torso.material);
+  if (skirt?.material) recolorDressMaterial(skirt.material);
   if (hair?.material) {
     hair.material.color.setHex(color);
     hair.material.emissive.setHex(color);
@@ -759,6 +766,21 @@ function applyFairyColor(group, color) {
   if (glow?.material) {
     glow.material.color.setHex(color);
     glow.material.emissive.setHex(color);
+  }
+
+  // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like
+  // material that matched the original torso color in the exported template.
+  if (torsoBaseColor) {
+    group.traverse((node) => {
+      if (!node?.isMesh || !node.material?.color) return;
+      const material = node.material;
+      const delta = Math.abs(material.color.r - torsoBaseColor.r)
+        + Math.abs(material.color.g - torsoBaseColor.g)
+        + Math.abs(material.color.b - torsoBaseColor.b);
+      if (delta < 0.08) {
+        recolorDressMaterial(material);
+      }
+    });
   }
 
   group.userData.wings = [wingL, wingR].filter(Boolean);

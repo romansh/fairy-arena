@@ -10,6 +10,14 @@ import { randRange, dist } from '../utils/math.js';
 const _tmpDir = new THREE.Vector3();
 const _separationDir = new THREE.Vector3();
 
+function isAttackableTarget(bot, entity) {
+  return !!entity
+    && entity !== bot
+    && !entity.isDead
+    && entity.type !== 'rocket'
+    && entity.gameState === 'active';
+}
+
 const BOT_NAMES = [
   'Luna', 'Zephyr', 'Petal', 'Ivy', 'Bramble', 'Fern', 'Clover', 'Thistle',
   'Moth', 'Dusk', 'Briar', 'Sorrel', 'Aster', 'Maple', 'Willow', 'Sage',
@@ -97,7 +105,7 @@ export class Bot extends Fairy {
     if (entities && this.health > 30) {
       let nearest = null, nearestScore = Infinity;
       for (const e of entities) {
-        if (e === this || e.isDead || e.type === 'rocket') continue;
+        if (!isAttackableTarget(this, e)) continue;
         const d = dist(this.position, e.position);
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
         const pushScore = d * 0.45 + cloudDistance * 0.95;
@@ -203,7 +211,8 @@ export class Bot extends Fairy {
   }
 
   _doAttack(dt, gameState) {
-    if (!this.targetEntity || this.targetEntity.isDead) {
+    if (!isAttackableTarget(this, this.targetEntity)) {
+      this.targetEntity = null;
       this.aiState = 'roam';
       return;
     }
@@ -293,7 +302,7 @@ export class Bot extends Fairy {
   }
 
   canFire() {
-    if (!this.targetEntity || this.targetEntity.isDead) return false;
+    if (!isAttackableTarget(this, this.targetEntity)) return false;
     const distance = dist(this.position, this.targetEntity.position);
     if (distance < 4.5 || distance > this._engageRange) return false;
     if (performance.now() - this.lastFireTime < this._botFireCooldown) return false;
@@ -309,7 +318,7 @@ export class Bot extends Fairy {
   }
 
   getAimDirection(targets) {
-    if (!this.targetEntity || this.targetEntity.isDead) {
+    if (!isAttackableTarget(this, this.targetEntity)) {
       return new THREE.Vector3(0, -0.2, -1).normalize();
     }
     const dir = new THREE.Vector3().subVectors(this.targetEntity.position, this.position).normalize();

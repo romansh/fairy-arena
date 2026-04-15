@@ -4,6 +4,7 @@ export class PauseMenu {
     this._overlay = null;
     this._onResume = null;
     this._onRestart = null;
+    this._onExit = null;
     this._build();
   }
 
@@ -21,7 +22,8 @@ export class PauseMenu {
       '<div style="padding:32px 48px;border:1px solid rgba(255,255,255,0.15);border-radius:20px;background:rgba(8,12,20,0.82);box-shadow:0 18px 60px rgba(0,0,0,0.4)">',
       '<div style="color:#f4fbff;font-size:42px;font-weight:900;letter-spacing:3px;margin-bottom:28px">PAUSED</div>',
       '<button id="pause-resume" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#44aaff,#6644ff);color:#fff;cursor:pointer;transition:transform 0.1s">RESUME</button>',
-      '<button id="pause-restart" style="display:block;width:220px;margin:0 auto;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#ff6644,#ff4488);color:#fff;cursor:pointer;transition:transform 0.1s">RESTART</button>',
+      '<button id="pause-restart" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#ff6644,#ff4488);color:#fff;cursor:pointer;transition:transform 0.1s">RESTART</button>',
+      '<button id="pause-exit" style="display:block;width:220px;margin:0 auto;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#667788,#334455);color:#fff;cursor:pointer;transition:transform 0.1s">EXIT TO SPECTATOR</button>',
       '</div>',
     ].join('');
 
@@ -37,23 +39,29 @@ export class PauseMenu {
       if (this._onRestart) this._onRestart();
       this.resume();
     });
+    overlay.querySelector('#pause-exit').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this._onExit) this._onExit();
+      this.resume();
+    });
   }
 
   get isPaused() { return this._paused; }
 
-  toggle(onResume, onRestart) {
+  toggle(onResume, onRestart, onExit) {
     if (this._paused) {
       this.resume();
     } else {
-      this.pause(onResume, onRestart);
+      this.pause(onResume, onRestart, onExit);
     }
   }
 
-  pause(onResume, onRestart) {
+  pause(onResume, onRestart, onExit) {
     if (this._paused) return;
     this._paused = true;
     this._onResume = onResume;
     this._onRestart = onRestart;
+    this._onExit = onExit;
     this._overlay.style.display = 'flex';
     if (document.pointerLockElement) document.exitPointerLock();
   }

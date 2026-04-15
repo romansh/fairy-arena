@@ -55,6 +55,7 @@ export class TuningPanel {
       this._controlMarkup('crystalSpeedMul', 'Crystal Speed Boost', '1.0', '3.0', '0.1'),
       this._controlMarkup('crystalDuration', 'Crystal Duration (s)', '1.0', '15.0', '0.5'),
       this._controlMarkup('botCount', 'Bot Count (restart)', '1', '20', '1'),
+      this._controlMarkup('capturedBotsForRespawn', 'Respawn Wave Trigger', '1', '10', '1'),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
       '<div data-role="status" style="color:#8ac6a2;font-size:12px">Ready</div>',
       '<div style="color:#7e97b0;font-size:12px">Saved to public/game-tuning.json in dev mode</div>',
@@ -71,6 +72,7 @@ export class TuningPanel {
       crystalSpeedMul: this._root.querySelector('[data-key="crystalSpeedMul"]'),
       crystalDuration: this._root.querySelector('[data-key="crystalDuration"]'),
       botCount: this._root.querySelector('[data-key="botCount"]'),
+      capturedBotsForRespawn: this._root.querySelector('[data-key="capturedBotsForRespawn"]'),
     };
     this._outputs = {
       cloudAggression: this._root.querySelector('[data-out="cloudAggression"]'),
@@ -81,6 +83,7 @@ export class TuningPanel {
       crystalSpeedMul: this._root.querySelector('[data-out="crystalSpeedMul"]'),
       crystalDuration: this._root.querySelector('[data-out="crystalDuration"]'),
       botCount: this._root.querySelector('[data-out="botCount"]'),
+      capturedBotsForRespawn: this._root.querySelector('[data-out="capturedBotsForRespawn"]'),
     };
 
     for (const input of Object.values(this._inputs)) {
@@ -113,6 +116,7 @@ export class TuningPanel {
     if (key === 'freezeDuration' || key === 'crystalDuration') return `${value.toFixed(1)}s`;
     if (key === 'crystalSpeedMul') return `x${value.toFixed(1)}`;
     if (key === 'botCount') return `${Math.round(value)}`;
+    if (key === 'capturedBotsForRespawn') return `${Math.round(value)}`;
     return value.toFixed(2);
   }
 

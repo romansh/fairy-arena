@@ -11,20 +11,66 @@ const _spawnWorld = new THREE.Vector3();
 const _targetOffset = new THREE.Vector3();
 const _segmentDir = new THREE.Vector3();
 const _segmentToCenter = new THREE.Vector3();
+const _cameraAimDir = new THREE.Vector3();
+const _cameraAimTarget = new THREE.Vector3();
+const _playerAimDir = new THREE.Vector3();
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
-  // For the player, fire from center + forward offset along aim direction for crosshair accuracy
-  if (fairy.type === 'player') {
-    return target.copy(fairy.position).addScaledVector(direction, 1.0);
-  }
-
   const launcherBarrel = fairy.mesh?.userData?.launcherBarrel;
   if (launcherBarrel && typeof launcherBarrel.getWorldPosition === 'function') {
     launcherBarrel.getWorldPosition(target);
     return target.addScaledVector(direction, 0.28);
   }
 
+  // For the player, fire from center + forward offset along aim direction for crosshair accuracy
+  if (fairy.type === 'player') {
+    return target.copy(fairy.position).addScaledVector(direction, 1.0);
+  }
+
   return target.copy(fairy.position).addScaledVector(direction, 1.15);
+}
+
+export function getPlayerShotDirection(origin, camera, fallbackDirection, targets = [], owner = null, cloud = null, maxRange = LASER_RANGE, target = new THREE.Vector3()) {
+  if (!camera || typeof camera.getWorldDirection !== 'function') {
+    return target.copy(fallbackDirection).normalize();
+  }
+
+  camera.getWorldDirection(_cameraAimDir).normalize();
+  let hitDistance = maxRange;
+  let hitFound = false;
+
+  for (const entity of targets) {
+    if (!entity || entity === owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+    const t = intersectRaySphere(camera.position, _cameraAimDir, entity.position, entity.radius * 1.6, hitDistance);
+    if (t !== null && t < hitDistance) {
+      hitDistance = t;
+      hitFound = true;
+    }
+  }
+
+  if (cloud && cloud.health > 0) {
+    const t = intersectRaySphere(camera.position, _cameraAimDir, cloud.position, cloud.radius, hitDistance);
+    if (t !== null && t < hitDistance) {
+      hitDistance = t;
+      hitFound = true;
+    }
+  }
+
+  _cameraAimTarget.copy(camera.position).addScaledVector(_cameraAimDir, hitFound ? hitDistance : maxRange);
+  return target.subVectors(_cameraAimTarget, origin).normalize();
+}
+
+function intersectRaySphere(origin, direction, center, radius, maxDist) {
+  _targetOffset.subVectors(center, origin);
+  const tca = _targetOffset.dot(direction);
+  if (tca < 0 || tca > maxDist) return null;
+  const d2 = _targetOffset.lengthSq() - tca * tca;
+  const r2 = radius * radius;
+  if (d2 > r2) return null;
+  const thc = Math.sqrt(r2 - d2);
+  const t = tca - thc;
+  if (t < 0 || t > maxDist) return null;
+  return t;
 }
 
 function reflectRocket(rocket, normal) {
@@ -50,7 +96,7 @@ export class MomentumWeapon {
     this._beamLines = []; // hitscan beam visuals
   }
 
-  update(fairies, dt, scene, arena, cloud = null) {
+  update(fairies, dt, scene, arena, cloud = null, camera = null) {
     const newShots = [];
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
@@ -66,10 +112,25 @@ export class MomentumWeapon {
         for (let i = 0; i < fairies.length; i++) {
           if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
         }
-        const dir = fairy.getAimDirection(_tmpTargets);
+        const fallbackDir = fairy.getAimDirection(_tmpTargets);
         const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.15);
 
-        getRocketSpawnPosition(fairy, dir, _spawnPos);
+        const dir = fairy.type === 'player'
+          ? getPlayerShotDirection(
+            getRocketSpawnPosition(fairy, fallbackDir, _spawnPos),
+            camera,
+            fallbackDir,
+            fairies,
+            fairy,
+            cloud,
+            LASER_RANGE,
+            _playerAimDir,
+          )
+          : fallbackDir;
+
+        if (fairy.type !== 'player') {
+          getRocketSpawnPosition(fairy, dir, _spawnPos);
+        }
 
         // Everyone fires plasma bolts
         const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
@@ -275,16 +336,7 @@ export class MomentumWeapon {
   }
 
   _intersectSphere(origin, direction, center, radius, maxDist) {
-    _targetOffset.subVectors(center, origin);
-    const tca = _targetOffset.dot(direction);
-    if (tca < 0 || tca > maxDist) return null;
-    const d2 = _targetOffset.lengthSq() - tca * tca;
-    const r2 = radius * radius;
-    if (d2 > r2) return null;
-    const thc = Math.sqrt(r2 - d2);
-    const t = tca - thc;
-    if (t < 0 || t > maxDist) return null;
-    return t;
+    return intersectRaySphere(origin, direction, center, radius, maxDist);
   }
 
   _updatePlasmaBolts(dt, fairies, cloud, scene) {

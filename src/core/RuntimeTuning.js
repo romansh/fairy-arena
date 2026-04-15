@@ -11,6 +11,7 @@ export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   crystalSpeedMul: 1.5,
   crystalDuration: 5.0,
   botCount: 9,
+  capturedBotsForRespawn: 3,
 });
 
 function clampValue(value, min, max, fallback) {
@@ -28,6 +29,12 @@ export function normalizeRuntimeTuning(value = {}) {
     crystalSpeedMul: clampValue(value.crystalSpeedMul, 1.0, 3.0, DEFAULT_RUNTIME_TUNING.crystalSpeedMul),
     crystalDuration: clampValue(value.crystalDuration, 1.0, 15.0, DEFAULT_RUNTIME_TUNING.crystalDuration),
     botCount: clampValue(Math.round(value.botCount ?? DEFAULT_RUNTIME_TUNING.botCount), 1, 20, DEFAULT_RUNTIME_TUNING.botCount),
+    capturedBotsForRespawn: clampValue(
+      Math.round(value.capturedBotsForRespawn ?? DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn),
+      1,
+      10,
+      DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn,
+    ),
   };
 }
 
