@@ -172,10 +172,10 @@ export function createFairyMesh(color = COLOR_PLAYER) {
 
   const wingL = new THREE.Group();
   wingL.name = 'fairyWingL';
-  wingL.position.set(-FAIRY_RADIUS * 0.18, FAIRY_RADIUS * 0.98, -FAIRY_RADIUS * 0.32);
-  wingL.rotation.set(0.16, -0.08, 0.42);
+  wingL.position.set(-FAIRY_RADIUS * 0.12, FAIRY_RADIUS * 1.02, -FAIRY_RADIUS * 0.52);
+  wingL.rotation.set(0.25, -0.22, 0.42);
   wingL.userData.baseRotZ = 0.42;
-  wingL.userData.baseRotX = 0.16;
+  wingL.userData.baseRotX = 0.25;
   const wingLUp = new THREE.Mesh(upperWingGeo, wingMat);
   wingLUp.name = 'fairyWingLMesh';
   wingLUp.scale.set(0.72, 0.8, 1);
@@ -189,10 +189,11 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const wingR = wingL.clone();
   wingR.name = 'fairyWingR';
   wingR.position.x *= -1;
-  wingR.rotation.x = 0.16;
+  wingR.rotation.x = 0.25;
+  wingR.rotation.y = 0.22;
   wingR.rotation.z = -0.42;
   wingR.userData.baseRotZ = -0.42;
-  wingR.userData.baseRotX = 0.16;
+  wingR.userData.baseRotX = 0.25;
   wingR.scale.x = -1;
   wingR.getObjectByName('fairyWingLMesh').name = 'fairyWingRMesh';
   group.add(wingR);

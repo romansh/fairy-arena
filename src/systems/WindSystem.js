@@ -19,18 +19,18 @@ export class WindSystem {
     this._streamParticles = [];
     this._liftMultiplier = 1.45;
 
-    // Shared geometries
-    this._fanGeo = new THREE.CylinderGeometry(1.2, 1.2, 0.3, 12);
+    // Shared geometries — larger fans for visibility (item 17)
+    this._fanGeo = new THREE.CylinderGeometry(2.2, 2.2, 0.5, 16);
     this._fanBladeMat = new THREE.MeshStandardMaterial({
-      color: 0x556677,
-      metalness: 0.7,
-      roughness: 0.3,
+      color: 0x667788,
+      metalness: 0.8,
+      roughness: 0.2,
       flatShading: true,
     });
     this._fanGlowMat = new THREE.MeshBasicMaterial({
-      color: 0x44aaff,
+      color: 0x66ccff,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -125,17 +125,17 @@ export class WindSystem {
     if (directionY < 0) housing.rotation.x = Math.PI; // flip ceiling fans
     group.add(housing);
 
-    // Glowing center
+    // Glowing center — brighter for visibility
     const glow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.4, 0.4, 0.35, 8),
+      new THREE.CylinderGeometry(0.7, 0.7, 0.55, 8),
       this._fanGlowMat.clone(),
     );
     group.add(glow);
 
-    // Fan blades (visual spinning)
+    // Fan blades (visual spinning) — larger
     const bladeGroup = new THREE.Group();
-    const bladeGeo = new THREE.BoxGeometry(0.9, 0.04, 0.15);
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x889999, metalness: 0.6, roughness: 0.4, flatShading: true });
+    const bladeGeo = new THREE.BoxGeometry(1.7, 0.06, 0.28);
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0x99aabb, metalness: 0.6, roughness: 0.3, flatShading: true });
     for (let i = 0; i < 4; i++) {
       const blade = new THREE.Mesh(bladeGeo, bladeMat);
       blade.rotation.y = (i / 4) * Math.PI * 2;
