@@ -3,98 +3,140 @@ import * as THREE from 'three';
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
 const _swirl = new THREE.Vector3();
+const _waypointDir = new THREE.Vector3();
 
-function createSegmentMesh(radius) {
+// --- Volumetric cloud puff mesh (fluffy cumulus look) ---
+function createCloudPuffMesh(radius, isHead = false) {
   const group = new THREE.Group();
+  const puffCount = isHead ? 11 : 6;
+  const puffMat = new THREE.MeshStandardMaterial({
+    color: 0xf3f8ff,
+    emissive: 0x0f1c24,
+    emissiveIntensity: 0.04,
+    transparent: true,
+    opacity: 0.82,
+    roughness: 1,
+    depthWrite: false,
+  });
 
-  const shell = new THREE.Mesh(
-    new THREE.SphereGeometry(1, 18, 18),
-    new THREE.MeshBasicMaterial({
-      color: 0x59d8ff,
+  const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+  for (let i = 0; i < 3; i++) {
+    const corePuff = new THREE.Mesh(puffGeo, puffMat.clone());
+    corePuff.position.set(
+      (Math.random() - 0.5) * radius * 0.22,
+      (Math.random() - 0.5) * radius * 0.18,
+      (Math.random() - 0.5) * radius * 0.22,
+    );
+    const scale = radius * (0.58 + Math.random() * 0.12);
+    corePuff.scale.set(scale * 1.1, scale * 0.88, scale);
+    corePuff.userData.phase = Math.random() * Math.PI * 2;
+    corePuff.userData.baseY = corePuff.position.y;
+    corePuff.userData.baseScaleX = corePuff.scale.x;
+    corePuff.userData.baseScaleZ = corePuff.scale.z;
+    group.add(corePuff);
+  }
+
+  for (let i = 0; i < puffCount; i++) {
+    const puff = new THREE.Mesh(puffGeo, puffMat.clone());
+    const angle = (i / puffCount) * Math.PI * 2 + Math.random() * 0.5;
+    const r = radius * (0.45 + Math.random() * 0.3);
+    const yOff = (Math.random() - 0.5) * radius * 0.5;
+    puff.position.set(Math.cos(angle) * r, yOff, Math.sin(angle) * r);
+    const s = radius * (0.4 + Math.random() * 0.25);
+    puff.scale.set(s * (0.85 + Math.random() * 0.3), s * (0.7 + Math.random() * 0.2), s * (0.85 + Math.random() * 0.3));
+    puff.userData.phase = Math.random() * Math.PI * 2;
+    puff.userData.baseY = puff.position.y;
+    puff.userData.baseScaleX = puff.scale.x;
+    puff.userData.baseScaleZ = puff.scale.z;
+    group.add(puff);
+  }
+
+  // Lightning glow core for head
+  if (isHead) {
+    const lightningMat = new THREE.MeshBasicMaterial({
+      color: 0x99ddff,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.08,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-    }),
-  );
-  shell.scale.setScalar(radius);
-  group.add(shell);
-
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(radius * 0.75, radius * 0.09, 10, 28),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.5,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  ring.rotation.x = Math.PI * 0.5;
-  group.add(ring);
+    });
+    const lightningGeo = new THREE.SphereGeometry(1, 8, 6);
+    const lightning = new THREE.Mesh(lightningGeo, lightningMat);
+    lightning.scale.set(radius * 0.7, radius * 0.45, radius * 0.7);
+    lightning.name = 'lightning';
+    group.add(lightning);
+  }
 
   return group;
+}
+
+function createSegmentMesh(radius) {
+  return createCloudPuffMesh(radius, false);
 }
 
 export class CloudMonster {
   constructor(scene) {
     this.type = 'cloud';
     this.scene = scene;
-    this.position = new THREE.Vector3(0, 9.2, 0);
-    this.velocity = new THREE.Vector3();
-    this.radius = 0.82;
-    this.segmentRadius = 0.68;
-    this.tailSpacing = 1.45;
-    this.baseSpeed = 23.04; // doubled from 11.52
+    this.position = new THREE.Vector3(0, 10, 0);
+    this.velocity = new THREE.Vector3(4.6, 0.2, 3.2);
+    this.radius = 1.8;
+    this.segmentRadius = 1.2;
+    this.tailSpacing = 2.0;
+    this.baseSpeed = 8.9;
     this.speed = this.baseSpeed;
     this.health = 320;
     this.maxHealth = 320;
+    this._aggressionMin = 0.62;
+    this._aggressionMax = 0.82;
+    this._steerBase = 2.4;
+    this._steerScale = 2.1;
+    this._playerBias = -0.2;
+    this._botBias = 0.2;
+    this._captureDiameter = 5.1;
+    this._headCaptureRadius = this._captureDiameter * 0.5;
+    this._tailCaptureRadius = this._headCaptureRadius * 0.76;
     this.spawnTime = performance.now();
     this._targetId = null;
+    this._switchCooldown = 0;
 
-    this.mesh = new THREE.Group();
+    // Snake patrol waypoints - cloud moves in a circuit when not chasing
+    this._patrolAngle = 0;
+    this._patrolRadius = 14;
+    this._patrolAltitude = 10;
+    this._patrolVerticalPhase = 0;
 
-    const coreGeo = new THREE.SphereGeometry(1, 28, 28);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0x84f7ff,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.coreMesh = new THREE.Mesh(coreGeo, coreMat);
-    this.mesh.add(this.coreMesh);
-
-    const haloGeo = new THREE.SphereGeometry(1, 20, 20);
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0x1bc4ff,
-      transparent: true,
-      opacity: 0.18,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      wireframe: true,
-    });
-    this.haloMesh = new THREE.Mesh(haloGeo, haloMat);
-    this.mesh.add(this.haloMesh);
-
-    const beacon = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.1, 1),
-      new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.beaconMesh = beacon;
-    this.mesh.add(beacon);
-
+    this.mesh = createCloudPuffMesh(this.radius, true);
     this.mesh.position.copy(this.position);
     this.scene.add(this.mesh);
 
     this.tail = [];
   }
+
+  setRuntimeTuning(tuning = {}) {
+    const aggression = Number.isFinite(tuning.cloudAggression) ? tuning.cloudAggression : 0.82;
+    const captureDiameter = Number.isFinite(tuning.cloudCaptureDiameter) ? tuning.cloudCaptureDiameter : 5.1;
+
+    this.baseSpeed = 7.2 + aggression * 2.1;
+    this._aggressionMin = THREE.MathUtils.clamp(0.48 + aggression * 0.18, 0.48, 0.82);
+    this._aggressionMax = THREE.MathUtils.clamp(0.62 + aggression * 0.22, 0.64, 0.95);
+    this._steerBase = 1.8 + aggression * 0.7;
+    this._steerScale = 1.6 + aggression * 1.25;
+    this._playerBias = THREE.MathUtils.lerp(0.35, -0.8, aggression);
+    this._botBias = THREE.MathUtils.lerp(-0.15, 0.45, aggression);
+    this._captureDiameter = captureDiameter;
+    this._headCaptureRadius = captureDiameter * 0.5;
+    this._tailCaptureRadius = this._headCaptureRadius * 0.76;
+    this.speed = this.baseSpeed;
+  }
+
+  getRuntimeStats() {
+    return {
+      aggressionMin: this._aggressionMin,
+      aggressionMax: this._aggressionMax,
+      speed: this.baseSpeed,
+      captureDiameter: this._captureDiameter,
+    };}
 
   isActive() {
     return this.health > 0;
@@ -110,14 +152,12 @@ export class CloudMonster {
 
   takeHit(amount, explosionPosition = null) {
     if (!this.isActive()) return false;
-
     this.health = Math.max(0, this.health - amount);
-    this.speed = Math.min(16.4, this.speed + 0.28);
     if (explosionPosition) {
       _segmentDrift.subVectors(this.position, explosionPosition);
       if (_segmentDrift.lengthSq() > 0.0001) {
         _segmentDrift.normalize();
-        this.velocity.addScaledVector(_segmentDrift, 4.1);
+        this.velocity.addScaledVector(_segmentDrift, 4.2);
       }
     }
     return true;
@@ -131,10 +171,12 @@ export class CloudMonster {
 
     this.mesh.visible = true;
     const age = (performance.now() - this.spawnTime) / 1000;
-    const aggression = THREE.MathUtils.clamp(age / 3.2, 0.78, 1.25);
-    const captureScale = THREE.MathUtils.clamp((age - 0.8) / 5.4, 0.58, 1);
-    const bob = Math.sin(performance.now() * 0.0018) * 0.7;
-    let desiredY = this.position.y;
+    this.speed = this.baseSpeed;
+
+    const aggression = THREE.MathUtils.clamp(0.72 + Math.sin(age * 0.18) * 0.08, this._aggressionMin, this._aggressionMax);
+    this._currentAggression = aggression;
+    const captureScale = THREE.MathUtils.clamp((age - 0.5) / 4, 0.6, 1.0);
+    this._switchCooldown = Math.max(0, this._switchCooldown - dt);
 
     const candidates = [];
     if (player && !player.isDead && player.gameState === 'active') candidates.push(player);
@@ -142,62 +184,90 @@ export class CloudMonster {
       if (!bot.isDead && bot.gameState === 'active') candidates.push(bot);
     }
 
+    let desiredVelocity;
+
     if (candidates.length > 0) {
+      // Target selection with sticky targeting
       let target = candidates[0];
       let bestScore = Infinity;
       for (const entity of candidates) {
         const entityDist = this.position.distanceTo(entity.position);
         const isBot = entity.type === 'bot';
-        const keepBias = entity.id === this._targetId ? -1.2 : 0;
-        const altitudePenalty = Math.abs(entity.position.y - this.position.y) * 0.2;
-        const botBias = isBot ? -1.4 : 0.6;
-        const score = entityDist + altitudePenalty + botBias + keepBias;
+        const keepBias = entity.id === this._targetId && this._switchCooldown > 0 ? -4.0 : 0;
+        const botBias = isBot ? this._botBias : this._playerBias;
+        const score = entityDist + botBias + keepBias;
         if (score < bestScore) {
           bestScore = score;
           target = entity;
         }
       }
-      this._targetId = target.id;
-
-      _toTarget.copy(target.position);
-      _toTarget.x *= 0.94;
-      _toTarget.z *= 0.94;
-      desiredY = THREE.MathUtils.clamp(target.position.y + Math.sin(performance.now() * 0.002 + target.id) * 0.5, 4.4, 16.2);
-      _toTarget.sub(this.position);
-      _toTarget.y = THREE.MathUtils.clamp((desiredY - this.position.y) * 2.3, -6.4, 6.4);
-
-      if (_toTarget.lengthSq() > 0.0001) {
-        _toTarget.normalize();
-        _swirl.set(-_toTarget.z, 0, _toTarget.x).multiplyScalar(0.08 + aggression * 0.06);
-        const chaseSpeed = (this.speed + Math.min(this.tail.length * 0.18, 1.8)) * (1.04 + aggression * 0.48);
-        this.velocity.lerp(
-          _toTarget.multiplyScalar(chaseSpeed).add(_swirl),
-          Math.min(1, dt * (3.4 + aggression * 1.9)),
-        );
+      if (target.id !== this._targetId) {
+        this._targetId = target.id;
+        this._switchCooldown = 3.0; // sticky for 3s
       }
-    } else {
-      this._targetId = null;
-      this.velocity.multiplyScalar(Math.pow(0.8, dt * 60));
+
+      // Chase target directly - full 3D pursuit
+      _toTarget.subVectors(target.position, this.position);
+
+      if (_toTarget.lengthSq() > 0.01) {
+        _toTarget.normalize();
+        // Serpentine swerve while chasing
+        const swirlStrength = 0.25 + aggression * 0.15;
+        const swirlPhase = performance.now() * 0.003 + this.position.x * 0.1;
+        _swirl.set(
+          -_toTarget.z * Math.sin(swirlPhase) * swirlStrength,
+          Math.sin(swirlPhase * 1.7) * 2.5 * aggression,
+          _toTarget.x * Math.sin(swirlPhase) * swirlStrength,
+        );
+
+        const chaseSpeed = this.speed * (1.08 + aggression * 0.14);
+        desiredVelocity = _toTarget.multiplyScalar(chaseSpeed).add(_swirl);
+      }
     }
 
-    this.position.addScaledVector(this.velocity, dt);
-    this.position.y = THREE.MathUtils.clamp(
-      THREE.MathUtils.lerp(this.position.y, desiredY, Math.min(1, dt * (2.4 + aggression))) + bob * dt * 2.2,
-      4.8,
-      15.8,
-    );
+    if (!desiredVelocity) {
+      // Patrol mode: figure-8 sweeping the arena - never stationary
+      this._patrolAngle += dt * (0.6 + aggression * 0.3);
+      this._patrolVerticalPhase += dt * 0.8;
+      const px = Math.cos(this._patrolAngle) * this._patrolRadius;
+      const pz = Math.sin(this._patrolAngle * 2) * this._patrolRadius * 0.6; // figure-8
+      const py = 8 + Math.sin(this._patrolVerticalPhase) * 4;
+      _waypointDir.set(px - this.position.x, py - this.position.y, pz - this.position.z);
+      if (_waypointDir.lengthSq() > 0.01) {
+        _waypointDir.normalize().multiplyScalar(this.speed * 0.7);
+      }
+      desiredVelocity = _waypointDir;
+    }
 
+    // Smooth steering — aggressive
+    const steerRate = Math.min(1, dt * (this._steerBase + aggression * this._steerScale));
+    this.velocity.lerp(desiredVelocity, steerRate);
+
+    // Apply velocity
+    this.position.addScaledVector(this.velocity, dt);
+
+    // Clamp to arena - full 3D range
+    this.position.y = THREE.MathUtils.clamp(this.position.y, 2.0, 18.0);
     const radial = Math.hypot(this.position.x, this.position.z);
-    const maxRadius = 19.8;
+    const maxRadius = 21;
     if (radial > maxRadius) {
       const scale = maxRadius / radial;
       this.position.x *= scale;
       this.position.z *= scale;
-      this.velocity.multiplyScalar(0.78);
+      // Reflect inward instead of just slowing
+      const nx = this.position.x / maxRadius;
+      const nz = this.position.z / maxRadius;
+      const dot = this.velocity.x * nx + this.velocity.z * nz;
+      if (dot > 0) {
+        this.velocity.x -= 2 * dot * nx;
+        this.velocity.z -= 2 * dot * nz;
+      }
     }
 
+    // Capture detection
     let consumedPlayer = false;
     let capturedBots = 0;
+    const capturedBotNames = [];
     for (const entity of candidates) {
       if (entity === player) {
         if (this._touchesDanger(entity.position, entity.radius, captureScale)) {
@@ -205,8 +275,8 @@ export class CloudMonster {
         }
         continue;
       }
-
       if (this._touchesDanger(entity.position, entity.radius, captureScale)) {
+        capturedBotNames.push(entity.name || `Bot ${entity.id}`);
         this.captureBot(entity);
         capturedBots++;
       }
@@ -214,7 +284,7 @@ export class CloudMonster {
 
     this._updateTail(dt);
     this._updateVisuals(dt);
-    return { consumedPlayer, capturedBots, tailCount: this.tail.length };
+    return { consumedPlayer, capturedBots, capturedBotNames, tailCount: this.tail.length };
   }
 
   captureBot(bot) {
@@ -242,19 +312,54 @@ export class CloudMonster {
       segmentPosition: bot.position.clone(),
     });
 
-    this.radius = Math.min(4.2, this.radius + 0.05);
-    this.speed = Math.min(12.0, this.speed + 0.05);
+    this.radius = Math.min(4.2, this.radius + 0.06);
+  }
+
+  reset(bots = []) {
+    for (const node of this.tail) {
+      this.scene.remove(node.segmentMesh);
+      node.segmentMesh?.traverse?.((child) => {
+        child.geometry?.dispose?.();
+        child.material?.dispose?.();
+      });
+      if (node.bot?.mesh?.userData?.bodyMat) {
+        node.bot.mesh.userData.bodyMat.color.setHex(node.bot.color);
+        node.bot.mesh.userData.bodyMat.emissive.setHex(node.bot.color);
+        node.bot.mesh.userData.bodyMat.emissiveIntensity = 0.14;
+      }
+    }
+
+    for (const bot of bots) {
+      if (bot.mesh?.userData?.bodyMat) {
+        bot.mesh.userData.bodyMat.color.setHex(bot.color);
+        bot.mesh.userData.bodyMat.emissive.setHex(bot.color);
+        bot.mesh.userData.bodyMat.emissiveIntensity = 0.14;
+      }
+      if (bot.gameState === 'cloud-tail') bot.gameState = 'active';
+    }
+
+    this.tail.length = 0;
+    this.health = this.maxHealth;
+    this.position.set(0, 10, 0);
+    this.velocity.set(4.6, 0.2, 3.2);
+    this.radius = 1.8;
+    this.speed = this.baseSpeed;
+    this.spawnTime = performance.now();
+    this._targetId = null;
+    this._switchCooldown = 0;
+    this._patrolAngle = 0;
+    this._patrolVerticalPhase = 0;
+    this.mesh.visible = true;
+    this.mesh.position.copy(this.position);
+    this.mesh.rotation.set(0, 0, 0);
   }
 
   _touchesDanger(position, radius, captureScale = 1) {
-    const headVerticalRange = this.radius * captureScale * 2.1 + radius * 1.4;
-    const headPlanarRange = this.radius * captureScale + radius * 0.72;
-    const headPlanarDistance = Math.hypot(position.x - this.position.x, position.z - this.position.z);
-    if (headPlanarDistance < headPlanarRange && Math.abs(position.y - this.position.y) < headVerticalRange) return true;
+    const headDist = this.position.distanceTo(position);
+    if (headDist < this._headCaptureRadius * captureScale + radius) return true;
     for (const node of this.tail) {
-      const tailPlanarDistance = Math.hypot(position.x - node.segmentPosition.x, position.z - node.segmentPosition.z);
-      const tailVerticalRange = this.segmentRadius * captureScale * 1.9 + radius * 1.2;
-      if (tailPlanarDistance < this.segmentRadius * captureScale + radius * 0.7 && Math.abs(position.y - node.segmentPosition.y) < tailVerticalRange) return true;
+      const tailDist = node.segmentPosition.distanceTo(position);
+      if (tailDist < this._tailCaptureRadius * captureScale + radius) return true;
     }
     return false;
   }
@@ -266,43 +371,59 @@ export class CloudMonster {
       _segmentDrift.subVectors(anchor, node.segmentPosition);
       const distance = _segmentDrift.length();
       if (distance > 0.0001) {
-        const desiredDistance = i === 0 ? this.radius + this.segmentRadius + 0.2 : this.tailSpacing;
+        const desiredDistance = i === 0 ? this.radius + this.segmentRadius + 0.25 : this.tailSpacing;
         const pull = Math.max(0, distance - desiredDistance);
         _segmentDrift.normalize();
-        node.segmentPosition.addScaledVector(_segmentDrift, pull * Math.min(1, dt * 6.8));
-        if (distance > desiredDistance) {
-          node.segmentPosition.addScaledVector(_segmentDrift, dt * 2.2);
+        // Fast follow - snake-like
+        node.segmentPosition.addScaledVector(_segmentDrift, pull * Math.min(1, dt * 12));
+        if (distance > desiredDistance * 1.5) {
+          // Snap if too far behind
+          node.segmentPosition.addScaledVector(_segmentDrift, dt * 8);
         }
       }
 
-      const orbitAngle = performance.now() * 0.0022 + node.bot._cloudOrbitPhase;
-      const orbitRadius = this.segmentRadius * 0.36;
+      // Bot rides ON TOP of the cloud segment like a passenger
       node.bot.position.set(
-        node.segmentPosition.x + Math.cos(orbitAngle) * orbitRadius,
-        node.segmentPosition.y + Math.sin(orbitAngle * 1.6) * orbitRadius,
-        node.segmentPosition.z + Math.sin(orbitAngle) * orbitRadius,
+        node.segmentPosition.x,
+        node.segmentPosition.y + this.segmentRadius * 0.85,
+        node.segmentPosition.z,
       );
       node.bot.velocity.set(0, 0, 0);
-      node.bot.facingYaw += dt * 1.8;
-      node.bot.lookPitch = Math.sin(orbitAngle * 2.0) * 0.3;
+      // Slowly spin and bob on the cloud puff
+      node.bot.facingYaw += dt * 0.8;
+      node.bot.lookPitch = Math.sin(performance.now() * 0.002 + node.bot._cloudOrbitPhase) * 0.15;
       node.bot.syncMesh();
 
       node.segmentMesh.position.copy(node.segmentPosition);
       node.segmentMesh.rotation.y += dt * (0.8 + i * 0.05);
-      node.segmentMesh.rotation.x += dt * 0.35;
       anchor = node.segmentPosition;
     }
   }
 
   _updateVisuals(dt) {
-    const pulse = 1 + Math.sin(performance.now() * 0.007) * 0.08;
-    this.coreMesh.scale.setScalar(this.radius * pulse);
-    this.haloMesh.scale.setScalar(this.radius * 1.45);
-    this.beaconMesh.scale.setScalar(this.radius * 0.36 * (1.1 + this.tail.length * 0.015));
-    this.haloMesh.rotation.y += dt * 0.9;
-    this.haloMesh.rotation.x += dt * 0.45;
-    this.beaconMesh.rotation.x += dt * 0.8;
-    this.beaconMesh.rotation.y -= dt * 0.55;
+    const now = performance.now();
+    // Animate puff breathing
+    for (const child of this.mesh.children) {
+      if (child.userData.phase !== undefined) {
+        child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.12;
+        const breath = 1 + Math.sin(now * 0.003 + child.userData.phase) * 0.06;
+        child.scale.x = child.userData.baseScaleX * breath;
+        child.scale.z = child.userData.baseScaleZ * breath;
+      }
+    }
+    // Lightning flash
+    const lightning = this.mesh.getObjectByName('lightning');
+    if (lightning) {
+      const flash = Math.sin(now * 0.015) > 0.97 ? 0.22 : 0.04 + Math.sin(now * 0.004) * 0.02;
+      lightning.material.opacity = flash;
+      lightning.scale.set(this.radius * 0.72, this.radius * (0.42 + flash * 0.25), this.radius * 0.72);
+    }
+
     this.mesh.position.copy(this.position);
+    // Orient mesh in movement direction
+    if (this.velocity.lengthSq() > 1) {
+      const yaw = Math.atan2(this.velocity.x, this.velocity.z);
+      this.mesh.rotation.y += (yaw - this.mesh.rotation.y) * Math.min(1, dt * 3);
+    }
   }
 }

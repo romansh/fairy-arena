@@ -252,6 +252,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.bodyMat = dressMat;
   group.userData.wingMat = wingMat;
   group.userData.star = star;
+  group.userData.launcher = launcher;
+  group.userData.launcherBarrel = barrel;
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
 
   return group;
@@ -412,16 +414,19 @@ export function createDomeMesh(radius, detail) {
 
   const group = new THREE.Group();
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x697076, roughness: 0.58, metalness: 0.24, flatShading: true });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0xb9ecf8,
-    emissive: 0x12333d,
-    emissiveIntensity: 0.12,
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x8899a6, roughness: 0.5, metalness: 0.35, flatShading: true, emissive: 0x334455, emissiveIntensity: 0.08 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc8f2ff,
+    emissive: 0x224466,
+    emissiveIntensity: 0.2,
     transparent: true,
-    opacity: 0.3,
-    roughness: 0.12,
-    metalness: 0.08,
+    opacity: 0.18,
+    roughness: 0.05,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.1,
     side: THREE.DoubleSide,
+    depthWrite: false,
   });
 
   const hexRingGeo = getSharedGeo('domeHexRing', () => {
@@ -515,10 +520,22 @@ export function createDomeMesh(radius, detail) {
   group.add(apex);
 
   // Add an inner unbroken glass shell to guarantee no gaps are naked
-  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), glassMat);
+  const innerGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb0e0f0,
+    emissive: 0x1a3344,
+    emissiveIntensity: 0.18,
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.05,
+    metalness: 0.12,
+    clearcoat: 0.8,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), innerGlassMat);
   innerGlassBase.position.y = 10.5 / 2 + 0.5;
   group.add(innerGlassBase);
-  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), glassMat);
+  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), innerGlassMat);
   innerGlassRoof.position.y = 10;
   group.add(innerGlassRoof);
 

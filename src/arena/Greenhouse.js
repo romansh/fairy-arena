@@ -6,6 +6,9 @@ import { Flowers } from './Flowers.js';
 import { Hazards } from './Hazards.js';
 import { Destructibles } from './Destructibles.js';
 import { SpawnSystem } from './SpawnSystem.js';
+import { WindSystem } from '../systems/WindSystem.js';
+import { ArenaAtmosphere } from './ArenaAtmosphere.js';
+import { PowerCrystals } from './PowerCrystals.js';
 import { randRange, pointInCircle } from '../utils/math.js';
 
 export class Greenhouse {
@@ -16,6 +19,9 @@ export class Greenhouse {
     this.hazards = new Hazards(this.group);
     this.destructibles = new Destructibles(this.group);
     this.spawnSystem = new SpawnSystem();
+    this.wind = new WindSystem(this.group);
+    this.atmosphere = new ArenaAtmosphere(this.group);
+    this.powerCrystals = new PowerCrystals(this.group);
     this._fireflies = [];
     this._time = 0;
   }
@@ -55,6 +61,9 @@ export class Greenhouse {
     // destructible petals
     this.destructibles.create(this.flowers.getFlowers());
 
+    // wind system (fans + bubbles)
+    this.wind.create(5, 3);
+
     this.scene.add(this.group);
   }
 
@@ -64,6 +73,16 @@ export class Greenhouse {
     this.hazards.update(dt, this._time);
     this.destructibles.update(dt);
     this._updateFireflies(dt);
+  }
+
+  updateWind(dt, entities, particles) {
+    this.wind.update(dt, entities, particles);
+    this.atmosphere.update(dt);
+    this.powerCrystals.update(dt, entities, particles);
+  }
+
+  setRuntimeTuning(tuning) {
+    this.wind.setRuntimeTuning(tuning);
   }
 
   _createLightShafts() {

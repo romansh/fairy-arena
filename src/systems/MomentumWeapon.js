@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
-import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE } from '../constants.js';
+import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME } from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight } from '../core/Physics.js';
 
 const _spawnPos = new THREE.Vector3();
@@ -13,6 +13,11 @@ const _segmentDir = new THREE.Vector3();
 const _segmentToCenter = new THREE.Vector3();
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
+  // For the player, fire from center + forward offset along aim direction for crosshair accuracy
+  if (fairy.type === 'player') {
+    return target.copy(fairy.position).addScaledVector(direction, 1.0);
+  }
+
   const launcherBarrel = fairy.mesh?.userData?.launcherBarrel;
   if (launcherBarrel && typeof launcherBarrel.getWorldPosition === 'function') {
     launcherBarrel.getWorldPosition(target);
@@ -42,12 +47,14 @@ export class MomentumWeapon {
     this._rockets = [];
     this._plasmaBolts = [];
     this._resolvedShots = [];
+    this._beamLines = []; // hitscan beam visuals
   }
 
   update(fairies, dt, scene, arena, cloud = null) {
     const newShots = [];
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
+    this._updateBeamLines(dt, scene);
 
     for (const fairy of fairies) {
       if (fairy.isDead) continue;
@@ -63,10 +70,19 @@ export class MomentumWeapon {
         const power = Math.min(fairy.momentum / MOMENTUM_FIRE_THRESHOLD, 1.15);
 
         getRocketSpawnPosition(fairy, dir, _spawnPos);
-        const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
-        fairy.activeRocket = null;
-        fairy.onFire();
-        newShots.push(shot);
+
+        // Player fires hitscan (instant hit); bots fire projectiles
+        if (fairy.type === 'player') {
+          const shot = this._fireHitscan(fairy, _spawnPos, dir, power, fairies, cloud, scene);
+          fairy.activeRocket = null;
+          fairy.onFire();
+          newShots.push(shot);
+        } else {
+          const shot = this._firePlasma(fairy, _spawnPos, dir, power, scene);
+          fairy.activeRocket = null;
+          fairy.onFire();
+          newShots.push(shot);
+        }
       }
     }
 
@@ -137,6 +153,126 @@ export class MomentumWeapon {
     group.add(glow);
     group.add(core);
     return group;
+  }
+
+  /**
+   * Hitscan — instant raycast from origin along direction.
+   * Returns a resolved shot immediately (no projectile travel).
+   */
+  _fireHitscan(fairy, origin, direction, power, fairies, cloud, scene) {
+    const sideSign = Math.sign(new THREE.Vector3(-direction.z, 0, direction.x).normalize().x + new THREE.Vector3(-direction.z, 0, direction.x).normalize().z) || 1;
+    const maxRange = LASER_RANGE;
+    let hitEntity = null;
+    let hitCloud = false;
+    let hitDistance = maxRange;
+
+    // Raycast against entities
+    for (const entity of fairies) {
+      if (entity === fairy || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+      const t = this._intersectSphere(origin, direction, entity.position, entity.radius, hitDistance);
+      if (t !== null && t < hitDistance) {
+        hitDistance = t;
+        hitEntity = entity;
+        hitCloud = false;
+      }
+    }
+
+    // Raycast against cloud
+    if (cloud && cloud.health > 0) {
+      const t = this._intersectSphere(origin, direction, cloud.position, cloud.radius, hitDistance);
+      if (t !== null && t < hitDistance) {
+        hitDistance = t;
+        hitEntity = null;
+        hitCloud = true;
+      }
+    }
+
+    const endPoint = origin.clone().addScaledVector(direction, hitDistance);
+
+    // Create beam visual
+    this._createBeamVisual(origin, endPoint, power, scene);
+
+    // Immediately push to resolved shots
+    this._resolvedShots.push({
+      type: 'plasma',
+      owner: fairy,
+      direction: direction.clone(),
+      power,
+      position: endPoint.clone(),
+      endPoint: endPoint.clone(),
+      hitEntity,
+      hitCloud,
+      sideSign,
+    });
+
+    return {
+      type: 'plasma',
+      owner: fairy,
+      origin: origin.clone(),
+      direction: direction.clone(),
+      power,
+      sideSign,
+      hitscan: true,
+    };
+  }
+
+  _createBeamVisual(from, to, power, scene) {
+    const points = [from.clone(), to.clone()];
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineBasicMaterial({
+      color: 0x88eeff,
+      transparent: true,
+      opacity: 0.9,
+      linewidth: 1,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geometry, material);
+    scene.add(line);
+
+    // Also add a thicker glow beam using a tube-like cylinder
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const len = dir.length();
+    const mid = new THREE.Vector3().addVectors(from, to).multiplyScalar(0.5);
+    const beamGeo = new THREE.CylinderGeometry(0.03 + power * 0.02, 0.03 + power * 0.02, len, 4, 1);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0x44ddff,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.copy(mid);
+    // Orient cylinder from `from` to `to`
+    dir.normalize();
+    const up = new THREE.Vector3(0, 1, 0);
+    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
+    beam.setRotationFromQuaternion(quat);
+    scene.add(beam);
+
+    this._beamLines.push({ line, beam, life: LASER_BEAM_TIME, maxLife: LASER_BEAM_TIME, scene });
+  }
+
+  _updateBeamLines(dt, scene) {
+    let write = 0;
+    for (let i = 0; i < this._beamLines.length; i++) {
+      const b = this._beamLines[i];
+      b.life -= dt;
+      if (b.life <= 0) {
+        b.scene.remove(b.line);
+        b.scene.remove(b.beam);
+        b.line.geometry.dispose();
+        b.line.material.dispose();
+        b.beam.geometry.dispose();
+        b.beam.material.dispose();
+        continue;
+      }
+      const alpha = b.life / b.maxLife;
+      b.line.material.opacity = alpha * 0.9;
+      b.beam.material.opacity = alpha * 0.65;
+      this._beamLines[write++] = b;
+    }
+    this._beamLines.length = write;
   }
 
   _intersectSphere(origin, direction, center, radius, maxDist) {
@@ -369,5 +505,10 @@ export class MomentumWeapon {
       scene.remove(r.mesh);
     }
     this._rockets = [];
+    for (const b of this._beamLines) {
+      scene.remove(b.line);
+      scene.remove(b.beam);
+    }
+    this._beamLines = [];
   }
 }

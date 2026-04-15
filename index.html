@@ -77,6 +77,13 @@
       position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
       display: flex; gap: 24px; color: rgba(255,255,255,0.7); font-size: 13px;
     }
+    #tuning-readout {
+      position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+      color: rgba(210,235,255,0.82); font-size: 12px; letter-spacing: 0.2px;
+      padding: 6px 10px; border-radius: 10px; background: rgba(4,10,18,0.44);
+      backdrop-filter: blur(6px);
+      white-space: nowrap;
+    }
     .stat { display: flex; align-items: center; gap: 4px; }
     .stat-val { color: #fff; font-weight: 700; font-size: 16px; }
     #health-container {
@@ -102,6 +109,7 @@
   <div id="hud">
     <div id="kill-feed"></div>
     <div id="crosshair"></div>
+    <div id="tuning-readout"><span id="stat-tuning">Cloud aggr 0.00 | speed 0.0 | catch 0.0 | fan lift x0.00 | fan 0.0</span></div>
     <div id="stats-bar">
       <div class="stat">Cloud HP | Tail <span class="stat-val" id="stat-kills">0 | 0</span></div>
     </div>

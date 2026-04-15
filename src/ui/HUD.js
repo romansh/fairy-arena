@@ -10,11 +10,12 @@ export class HUD {
     this._statKills = document.getElementById('stat-kills');
     this._statDeaths = document.getElementById('stat-deaths');
     this._statStreak = document.getElementById('stat-streak');
+    this._statTuning = document.getElementById('stat-tuning');
     this._hud = document.getElementById('hud');
     this._damageNumbers = [];
   }
 
-  update(player, camera, cloud) {
+  update(player, camera, cloud, wind = null) {
     if (!player) return;
 
     // health bar
@@ -38,6 +39,17 @@ export class HUD {
     if (cloud) {
       if (cloud.health <= 0) this._statKills.textContent = 'DEAD';
       else this._statKills.textContent = `${Math.round((cloud.health / cloud.maxHealth) * 100)} | ${cloud.tail.length}`;
+    }
+
+    if (this._statTuning) {
+      const cloudStats = cloud?.getRuntimeStats?.() ?? null;
+      const windStats = wind?.getRuntimeStats?.() ?? null;
+      const cloudAggro = cloud?._currentAggression ?? cloudStats?.aggressionMax ?? 0;
+      const speed = cloudStats?.speed ?? 0;
+      const catchDia = cloudStats?.captureDiameter ?? 0;
+      const fanLift = windStats?.liftMultiplier ?? 0;
+      const fanPower = windStats?.strongestFan ?? 0;
+      this._statTuning.textContent = `Cloud aggr ${cloudAggro.toFixed(2)} | speed ${speed.toFixed(1)} | catch ${catchDia.toFixed(1)} | fan lift x${fanLift.toFixed(2)} | fan ${fanPower.toFixed(1)}`;
     }
 
     // update floating damage numbers
