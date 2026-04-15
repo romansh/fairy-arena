@@ -22,6 +22,7 @@ import { IntroFlow } from '../ui/IntroFlow.js';
 import { ReplayOverlay } from '../ui/ReplayOverlay.js';
 import { TuningPanel } from '../ui/TuningPanel.js';
 import { ScreenEffects } from '../ui/ScreenEffects.js';
+import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
@@ -109,6 +110,7 @@ export class Game {
     this.replayOverlay = new ReplayOverlay();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
+    this.pauseMenu = new PauseMenu();
     this.perf = new PerfMonitor();
     this.tuningPanel = new TuningPanel(this.runtimeTuning, (nextTuning) => {
       this.applyRuntimeTuning(nextTuning);
@@ -133,6 +135,7 @@ export class Game {
     this._roundResetPending = false;
     this._roundOverlay = null;
     this._cloudBeepCooldown = 0;
+    this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -140,6 +143,18 @@ export class Game {
     });
 
     this._update = this._update.bind(this);
+
+    // Esc → pause menu (item 24)
+    this._onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.pauseMenu.toggle(
+          () => { /* resume — game loop continues automatically */ },
+          () => { this._resetRound(); }, // restart
+        );
+      }
+    };
+    window.addEventListener('keydown', this._onKeyDown);
   }
 
   start() {
@@ -185,6 +200,9 @@ export class Game {
   _update() {
     if (!this._running) return;
     requestAnimationFrame(this._update);
+
+    // Skip game logic when paused
+    if (this.pauseMenu.isPaused) return;
 
     const now = performance.now();
     let rawDt = (now - this._lastTime) / 1000;
@@ -394,6 +412,21 @@ export class Game {
         if (botId != null) {
           const bonus = this.scoring.onBotCapturedByCloud(botId);
           if (bonus) this.hud.showKillFeed('⚡', `+50 Freeze Capture bonus!`);
+        }
+      }
+      // Track captured count for respawn wave (item 10)
+      this._capturedBotCount += cloudState.capturedBotNames.length;
+      if (this._capturedBotCount >= 3) {
+        this._capturedBotCount = 0;
+        let respawned = 0;
+        for (const bot of this.bots) {
+          if (bot.isDead && respawned < 3) {
+            this._doRespawn(bot);
+            respawned++;
+          }
+        }
+        if (respawned > 0) {
+          this.hud.showKillFeed('☀', `${respawned} fairies respawned!`);
         }
       }
     }
@@ -802,6 +835,7 @@ export class Game {
     this.weapon.cleanup(this.renderer.scene);
     this.combat.recentExplosions.length = 0;
     this._respawnTimers.clear();
+    this._capturedBotCount = 0;
     this.cloud.reset(this.bots);
     this.scoring.reset();
 

@@ -29,8 +29,8 @@ document.addEventListener('keydown', (e) => {
       setTimeout(() => game.replayOverlay.hide(), 3000);
     }
   }
-  // ESC for pause hint
+  // ESC handled by Game.pauseMenu
   if (e.key === 'Escape') {
-    // future: pause menu
+    return;
   }
 });
