@@ -11,11 +11,12 @@ export class HUD {
     this._statDeaths = document.getElementById('stat-deaths');
     this._statStreak = document.getElementById('stat-streak');
     this._statTuning = document.getElementById('stat-tuning');
+    this._roundTimer = document.getElementById('round-timer');
     this._hud = document.getElementById('hud');
     this._damageNumbers = [];
   }
 
-  update(player, camera, cloud, wind = null) {
+  update(player, camera, cloud, wind = null, scoring = null) {
     if (!player) return;
 
     // health bar
@@ -50,6 +51,15 @@ export class HUD {
       const fanLift = windStats?.liftMultiplier ?? 0;
       const fanPower = windStats?.strongestFan ?? 0;
       this._statTuning.textContent = `Cloud aggr ${cloudAggro.toFixed(2)} | speed ${speed.toFixed(1)} | catch ${catchDia.toFixed(1)} | fan lift x${fanLift.toFixed(2)} | fan ${fanPower.toFixed(1)}`;
+    }
+
+    // Round timer + score
+    if (this._roundTimer && scoring) {
+      const t = scoring.roundTime;
+      const mins = Math.floor(t / 60);
+      const secs = Math.floor(t % 60);
+      const pad = secs < 10 ? '0' : '';
+      this._roundTimer.textContent = `${mins}:${pad}${secs} | ${Math.round(scoring.score)} pts`;
     }
 
     // update floating damage numbers

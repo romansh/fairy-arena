@@ -22,6 +22,7 @@ import { IntroFlow } from '../ui/IntroFlow.js';
 import { ReplayOverlay } from '../ui/ReplayOverlay.js';
 import { TuningPanel } from '../ui/TuningPanel.js';
 import { ScreenEffects } from '../ui/ScreenEffects.js';
+import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
   BOT_COUNT, COLOR_BOTS, COLOR_PLAYER, THRUST_FORCE,
@@ -107,6 +108,7 @@ export class Game {
     this.introFlow = new IntroFlow();
     this.replayOverlay = new ReplayOverlay();
     this.screenEffects = new ScreenEffects();
+    this.scoring = new ScoringSystem();
     this.perf = new PerfMonitor();
     this.tuningPanel = new TuningPanel(this.runtimeTuning, (nextTuning) => {
       this.applyRuntimeTuning(nextTuning);
@@ -201,6 +203,11 @@ export class Game {
 
     // intro flow
     this.introFlow.update(rawDt, this.input);
+
+    // scoring timer
+    if (this.introFlow.isPlaying() && this.player && !this.player.isDead) {
+      this.scoring.update(dt);
+    }
 
     // handle player spawn on first click
     if (this.introFlow.isPlaying() && this.player.isDead && !this._respawnTimers.has(this.player.id)) {
@@ -353,9 +360,16 @@ export class Game {
 
     // Notify player when bots are captured by the cloud
     if (cloudState.capturedBotNames && cloudState.capturedBotNames.length > 0) {
-      for (const botName of cloudState.capturedBotNames) {
+      for (let ci = 0; ci < cloudState.capturedBotNames.length; ci++) {
+        const botName = cloudState.capturedBotNames[ci];
+        const botId = cloudState.capturedBotIds?.[ci];
         const msg = _pick(BOT_CAPTURE_PHRASES).replace('{name}', botName);
         this.hud.showKillFeed('Cloud', msg);
+        // Scoring: freeze-capture bonus
+        if (botId != null) {
+          const bonus = this.scoring.onBotCapturedByCloud(botId);
+          if (bonus) this.hud.showKillFeed('⚡', `+50 Freeze Capture bonus!`);
+        }
       }
     }
 
@@ -446,7 +460,7 @@ export class Game {
     // update HUD
     if (this.introFlow.isPlaying()) {
       this.hud.show();
-      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind);
+      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
     } else {
       this.hud.hide();
     }
@@ -553,6 +567,10 @@ export class Game {
     for (const hit of results.hits) {
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      // Scoring: player hits bot
+      if (shot.owner === this.player && hit.entity.type === 'bot') {
+        this.scoring.onPlayerHitBot(hit.entity);
+      }
       this._playLowHealthPain(hit.entity, hit.damage);
     }
 
@@ -727,7 +745,12 @@ export class Game {
       if (!fairy.isDead) fairy.gameState = 'inactive';
     }
 
-    this._showRoundOverlay(title, subtitle);
+    // Finish round scoring
+    const roundResult = this.scoring.finishRound();
+    const isRecord = this.scoring.isNewRecord();
+    const scoreInfo = `Score: ${roundResult.score} | Time: ${roundResult.time}s${isRecord ? ' \u2605 NEW RECORD!' : ''}`;
+
+    this._showRoundOverlay(title, subtitle + `<br><span style="color:#ffdd44;font-size:16px;margin-top:8px;display:inline-block">${scoreInfo}</span>`);
     setTimeout(() => {
       this._hideRoundOverlay();
       this._resetRound();
@@ -740,6 +763,7 @@ export class Game {
     this.combat.recentExplosions.length = 0;
     this._respawnTimers.clear();
     this.cloud.reset(this.bots);
+    this.scoring.reset();
 
     for (const bot of this.bots) {
       this._doRespawn(bot);

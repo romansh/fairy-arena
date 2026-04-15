@@ -268,6 +268,7 @@ export class CloudMonster {
     let consumedPlayer = false;
     let capturedBots = 0;
     const capturedBotNames = [];
+    const capturedBotIds = [];
     for (const entity of candidates) {
       if (entity === player) {
         if (this._touchesDanger(entity.position, entity.radius, captureScale)) {
@@ -277,6 +278,7 @@ export class CloudMonster {
       }
       if (this._touchesDanger(entity.position, entity.radius, captureScale)) {
         capturedBotNames.push(entity.name || `Bot ${entity.id}`);
+        capturedBotIds.push(entity.id);
         this.captureBot(entity);
         capturedBots++;
       }
@@ -284,7 +286,7 @@ export class CloudMonster {
 
     this._updateTail(dt);
     this._updateVisuals(dt);
-    return { consumedPlayer, capturedBots, capturedBotNames, tailCount: this.tail.length };
+    return { consumedPlayer, capturedBots, capturedBotNames, capturedBotIds, tailCount: this.tail.length };
   }
 
   captureBot(bot) {
