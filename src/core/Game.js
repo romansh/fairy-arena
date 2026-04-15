@@ -407,6 +407,7 @@ export class Game {
         const botId = cloudState.capturedBotIds?.[ci];
         const msg = _pick(BOT_CAPTURE_PHRASES).replace('{name}', botName);
         this.hud.showKillFeed('Cloud', msg);
+        this.hud.showCaptureAlert(`☁ ${msg}`);
         // Play capture "sh-sh-sh" sound at distance (item 6)
         const captureDist = this.player.position.distanceTo(this.cloud.position);
         this.audio.playAtDistance('capture', 0.6, captureDist);

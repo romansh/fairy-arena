@@ -73,6 +73,7 @@
       animation: replayPop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
     }
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #stats-bar {
       position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
       display: flex; gap: 24px; color: rgba(255,255,255,0.7); font-size: 13px;

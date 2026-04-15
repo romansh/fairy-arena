@@ -96,6 +96,26 @@ export class HUD {
     }
   }
 
+  /** Prominent center-screen alert for cloud captures (item 4) */
+  showCaptureAlert(message) {
+    if (!this._captureAlertContainer) {
+      const c = document.createElement('div');
+      c.style.cssText = 'position:absolute;top:28%;left:50%;transform:translateX(-50%);pointer-events:none;z-index:30;text-align:center';
+      this._hud.appendChild(c);
+      this._captureAlertContainer = c;
+    }
+    const el = document.createElement('div');
+    el.style.cssText = [
+      'color:#ff6666', 'font-size:28px', 'font-weight:900',
+      'text-shadow:0 0 16px rgba(255,60,60,0.6),0 2px 6px rgba(0,0,0,0.8)',
+      'letter-spacing:1px', 'white-space:nowrap',
+      'animation:capturePop 2s ease-out forwards',
+    ].join(';');
+    el.textContent = message;
+    this._captureAlertContainer.appendChild(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+
   _esc(str) {
     const d = document.createElement('div');
     d.textContent = str;
