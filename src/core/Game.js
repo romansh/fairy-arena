@@ -541,9 +541,10 @@ export class Game {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
 
-    if (this.input.isPointerLocked || this.input.anyClickEver) {
-      this.player.facingYaw -= lookDelta.x * this._lookSensitivity;
-      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * this._lookSensitivity * 1.52, -1.02, 0.72);
+    if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
+      const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
+      this.player.facingYaw -= lookDelta.x * touchSensitivity;
+      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * touchSensitivity * 1.52, -1.02, 0.72);
     }
 
     this.player.getLookDirection(_playerLookDir);

@@ -16,18 +16,30 @@ export class Input {
     this._anyClickEver = false;
     this._interactionCallbacks = [];
 
+    // Touch state
+    this._isTouchDevice = false;
+    this._lookTouchId = null;
+    this._lookTouchPrevX = 0;
+    this._lookTouchPrevY = 0;
+    this._fireTouchId = null;
+
     this._onDown = this._onDown.bind(this);
     this._onUp = this._onUp.bind(this);
     this._onMove = this._onMove.bind(this);
     this._onPointerLockChange = this._onPointerLockChange.bind(this);
     this._onContext = (e) => e.preventDefault();
+    this._onTouchStart = this._onTouchStart.bind(this);
+    this._onTouchMove = this._onTouchMove.bind(this);
+    this._onTouchEnd = this._onTouchEnd.bind(this);
 
     canvas.addEventListener('mousedown', this._onDown);
     canvas.addEventListener('mouseup', this._onUp);
     canvas.addEventListener('mousemove', this._onMove);
     canvas.addEventListener('contextmenu', this._onContext);
-    canvas.addEventListener('touchstart', this._onDown, { passive: false });
-    canvas.addEventListener('touchend', this._onUp);
+    canvas.addEventListener('touchstart', this._onTouchStart, { passive: false });
+    canvas.addEventListener('touchmove', this._onTouchMove, { passive: false });
+    canvas.addEventListener('touchend', this._onTouchEnd);
+    canvas.addEventListener('touchcancel', this._onTouchEnd);
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
   }
 
@@ -39,24 +51,82 @@ export class Input {
     this._pressed = true;
     this._clicked = true;
     this._pressTime = performance.now();
-    const isFirstInteraction = !this._anyClickEver;
-    this._anyClickEver = true;
+    this._triggerFirstInteraction();
+  }
+
+  _triggerFirstInteraction() {
     const now = performance.now();
     this._clickTimes.push(now);
-    // keep last 10 clicks
     if (this._clickTimes.length > 10) this._clickTimes.shift();
-
-    if (isFirstInteraction) {
+    if (!this._anyClickEver) {
+      this._anyClickEver = true;
       for (const callback of this._interactionCallbacks) {
         callback();
       }
     }
   }
 
-  _onUp(e) {
+  _onUp() {
     if (this._pressed) {
       this._pressed = false;
       this._released = true;
+    }
+  }
+
+  // --- Touch controls (item 15) ---
+  _onTouchStart(e) {
+    e.preventDefault();
+    this._isTouchDevice = true;
+    this._triggerFirstInteraction();
+
+    for (const touch of e.changedTouches) {
+      const rect = this._canvas.getBoundingClientRect();
+      const x = touch.clientX - rect.left;
+      const halfW = rect.width / 2;
+
+      if (x > halfW) {
+        // Right half: fire
+        if (this._fireTouchId === null) {
+          this._fireTouchId = touch.identifier;
+          this._pressed = true;
+          this._clicked = true;
+          this._pressTime = performance.now();
+        }
+      } else {
+        // Left half: look
+        if (this._lookTouchId === null) {
+          this._lookTouchId = touch.identifier;
+          this._lookTouchPrevX = touch.clientX;
+          this._lookTouchPrevY = touch.clientY;
+        }
+      }
+    }
+  }
+
+  _onTouchMove(e) {
+    e.preventDefault();
+    for (const touch of e.changedTouches) {
+      if (touch.identifier === this._lookTouchId) {
+        const dx = touch.clientX - this._lookTouchPrevX;
+        const dy = touch.clientY - this._lookTouchPrevY;
+        this._lookDeltaX += dx;
+        this._lookDeltaY += dy;
+        this._lookTouchPrevX = touch.clientX;
+        this._lookTouchPrevY = touch.clientY;
+      }
+    }
+  }
+
+  _onTouchEnd(e) {
+    for (const touch of e.changedTouches) {
+      if (touch.identifier === this._fireTouchId) {
+        this._fireTouchId = null;
+        this._pressed = false;
+        this._released = true;
+      }
+      if (touch.identifier === this._lookTouchId) {
+        this._lookTouchId = null;
+      }
     }
   }
 
@@ -82,6 +152,7 @@ export class Input {
   get wasReleased() { return this._released; }
   get anyClickEver() { return this._anyClickEver; }
   get isPointerLocked() { return this._pointerLocked; }
+  get isTouchDevice() { return this._isTouchDevice; }
   get mouseNDC() { return { x: this._ndcX, y: this._ndcY }; }
 
   getHoldDuration() {
@@ -122,6 +193,10 @@ export class Input {
     this._canvas.removeEventListener('mouseup', this._onUp);
     this._canvas.removeEventListener('mousemove', this._onMove);
     this._canvas.removeEventListener('contextmenu', this._onContext);
+    this._canvas.removeEventListener('touchstart', this._onTouchStart);
+    this._canvas.removeEventListener('touchmove', this._onTouchMove);
+    this._canvas.removeEventListener('touchend', this._onTouchEnd);
+    this._canvas.removeEventListener('touchcancel', this._onTouchEnd);
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
   }
 }
