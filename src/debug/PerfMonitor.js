@@ -138,11 +138,17 @@ export class PerfMonitor {
       .map(([key, value]) => `${key}: ${value.toFixed(1)}ms`)
       .join('\n');
 
+    const placementLines = this._metrics.playerY != null ? [
+      `player y ${this._metrics.playerY} | floor ${this._metrics.floorY} | ground ${this._metrics.groundY}`,
+      `mesh off ${this._metrics.meshOffsetY} | bbox min ${this._metrics.meshMinY} | sink ${this._metrics.sinkDelta}`,
+    ] : [];
+
     return [
       `FPS ${fps.toFixed(1)} | frame ${frameMs.toFixed(1)}ms`,
       `rockets ${this._metrics.rockets ?? 0} | particles ${this._metrics.particles ?? 0}`,
       `fires ${this._events.rocketFires ?? 0} | explosions ${this._events.explosions ?? 0}`,
       `slow frames ${this._slowFrames.length}`,
+      ...placementLines,
       sections,
       'F3 toggle overlay',
     ].filter(Boolean).join('\n');

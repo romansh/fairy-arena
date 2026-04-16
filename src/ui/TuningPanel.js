@@ -1,10 +1,12 @@
-import { normalizeRuntimeTuning, saveRuntimeTuning } from '../core/RuntimeTuning.js';
+import { normalizeRuntimeTuning, saveRuntimeTuning, getBotCountForTeamCount } from '../core/RuntimeTuning.js';
 
 export class TuningPanel {
-  constructor(initialTuning, onChange) {
+  constructor(initialTuning, onChange, onClose = null) {
     this._value = normalizeRuntimeTuning(initialTuning);
     this._onChange = onChange;
+    this._onClose = onClose;
     this._saveTimer = null;
+    this._pendingSavePromise = null;
     this._isOpen = false;
 
     this._root = document.createElement('div');
@@ -50,11 +52,11 @@ export class TuningPanel {
       this._controlMarkup('cloudAggression', 'Cloud Aggression', '0.45', '1.40', '0.01'),
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '3.2', '8.2', '0.1'),
       this._controlMarkup('cloudSpeed', 'Cloud Speed', '1.0', '8.0', '0.1'),
-      this._controlMarkup('fanLift', 'Fan Lift Force', '0.6', '2.8', '0.05'),
-      this._controlMarkup('freezeDuration', 'Freeze Duration (s)', '0.2', '3.0', '0.1'),
-      this._controlMarkup('crystalSpeedMul', 'Crystal Speed Boost', '1.0', '3.0', '0.1'),
-      this._controlMarkup('crystalDuration', 'Crystal Duration (s)', '1.0', '15.0', '0.5'),
-      this._controlMarkup('botCount', 'Bot Count (restart)', '1', '20', '1'),
+      this._controlMarkup('fanLift', 'Fan Lift Force', '0.4', '8.0', '0.1'),
+      this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
+      this._controlMarkup('botFlightSpeed', 'Bot Flight Speed', '0.6', '2.2', '0.05'),
+      this._controlMarkup('pointBlankPushRadii', 'Point-Blank Push (fairy radii)', '12', '100', '1'),
+      this._controlMarkup('teamCount', 'Team Count (restart, bots = teams*3-1)', '2', '7', '1'),
       this._controlMarkup('capturedBotsForRespawn', 'Respawn Wave Trigger', '1', '10', '1'),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
       '<div data-role="status" style="color:#8ac6a2;font-size:12px">Ready</div>',
@@ -68,10 +70,10 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-key="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-key="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-key="fanLift"]'),
-      freezeDuration: this._root.querySelector('[data-key="freezeDuration"]'),
-      crystalSpeedMul: this._root.querySelector('[data-key="crystalSpeedMul"]'),
-      crystalDuration: this._root.querySelector('[data-key="crystalDuration"]'),
-      botCount: this._root.querySelector('[data-key="botCount"]'),
+      playerFlightSpeed: this._root.querySelector('[data-key="playerFlightSpeed"]'),
+      botFlightSpeed: this._root.querySelector('[data-key="botFlightSpeed"]'),
+      pointBlankPushRadii: this._root.querySelector('[data-key="pointBlankPushRadii"]'),
+      teamCount: this._root.querySelector('[data-key="teamCount"]'),
       capturedBotsForRespawn: this._root.querySelector('[data-key="capturedBotsForRespawn"]'),
     };
     this._outputs = {
@@ -79,10 +81,10 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-out="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-out="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-out="fanLift"]'),
-      freezeDuration: this._root.querySelector('[data-out="freezeDuration"]'),
-      crystalSpeedMul: this._root.querySelector('[data-out="crystalSpeedMul"]'),
-      crystalDuration: this._root.querySelector('[data-out="crystalDuration"]'),
-      botCount: this._root.querySelector('[data-out="botCount"]'),
+      playerFlightSpeed: this._root.querySelector('[data-out="playerFlightSpeed"]'),
+      botFlightSpeed: this._root.querySelector('[data-out="botFlightSpeed"]'),
+      pointBlankPushRadii: this._root.querySelector('[data-out="pointBlankPushRadii"]'),
+      teamCount: this._root.querySelector('[data-out="teamCount"]'),
       capturedBotsForRespawn: this._root.querySelector('[data-out="capturedBotsForRespawn"]'),
     };
 
@@ -90,7 +92,11 @@ export class TuningPanel {
       input.addEventListener('input', (event) => this._handleInput(event));
     }
 
-    this._root.querySelector('[data-action="close"]').addEventListener('click', () => this.toggle(false));
+    this._root.querySelector('[data-action="close"]').addEventListener('click', async () => {
+      await this._flushSave();
+      this.toggle(false);
+      if (this._onClose) await this._onClose();
+    });
   }
 
   _controlMarkup(key, label, min, max, step) {
@@ -113,9 +119,9 @@ export class TuningPanel {
   _formatValue(key, value) {
     if (key === 'cloudCaptureDiameter') return `${value.toFixed(1)} m`;
     if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
-    if (key === 'freezeDuration' || key === 'crystalDuration') return `${value.toFixed(1)}s`;
-    if (key === 'crystalSpeedMul') return `x${value.toFixed(1)}`;
-    if (key === 'botCount') return `${Math.round(value)}`;
+    if (key === 'playerFlightSpeed' || key === 'botFlightSpeed') return `x${value.toFixed(2)}`;
+    if (key === 'pointBlankPushRadii') return `${Math.round(value)}r`;
+    if (key === 'teamCount') return `${Math.round(value)} teams / ${getBotCountForTeamCount(value)} bots`;
     if (key === 'capturedBotsForRespawn') return `${Math.round(value)}`;
     return value.toFixed(2);
   }
@@ -128,11 +134,27 @@ export class TuningPanel {
     this._onChange(this._value);
 
     clearTimeout(this._saveTimer);
-    this._saveTimer = setTimeout(async () => {
-      this._statusEl.textContent = 'Saving...';
-      await saveRuntimeTuning(this._value);
-      this._statusEl.textContent = 'Saved';
+    this._saveTimer = setTimeout(() => {
+      this._pendingSavePromise = this._saveCurrentValue();
     }, 180);
+  }
+
+  async _saveCurrentValue() {
+    this._statusEl.textContent = 'Saving...';
+    await saveRuntimeTuning(this._value);
+    this._statusEl.textContent = 'Saved';
+  }
+
+  async _flushSave() {
+    clearTimeout(this._saveTimer);
+    if (!this._pendingSavePromise) {
+      this._pendingSavePromise = this._saveCurrentValue();
+    }
+    try {
+      await this._pendingSavePromise;
+    } finally {
+      this._pendingSavePromise = null;
+    }
   }
 
   _onKeyDown(event) {
