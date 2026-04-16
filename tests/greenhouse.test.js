@@ -38,4 +38,12 @@ describe('Greenhouse dome', () => {
     });
     expect(fullCells).toBe(cellGroups);
   });
+
+  it('uses an open ring wall at the base instead of a solid raised floor cap', () => {
+    const dome = createDomeMesh(25, 1);
+    const baseWall = dome.getObjectByName('domeBaseWall');
+
+    expect(baseWall).toBeTruthy();
+    expect(baseWall.geometry.parameters.openEnded).toBe(true);
+  });
 });

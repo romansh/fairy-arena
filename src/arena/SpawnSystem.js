@@ -1,5 +1,14 @@
 import * as THREE from 'three';
+import { FAIRY_RADIUS } from '../constants.js';
 import { dist, randRange } from '../utils/math.js';
+
+const SPAWN_PLANT_CLEARANCE = FAIRY_RADIUS * 3.5;
+
+function planarDist(a, b) {
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  return Math.hypot(dx, dz);
+}
 
 export class SpawnSystem {
   constructor() {
@@ -10,7 +19,7 @@ export class SpawnSystem {
     this._points = points;
   }
 
-  selectSpawn(entities = [], recentExplosions = []) {
+  selectSpawn(entities = [], recentExplosions = [], arena = null) {
     const now = performance.now();
     const viable = this._points.filter(point => {
       // no enemies within 5 units
@@ -22,6 +31,20 @@ export class SpawnSystem {
       for (const exp of recentExplosions) {
         if (now - exp.time < 3000 && dist(point, exp.position) < 4) return false;
       }
+
+      const flowers = arena?.flowers?.getFlowers?.() ?? [];
+      for (const flower of flowers) {
+        if (!flower?.mesh) continue;
+        const radius = Math.max(flower.collisionRadius ?? 0, flower.collisionBaseRadius ?? 0.45) + SPAWN_PLANT_CLEARANCE;
+        if (planarDist(point, flower.mesh.position) < radius) return false;
+      }
+
+      const obstacles = arena?.group?.children?.filter?.((child) => child.userData?.isObstacle) ?? [];
+      for (const obstacle of obstacles) {
+        const radius = (obstacle.userData?.radius ?? 1.0) + SPAWN_PLANT_CLEARANCE;
+        if (planarDist(point, obstacle.position) < radius) return false;
+      }
+
       return true;
     });
 
