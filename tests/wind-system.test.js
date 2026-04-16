@@ -1,0 +1,40 @@
+import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
+import { WindSystem } from '../src/systems/WindSystem.js';
+
+describe('WindSystem fan placement', () => {
+  it('anchors floor fans to the floor surface instead of floating above it', () => {
+    const scene = new THREE.Group();
+    const wind = new WindSystem(scene);
+
+    wind.create(3, 0);
+
+    expect(wind.fans).toHaveLength(3);
+    for (const fan of wind.fans) {
+      expect(fan.isFloor).toBe(true);
+      expect(fan.position.y).toBe(0);
+      expect(fan.mesh.children[0].position.y).toBeGreaterThan(0);
+    }
+  });
+
+  it('overpowers local self-flight near the core of a strong floor fan', () => {
+    const scene = new THREE.Group();
+    const wind = new WindSystem(scene);
+    const fan = wind._createFan(0, 0, 0, 1, 10);
+    wind.setRuntimeTuning({ fanLift: 6.5 });
+
+    const fairy = {
+      id: 7,
+      isDead: false,
+      gameState: 'active',
+      position: new THREE.Vector3(0.2, 0.95, 0.1),
+      velocity: new THREE.Vector3(4, -2, 3),
+    };
+
+    wind._applyWindForce(fan, fairy, 1 / 60);
+
+    expect(fairy.velocity.y).toBeGreaterThan(20);
+    expect(Math.abs(fairy.velocity.x)).toBeLessThan(4);
+    expect(Math.abs(fairy.velocity.z)).toBeLessThan(3);
+  });
+});

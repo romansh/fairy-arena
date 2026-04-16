@@ -71,4 +71,19 @@ describe('Bot aggression tuning', () => {
     expect(bot.aiState).toBe('attack');
     expect(bot.targetEntity).toBe(activeFairy);
   });
+
+  it('uses runtime speed multiplier for its own thrust movement', () => {
+    const slowBot = new Bot(0xffffff, 'medium');
+    const fastBot = new Bot(0xffffff, 'medium');
+    slowBot.setSpeedMultiplier(0.7);
+    fastBot.setSpeedMultiplier(1.8);
+
+    slowBot._thrustCooldown = 0;
+    fastBot._thrustCooldown = 0;
+
+    slowBot._doThrust(1 / 60);
+    fastBot._doThrust(1 / 60);
+
+    expect(fastBot.velocity.y).toBeGreaterThan(slowBot.velocity.y * 1.6);
+  });
 });

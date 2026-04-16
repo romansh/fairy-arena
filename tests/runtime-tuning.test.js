@@ -6,31 +6,52 @@ describe('RuntimeTuning normalization', () => {
     const result = normalizeRuntimeTuning({});
     expect(result.cloudAggression).toBe(DEFAULT_RUNTIME_TUNING.cloudAggression);
     expect(result.cloudSpeed).toBe(DEFAULT_RUNTIME_TUNING.cloudSpeed);
+    expect(result.playerFlightSpeed).toBe(DEFAULT_RUNTIME_TUNING.playerFlightSpeed);
+    expect(result.botFlightSpeed).toBe(DEFAULT_RUNTIME_TUNING.botFlightSpeed);
+    expect(result.pointBlankPushRadii).toBe(DEFAULT_RUNTIME_TUNING.pointBlankPushRadii);
     expect(result.freezeDuration).toBe(DEFAULT_RUNTIME_TUNING.freezeDuration);
     expect(result.crystalSpeedMul).toBe(DEFAULT_RUNTIME_TUNING.crystalSpeedMul);
     expect(result.crystalDuration).toBe(DEFAULT_RUNTIME_TUNING.crystalDuration);
-    expect(result.botCount).toBe(DEFAULT_RUNTIME_TUNING.botCount);
+    expect(result.teamCount).toBe(DEFAULT_RUNTIME_TUNING.teamCount);
     expect(result.capturedBotsForRespawn).toBe(DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn);
+  });
+
+  it('uses 0.5s as the default freeze duration', () => {
+    expect(DEFAULT_RUNTIME_TUNING.freezeDuration).toBe(0.5);
+    expect(normalizeRuntimeTuning({}).freezeDuration).toBe(0.5);
   });
 
   it('clamps values to valid ranges', () => {
     const result = normalizeRuntimeTuning({
       cloudSpeed: -5,
+      fanLift: 99,
+      playerFlightSpeed: 99,
+      botFlightSpeed: 0.1,
+      pointBlankPushRadii: 999,
       freezeDuration: 100,
-      botCount: 999,
+      teamCount: 999,
       crystalSpeedMul: 0.1,
       capturedBotsForRespawn: -1,
     });
     expect(result.cloudSpeed).toBe(1.0); // min
+    expect(result.fanLift).toBe(8.0); // max
+    expect(result.playerFlightSpeed).toBe(2.2); // max
+    expect(result.botFlightSpeed).toBe(0.6); // min
+    expect(result.pointBlankPushRadii).toBe(100); // max
     expect(result.freezeDuration).toBe(3.0); // max
-    expect(result.botCount).toBe(20); // max
+    expect(result.teamCount).toBe(7); // max
     expect(result.crystalSpeedMul).toBe(1.0); // min
     expect(result.capturedBotsForRespawn).toBe(1); // min
   });
 
-  it('rounds botCount to integer', () => {
-    const result = normalizeRuntimeTuning({ botCount: 5.7, capturedBotsForRespawn: 4.6 });
-    expect(result.botCount).toBe(6);
+  it('rounds teamCount to integer', () => {
+    const result = normalizeRuntimeTuning({ teamCount: 5.7, capturedBotsForRespawn: 4.6 });
+    expect(result.teamCount).toBe(6);
     expect(result.capturedBotsForRespawn).toBe(5);
+  });
+
+  it('migrates legacy botCount values into teamCount', () => {
+    const result = normalizeRuntimeTuning({ botCount: 20 });
+    expect(result.teamCount).toBe(7);
   });
 });
