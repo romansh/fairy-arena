@@ -1,6 +1,7 @@
+import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
+import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
@@ -31,6 +32,14 @@ export function isLargeTransparentShellMesh(node) {
   const sizeY = bbox.max.y - bbox.min.y;
   const sizeZ = bbox.max.z - bbox.min.z;
   return (sizeX > 40 || sizeZ > 40) && sizeY > 8;
+}
+
+export function computeFairyGroundOffset(root, fallback = FAIRY_VISUAL_GROUND_OFFSET) {
+  const box = new Box3().setFromObject(root);
+  if (!Number.isFinite(box.min.y)) return fallback;
+
+  const calibratedOffset = -box.min.y - FAIRY_RADIUS + 0.12;
+  return Math.max(fallback, calibratedOffset);
 }
 
 function cloneMaterials(root) {
@@ -76,7 +85,7 @@ function attachRuntimeHandles(key, root) {
     root.userData.glow = root.getObjectByName('fairyGlow') ?? null;
     root.userData.launcher = root.getObjectByName('fairyLauncher') ?? null;
     root.userData.launcherBarrel = root.getObjectByName('fairyLauncherBarrel') ?? null;
-    root.userData.groundOffsetY = root.userData.groundOffsetY ?? FAIRY_VISUAL_GROUND_OFFSET;
+    root.userData.groundOffsetY = root.userData.groundOffsetY ?? computeFairyGroundOffset(root);
   }
 
   if (key === 'rocket') {

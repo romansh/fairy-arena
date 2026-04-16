@@ -7,6 +7,7 @@ const _sideDir = new THREE.Vector3();
 
 // Default freeze duration on hit (seconds) — overridden by runtime tuning
 let _freezeDuration = 1.0;
+let _pointBlankPushRadii = 24;
 
 export class CombatSystem {
   constructor(events) {
@@ -16,6 +17,10 @@ export class CombatSystem {
 
   setFreezeDuration(seconds) {
     _freezeDuration = seconds;
+  }
+
+  setLaserPushProfile(pointBlankPushRadii = 24) {
+    _pointBlankPushRadii = pointBlankPushRadii;
   }
 
   processRocketHit(rocket, entities, cloud = null) {
@@ -131,36 +136,37 @@ export class CombatSystem {
 
     const target = shot.hitEntity;
     if (!target || target.isDead) return results;
+    if (target.isInvulnerable) return results;
 
-    const actual = target.takeDamage(LASER_DAMAGE, shot.owner);
-    results.hits.push({ entity: target, damage: actual });
+    results.hits.push({ entity: target, damage: 0 });
 
-    if (!target.isDead) {
-      // Close-range hits push harder (item 2)
-      const shotDist = shot.distance ?? Infinity;
-      const closeRangeMul = shotDist < 6 ? (1.5 + (6 - shotDist) * 0.25) : 1.0;
+    const shotDist = shot.distance ?? Infinity;
+    const closeRangeBlend = THREE.MathUtils.clamp(1 - shotDist / 18, 0, 1);
+    const desiredTravelRadii = THREE.MathUtils.lerp(
+      Math.max(22, _pointBlankPushRadii * 0.62),
+      _pointBlankPushRadii,
+      closeRangeBlend,
+    );
+    const velocityMagnitude = desiredTravelRadii * FAIRY_RADIUS * 2.9 * shot.power;
 
-      _pushDir.copy(shot.direction).multiplyScalar(LASER_PUSH_FORCE * shot.power * closeRangeMul);
-      _sideDir.set(-shot.direction.z, 0, shot.direction.x);
-      if (_sideDir.lengthSq() > 0.0001) {
-        _sideDir.normalize().multiplyScalar((shot.sideSign || 1) * LASER_SIDE_FORCE * shot.power * closeRangeMul);
-        _pushDir.add(_sideDir);
-      }
-      _pushDir.y += 4.2 * shot.power * closeRangeMul;
-      target.velocity.add(_pushDir);
-      target.knockbackTimer = Math.max(target.knockbackTimer || 0, 0.45);
-
-      // Freeze on hit (item 1)
-      if (_freezeDuration > 0) {
-        target.freezeTimer = Math.max(target.freezeTimer || 0, _freezeDuration);
-      }
+    const impactPoint = shot.endPoint ?? target.position;
+    _pushDir.subVectors(target.position, impactPoint);
+    if (_pushDir.lengthSq() < 0.0001) {
+      _pushDir.copy(shot.direction);
+    } else {
+      _pushDir.normalize().lerp(shot.direction, 0.35).normalize();
     }
 
-    if (target.isDead) {
-      results.kills.push({ victim: target, killer: shot.owner });
-      if (shot.owner?.onKill) shot.owner.onKill();
-      if (target.onDeath) target.onDeath();
+    _pushDir.multiplyScalar(Math.max(LASER_PUSH_FORCE * 2.8, velocityMagnitude * 1.18));
+    _sideDir.set(-shot.direction.z, 0, shot.direction.x);
+    if (_sideDir.lengthSq() > 0.0001) {
+      const sideBias = THREE.MathUtils.clamp((impactPoint.x - target.position.x) + (impactPoint.z - target.position.z), -1, 1) || shot.sideSign || 1;
+      _sideDir.normalize().multiplyScalar(sideBias * LASER_SIDE_FORCE * shot.power * (1.6 + closeRangeBlend * 2.2));
+      _pushDir.add(_sideDir);
     }
+    _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power;
+    target.velocity.add(_pushDir);
+    target.knockbackTimer = Math.max(target.knockbackTimer || 0, 1.45 + closeRangeBlend * 0.45);
 
     return results;
   }

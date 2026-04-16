@@ -7,12 +7,19 @@ export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   cloudCaptureDiameter: 5.1,
   cloudSpeed: 3.5,
   fanLift: 1.45,
-  freezeDuration: 1.0,
+  playerFlightSpeed: 1.0,
+  botFlightSpeed: 1.0,
+  pointBlankPushRadii: 24,
+  freezeDuration: 0.5,
   crystalSpeedMul: 1.5,
   crystalDuration: 5.0,
-  botCount: 9,
+  teamCount: 7,
   capturedBotsForRespawn: 3,
 });
+
+export function getBotCountForTeamCount(teamCount) {
+  return Math.max(1, Math.round(teamCount) * 3 - 1);
+}
 
 function clampValue(value, min, max, fallback) {
   if (!Number.isFinite(value)) return fallback;
@@ -20,15 +27,22 @@ function clampValue(value, min, max, fallback) {
 }
 
 export function normalizeRuntimeTuning(value = {}) {
+  const sourceTeamCount = Number.isFinite(value.teamCount)
+    ? value.teamCount
+    : (Number.isFinite(value.botCount) ? Math.round((value.botCount + 1) / 3) : DEFAULT_RUNTIME_TUNING.teamCount);
+
   return {
     cloudAggression: clampValue(value.cloudAggression, 0.45, 1.4, DEFAULT_RUNTIME_TUNING.cloudAggression),
     cloudCaptureDiameter: clampValue(value.cloudCaptureDiameter, 3.2, 8.2, DEFAULT_RUNTIME_TUNING.cloudCaptureDiameter),
     cloudSpeed: clampValue(value.cloudSpeed, 1.0, 8.0, DEFAULT_RUNTIME_TUNING.cloudSpeed),
-    fanLift: clampValue(value.fanLift, 0.6, 2.8, DEFAULT_RUNTIME_TUNING.fanLift),
+    fanLift: clampValue(value.fanLift, 0.4, 8.0, DEFAULT_RUNTIME_TUNING.fanLift),
+    playerFlightSpeed: clampValue(value.playerFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.playerFlightSpeed),
+    botFlightSpeed: clampValue(value.botFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.botFlightSpeed),
+    pointBlankPushRadii: clampValue(value.pointBlankPushRadii, 12, 100, DEFAULT_RUNTIME_TUNING.pointBlankPushRadii),
     freezeDuration: clampValue(value.freezeDuration, 0.2, 3.0, DEFAULT_RUNTIME_TUNING.freezeDuration),
     crystalSpeedMul: clampValue(value.crystalSpeedMul, 1.0, 3.0, DEFAULT_RUNTIME_TUNING.crystalSpeedMul),
     crystalDuration: clampValue(value.crystalDuration, 1.0, 15.0, DEFAULT_RUNTIME_TUNING.crystalDuration),
-    botCount: clampValue(Math.round(value.botCount ?? DEFAULT_RUNTIME_TUNING.botCount), 1, 20, DEFAULT_RUNTIME_TUNING.botCount),
+    teamCount: clampValue(Math.round(sourceTeamCount), 2, 7, DEFAULT_RUNTIME_TUNING.teamCount),
     capturedBotsForRespawn: clampValue(
       Math.round(value.capturedBotsForRespawn ?? DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn),
       1,

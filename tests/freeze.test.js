@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 
-describe('Freeze on hit', () => {
+describe('Laser hit control lock', () => {
   function makeEntity(pos = [0, 0, 0]) {
     return {
       isDead: false,
@@ -23,7 +23,7 @@ describe('Freeze on hit', () => {
     };
   }
 
-  it('sets freezeTimer on hit victim', () => {
+  it('does not set freezeTimer on hit victim', () => {
     const combat = new CombatSystem();
     const victim = makeEntity([0.3, 0, 0]);
     const shot = {
@@ -37,7 +37,8 @@ describe('Freeze on hit', () => {
     };
 
     combat.processLaserHit(shot, [victim]);
-    expect(victim.freezeTimer).toBeGreaterThan(0);
+    expect(victim.freezeTimer).toBe(0);
+    expect(victim.knockbackTimer).toBeGreaterThan(0);
   });
 
   it('applies stronger push at close range', () => {
@@ -66,7 +67,7 @@ describe('Freeze on hit', () => {
     expect(closeVictim.velocity.length()).toBeGreaterThan(farVictim.velocity.length());
   });
 
-  it('setFreezeDuration changes freeze time', () => {
+  it('setFreezeDuration does not restore hit freezing', () => {
     const combat = new CombatSystem();
     combat.setFreezeDuration(2.5);
     const victim = makeEntity([0.3, 0, 0]);
@@ -79,6 +80,53 @@ describe('Freeze on hit', () => {
     };
 
     combat.processLaserHit(shot, [victim]);
-    expect(victim.freezeTimer).toBeCloseTo(2.5, 1);
+    expect(victim.freezeTimer).toBe(0);
+    expect(victim.knockbackTimer).toBeGreaterThan(0);
+  });
+
+  it('does not freeze or push invulnerable targets', () => {
+    const combat = new CombatSystem();
+    const victim = makeEntity([0.3, 0, 0]);
+    victim.isInvulnerable = true;
+    const shot = {
+      owner: null, power: 1, distance: 3,
+      endPoint: new THREE.Vector3(0, 0, 0),
+      direction: new THREE.Vector3(1, 0, 0),
+      hitEntity: victim,
+      sideSign: 1,
+    };
+
+    combat.processLaserHit(shot, [victim]);
+
+    expect(victim.freezeTimer).toBe(0);
+    expect(victim.knockbackTimer).toBe(0);
+    expect(victim.velocity.length()).toBe(0);
+  });
+
+  it('pushes targets differently based on impact point', () => {
+    const combat = new CombatSystem();
+    const victimA = makeEntity([0, 0, 0]);
+    const victimB = makeEntity([0, 0, 0]);
+
+    const leftHit = {
+      owner: null, power: 1, distance: 4,
+      endPoint: new THREE.Vector3(-0.42, 0, 0),
+      direction: new THREE.Vector3(1, 0, 0),
+      hitEntity: victimA,
+      sideSign: 1,
+    };
+    const rightHit = {
+      owner: null, power: 1, distance: 4,
+      endPoint: new THREE.Vector3(0.42, 0, 0),
+      direction: new THREE.Vector3(1, 0, 0),
+      hitEntity: victimB,
+      sideSign: 1,
+    };
+
+    combat.processLaserHit(leftHit, [victimA]);
+    combat.processLaserHit(rightHit, [victimB]);
+
+    expect(victimA.velocity.x).toBeGreaterThan(0);
+    expect(victimB.velocity.x).toBeLessThan(0);
   });
 });

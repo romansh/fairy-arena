@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection } from '../src/systems/MomentumWeapon.js';
+import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection, getPlayerVisualOrigin } from '../src/systems/MomentumWeapon.js';
 import { Rocket } from '../src/entities/Rocket.js';
 
 describe('MomentumWeapon ricochets', () => {
@@ -81,5 +81,25 @@ describe('MomentumWeapon ricochets', () => {
     const closestPoint = origin.clone().addScaledVector(dir, targetPoint.clone().sub(origin).dot(dir));
     expect(fallbackDistance).toBeGreaterThan(targetBot.radius * 1.6);
     expect(closestPoint.distanceTo(targetPoint)).toBeLessThan(targetBot.radius * 1.6);
+  });
+
+  it('starts the visible player plasma slug near the fairy shoulder instead of camera space', () => {
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
+    camera.position.set(1.2, 2.0, 5.8);
+    camera.lookAt(new THREE.Vector3(0, 1.6, 0));
+    camera.updateMatrixWorld(true);
+
+    const fairy = {
+      type: 'player',
+      position: new THREE.Vector3(0, 1.2, 1.4),
+      mesh: { userData: {} },
+    };
+    const direction = new THREE.Vector3();
+    camera.getWorldDirection(direction);
+    const visualOrigin = getPlayerVisualOrigin(fairy, camera, direction);
+
+    expect(visualOrigin.distanceTo(fairy.position)).toBeGreaterThan(0.6);
+    expect(visualOrigin.distanceTo(fairy.position)).toBeLessThan(1.8);
+    expect(visualOrigin.z).toBeLessThan(fairy.position.z);
   });
 });

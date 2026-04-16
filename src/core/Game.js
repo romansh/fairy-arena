@@ -8,7 +8,6 @@ import { Bot } from '../entities/Bot.js';
 import { Greenhouse } from '../arena/Greenhouse.js';
 import { CombatSystem } from '../systems/CombatSystem.js';
 import { MomentumWeapon } from '../systems/MomentumWeapon.js';
-import { NectarSystem } from '../systems/NectarSystem.js';
 import { CloudMonster } from '../entities/CloudMonster.js';
 import { ParticleSystem } from '../systems/ParticleSystem.js';
 import { JuiceSystem } from '../systems/JuiceSystem.js';
@@ -26,14 +25,16 @@ import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
-  BOT_COUNT, COLOR_BOTS, COLOR_PLAYER, THRUST_FORCE,
+  TEAM_COLORS, COLOR_PLAYER, THRUST_FORCE,
   RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED
 } from '../constants.js';
-import { normalizeRuntimeTuning } from './RuntimeTuning.js';
+import { normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamCount } from './RuntimeTuning.js';
 import { clamp } from '../utils/math.js';
+import { getArenaFloorY } from './Physics.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
+const _playerDebugBox = new THREE.Box3();
 
 // --- Varied round-end phrases ---
 const CLOUD_CATCH_TITLES = [
@@ -86,6 +87,31 @@ const NEW_RIVAL_PHRASES = [
 
 function _pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 
+export function getAvailableObjectiveTeams(bots) {
+  const teams = new Set();
+  for (const bot of bots) {
+    if (!bot || bot.teamId == null || bot.teamId === 0) continue;
+    if (bot.isDead || bot.gameState !== 'active') continue;
+    teams.add(bot.teamId);
+  }
+  return [...teams];
+}
+
+export function pickObjectiveTeams(availableTeams, desiredCount = 3) {
+  const pool = [...availableTeams];
+  const selected = [];
+  const count = Math.min(desiredCount, pool.length);
+  for (let i = 0; i < count; i++) {
+    const index = Math.floor(Math.random() * pool.length);
+    selected.push(pool.splice(index, 1)[0]);
+  }
+  return selected;
+}
+
+export function getDesiredBotCountFromTeams(teamCount) {
+  return getBotCountForTeamCount(teamCount);
+}
+
 export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
@@ -102,8 +128,8 @@ export class Game {
 
     // systems
     this.combat = new CombatSystem();
+    this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.weapon = new MomentumWeapon();
-    this.nectar = new NectarSystem();
     this.cloud = new CloudMonster(this.renderer.scene);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
@@ -119,9 +145,15 @@ export class Game {
     this.scoring = new ScoringSystem();
     this.pauseMenu = new PauseMenu();
     this.perf = new PerfMonitor();
-    this.tuningPanel = new TuningPanel(this.runtimeTuning, (nextTuning) => {
-      this.applyRuntimeTuning(nextTuning);
-    });
+    this.tuningPanel = new TuningPanel(
+      this.runtimeTuning,
+      (nextTuning) => {
+        this.applyRuntimeTuning(nextTuning);
+      },
+      async () => {
+        await this.refreshRuntimeTuningFromFile();
+      },
+    );
 
     // entities
     this.player = null;
@@ -136,13 +168,16 @@ export class Game {
     this._respawnTimers = new Map();
     this._stallBeepCooldown = 0;
     this._holdThrustCooldown = 0;
-    this._hitStopTimer = 0; // Freeze frame timer
+    this._hitStopTimer = 0;
     this._musicStarted = false;
+    this.teamObjectives = [];
+    this.teamCaptured = [];
     this._lookSensitivity = 0.0032;
     this._roundResetPending = false;
     this._roundOverlay = null;
     this._cloudBeepCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
+    this._runtimeTuningReloadPromise = null;
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -182,15 +217,22 @@ export class Game {
     this.renderer.add(this.player.mesh);
 
     this._rebuildBotRoster();
+    this._assignFreshObjectiveSet('start');
+
 
     // start game loop
+    this._updateTeamObjectivesUI();
     this._running = true;
     this._lastTime = performance.now();
     this._update();
   }
 
+  _getDesiredTeamCount() {
+    return this.runtimeTuning?.teamCount ?? 7;
+  }
+
   _getDesiredBotCount() {
-    return this.runtimeTuning?.botCount ?? BOT_COUNT;
+    return getDesiredBotCountFromTeams(this._getDesiredTeamCount());
   }
 
   _getRespawnWaveSize() {
@@ -205,9 +247,125 @@ export class Game {
     return count;
   }
 
+  generateTeamObjectives() {
+    const availableTeams = getAvailableObjectiveTeams(this.bots);
+    this.teamObjectives = pickObjectiveTeams(availableTeams, 3);
+    this.teamCaptured = new Array(this.teamObjectives.length).fill(false);
+  }
+  
+  _updateTeamObjectivesUI() {
+     for (let i = 0; i < 3; i++) {
+        const teamId = this.teamObjectives[i];
+        const color = teamId == null ? null : TEAM_COLORS[teamId];
+        this.hud.updateTeamObjective(i, color, this.teamCaptured[i]);
+     }
+  }
+
+  _assignFreshObjectiveSet(reason = 'refresh') {
+    this.generateTeamObjectives();
+    this._syncObjectiveFlags();
+    this._updateTeamObjectivesUI();
+
+    if (this.teamObjectives.length === 0) {
+      const message = reason === 'setComplete'
+        ? 'Set complete. No free rivals left. Starting a new round.'
+        : 'No free rivals left for objectives. Starting a new round.';
+      this.hud.showCaptureAlert(message);
+      if (!this._roundResetPending) {
+        this._scheduleRoundReset(_pick(WIN_TITLES), message);
+      }
+      return false;
+    }
+
+    if (this.teamObjectives.length < 3) {
+      this.hud.showCaptureAlert('Not enough free rivals for a full set. Recalculating targets.');
+    }
+
+    return true;
+  }
+
+  _ensureObjectiveCoverage() {
+    const availableTeams = getAvailableObjectiveTeams(this.bots);
+    if (availableTeams.length === 0) {
+      if (!this._roundResetPending) {
+        this.hud.showCaptureAlert('No free rivals left. Starting a new round.');
+        this._scheduleRoundReset(_pick(WIN_TITLES), 'No free rivals left. Starting a new round.');
+      }
+      return false;
+    }
+
+    const remainingTeams = this.teamObjectives.filter((teamId, index) => !this.teamCaptured[index]);
+    const stillAvailable = remainingTeams.filter((teamId) => availableTeams.includes(teamId));
+    if (stillAvailable.length === remainingTeams.length && remainingTeams.length > 0) return true;
+
+    this.hud.showCaptureAlert('Objective set had no free rivals left. Recalculating targets.');
+    return this._assignFreshObjectiveSet('recalc');
+  }
+
+  _syncObjectiveFlags() {
+    for (const bot of this.bots) {
+      const objectiveIndex = this.teamObjectives.indexOf(bot.teamId);
+      bot.isObjective = objectiveIndex !== -1 && !this.teamCaptured[objectiveIndex];
+    }
+  }
+
+  _isPlayerTeam(entity) {
+    return entity === this.player || entity?.teamId === 0;
+  }
+
+  _addObjectiveScore(points, worldPos, label = null) {
+    this.scoring.score += points;
+    this.hud.updateObjectiveScore(this.scoring.score, true);
+    if (worldPos) {
+      this.hud.showDamageNumber(worldPos, points, 'heal', this.renderer.camera);
+      this.particles.emit('chargeGlow', worldPos, { count: 8, scale: 1.2, color: 0xffd766 });
+    }
+    if (label) {
+      this.hud.showKillFeed('Objective', label);
+    }
+  }
+
+  _awardObjectiveHitBonus(target, shooter) {
+    if (!target?.isObjective || !this._isPlayerTeam(shooter)) return;
+    this._addObjectiveScore(25, target.position, 'Target hit +25');
+  }
+
+  _markObjectiveCapture(botId) {
+    const bot = this.bots.find((entity) => entity.id === botId);
+    if (!bot) return;
+
+    const objectiveIndex = this.teamObjectives.indexOf(bot.teamId);
+    if (objectiveIndex === -1 || this.teamCaptured[objectiveIndex]) return;
+
+    this.teamCaptured[objectiveIndex] = true;
+    this._addObjectiveScore(25, bot.position, 'Target captured +25');
+    this._syncObjectiveFlags();
+    this._updateTeamObjectivesUI();
+
+    if (this.teamObjectives.length > 0 && this.teamCaptured.every(Boolean)) {
+      const setScore = 100;
+      this._addObjectiveScore(setScore, bot.position, `Set complete +${setScore}`);
+      this.particles.emit('spawnShimmer', bot.position, { count: 18, scale: 1.4, color: bot.color });
+      this.particles.emit('chargeGlow', bot.position, { count: 12, scale: 1.5, color: bot.color });
+      this.hud.showCaptureAlert(`Objective set complete! +${setScore} pts`);
+      this._assignFreshObjectiveSet('setComplete');
+    } else {
+      this._ensureObjectiveCoverage();
+    }
+  }
+
+  _getBotTeam(index) {
+    if (index < 2) return 0;
+    const enemyTeamCount = Math.max(1, this._getDesiredTeamCount() - 1);
+    return Math.min(enemyTeamCount, 1 + Math.floor((index - 2) / 3));
+  }
+
   _createBot(index = this.bots.length) {
     const botDifficulties = ['easy', 'medium', 'medium', 'hard'];
-    const bot = new Bot(COLOR_BOTS[index % COLOR_BOTS.length], botDifficulties[index % botDifficulties.length]);
+    const teamIdx = this._getBotTeam(index);
+    const bot = new Bot(TEAM_COLORS[teamIdx], botDifficulties[index % botDifficulties.length]);
+    bot.teamId = teamIdx;
+    bot.setSpeedMultiplier(this.runtimeTuning?.botFlightSpeed ?? 1);
     this.renderer.add(bot.mesh);
     this.bots.push(bot);
     this.allFairies.push(bot);
@@ -224,9 +382,10 @@ export class Game {
 
     for (let i = 0; i < this._getDesiredBotCount(); i++) {
       const bot = this._createBot(i);
-      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== this.player));
-      bot.respawn(spawnPos);
+      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== this.player), [], this.arena);
+      bot.respawn(spawnPos); // Initial spawn
     }
+    this._syncObjectiveFlags();
   }
 
   _spawnRivalWave(count) {
@@ -234,11 +393,12 @@ export class Game {
     let spawned = 0;
     for (let i = 0; i < count; i++) {
       const bot = this._createBot();
-      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== bot), this.combat.recentExplosions);
-      bot.respawn(spawnPos);
+      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== bot), this.combat.recentExplosions, this.arena);
+      bot.respawn(spawnPos); // Initial spawn
       this.particles.emit('spawnShimmer', bot.position, { count: 10, scale: 0.9 });
       spawned++;
     }
+    this._syncObjectiveFlags();
 
     if (spawned > 0) {
       const phrase = wasAlone ? _pick(NEW_RIVAL_PHRASES) : `${spawned} new rivals join the arena!`;
@@ -249,17 +409,34 @@ export class Game {
 
   applyRuntimeTuning(nextTuning) {
     const prevBotCount = this._getDesiredBotCount();
+    const prevTeamCount = this._getDesiredTeamCount();
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);
-    this.combat.setFreezeDuration(this.runtimeTuning.freezeDuration);
-    this.arena.powerCrystals?.setRuntimeTuning(this.runtimeTuning);
+    this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.tuningPanel?.setValue(this.runtimeTuning);
-
-    if (this._running && prevBotCount !== this._getDesiredBotCount()) {
-      this._resetRound({ rebuildBots: true });
-      this.hud.showKillFeed('Arena', `Roster restarted with ${this._getDesiredBotCount()} bots`);
+    this.player?.setSpeedMultiplier?.(this.runtimeTuning.playerFlightSpeed ?? 1);
+    for (const bot of this.bots) {
+      bot.setSpeedMultiplier?.(this.runtimeTuning.botFlightSpeed ?? 1);
     }
+
+    if (this._running && (prevBotCount !== this._getDesiredBotCount() || prevTeamCount !== this._getDesiredTeamCount())) {
+      this._resetRound({ rebuildBots: true });
+      this.hud.showKillFeed('Arena', `Roster restarted: ${this._getDesiredTeamCount()} teams, ${this._getDesiredBotCount()} bots`);
+    }
+  }
+
+  async refreshRuntimeTuningFromFile() {
+    if (this._runtimeTuningReloadPromise) return this._runtimeTuningReloadPromise;
+    this._runtimeTuningReloadPromise = loadRuntimeTuning()
+      .then((nextTuning) => {
+        this.applyRuntimeTuning(nextTuning);
+        return nextTuning;
+      })
+      .finally(() => {
+        this._runtimeTuningReloadPromise = null;
+      });
+    return this._runtimeTuningReloadPromise;
   }
 
   _update() {
@@ -277,10 +454,7 @@ export class Game {
 
     // replay slowmo
     let timeScale = 1;
-    if (this._hitStopTimer > 0) {
-      this._hitStopTimer -= rawDt;
-      timeScale = 0.02; // slow motion freeze-frame effect
-    } else if (this.replayCamera.isActive) {
+    if (this.replayCamera.isActive) {
       timeScale = this.replayCamera.update(rawDt);
     }
     const dt = Math.max(0.0001, rawDt * timeScale);
@@ -318,7 +492,7 @@ export class Game {
     // update bots AI
     const gameState = {
       entities: this.allFairies,
-      flowers: this.arena.flowers.getFlowers(),
+      flowers: [],
       hazards: this.arena.getHazardZones(),
       cloud: this.cloud,
     };
@@ -348,28 +522,22 @@ export class Game {
       this.player.intentToFire = this.input.wasClicked;
     }
     const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, this.renderer.camera);
-    this.perf.section('weapons', performance.now() - t0);
-    this.perf.event('rocketFires', newShots.length);
-
-    // weapon sound + particles
     for (const shot of newShots) {
-      const shootVol = shot.type === 'plasma' ? 0.42 : 0.5;
+      this._onPlasmaFired(shot);
       if (shot.owner === this.player) {
-        this.audio.play('shoot', shootVol);
-      } else {
-        const d = this.player ? shot.origin.distanceTo(this.player.position) : 0;
-        this.audio.playAtDistance('shoot', shootVol, d);
+        this.audio.play('shoot', 0.34);
+      } else if (this.player) {
+        const shooter = this.allFairies.find((entity) => entity.id === shot.shooterId);
+        const distance = shooter ? shooter.position.distanceTo(this.player.position) : 0;
+        this.audio.playAtDistance('shoot', 0.26, distance, 55);
       }
-      if (shot.type === 'plasma') this._onPlasmaFired(shot);
-      else this._onRocketFired(shot);
     }
 
-    const resolvedShots = this.weapon.collectResolvedShots();
-    for (const shot of resolvedShots) {
-      if (shot.type === 'plasma') this._onPlasmaImpact(shot);
+    const hitTargets = this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
+    for (const shot of hitTargets) {
+      if (shot) this._onPlasmaImpact(shot);
     }
-
-    // rocket trail particles
+    
     let trailBursts = 0;
     for (const r of this.weapon.rockets) {
       if (emitRocketFlightEffects(this.particles, r, dt)) {
@@ -429,66 +597,16 @@ export class Game {
       }
     }
 
-    // nectar healing
-    const activeFairies = this.allFairies.filter(f => !f.isDead && f.gameState === 'active');
-    const healEvents = this.nectar.update(activeFairies, this.arena.flowers.getFlowers(), dt);
-    if (healEvents) {
-      for (const evt of healEvents) {
-        if (evt.entity === this.player && evt.amount > 0.5) {
-          this.particles.emit('nectarStream', evt.flower.position, {
-            direction: new THREE.Vector3().subVectors(evt.entity.position, evt.flower.position).normalize()
-          });
-        }
-      }
-    }
-
     // cloud monster logic
-    const cloudState = this.cloud.update(dt, this.player, this.bots);
+    const cloudState = this.cloud.update(dt, this.player, this.bots, this.arena);
     if (!this._roundResetPending && cloudState.consumedPlayer && !this.player.isDead) {
       this._onPlayerCaughtByCloud();
     }
-
-    // Cloud proximity beeping — closer = faster beeps (item 3)
-    this._cloudBeepCooldown -= dt;
-    if (this.cloud.isActive() && this.player && !this.player.isDead) {
-      const cloudDist = this.player.position.distanceTo(this.cloud.position);
-      const dangerRadius = 18;
-      if (cloudDist < dangerRadius) {
-        const urgency = 1 - cloudDist / dangerRadius; // 0..1
-        const beepInterval = 1.5 - urgency * 1.3; // 1.5s → 0.2s
-        if (this._cloudBeepCooldown <= 0) {
-          this.audio.play('cloudBeep', 0.15 + urgency * 0.4);
-          this._cloudBeepCooldown = Math.max(0.15, beepInterval);
-        }
+    if (cloudState.capturedBotIds?.length) {
+      for (const botId of cloudState.capturedBotIds) {
+        this._markObjectiveCapture(botId);
       }
     }
-
-    // Notify player when bots are captured by the cloud
-    if (cloudState.capturedBotNames && cloudState.capturedBotNames.length > 0) {
-      for (let ci = 0; ci < cloudState.capturedBotNames.length; ci++) {
-        const botName = cloudState.capturedBotNames[ci];
-        const botId = cloudState.capturedBotIds?.[ci];
-        const msg = _pick(BOT_CAPTURE_PHRASES).replace('{name}', botName);
-        this.hud.showKillFeed('Cloud', msg);
-        this.hud.showCaptureAlert(`☁ ${msg}`);
-        // Play capture "sh-sh-sh" sound at distance (item 6)
-        const captureDist = this.player.position.distanceTo(this.cloud.position);
-        this.audio.playAtDistance('capture', 0.6, captureDist);
-        // Scoring: freeze-capture bonus
-        if (botId != null) {
-          const bonus = this.scoring.onBotCapturedByCloud(botId);
-          if (bonus) this.hud.showKillFeed('⚡', `+50 Freeze Capture bonus!`);
-        }
-      }
-      // Track captured count for respawn wave (item 10)
-      this._capturedBotCount += cloudState.capturedBotNames.length;
-      const waveSize = this._getRespawnWaveSize();
-      while (this._capturedBotCount >= waveSize) {
-        this._capturedBotCount -= waveSize;
-        this._spawnRivalWave(waveSize);
-      }
-    }
-
     if (!this._roundResetPending && this._didPlayerWinRound()) {
       this._scheduleRoundReset(
         _pick(WIN_TITLES),
@@ -536,6 +654,20 @@ export class Game {
           this.particles.emit('chargeGlow', f.position);
           f._chargeGlowCooldown = 0.07;
         }
+
+        if (f.type === 'bot' && f.isObjective && f._objectiveGlowCooldown <= 0) {
+          this.particles.emit('spawnShimmer', f.position.clone().add(new THREE.Vector3(0, 0.8, 0)), {
+            count: 3,
+            scale: 1.1,
+            color: f.color,
+          });
+          this.particles.emit('chargeGlow', f.position.clone().add(new THREE.Vector3(0, 0.8, 0)), {
+            count: 2,
+            scale: 1.2,
+            color: f.color,
+          });
+          f._objectiveGlowCooldown = 0.12;
+        }
       }
 
       // spawn shimmer
@@ -571,7 +703,7 @@ export class Game {
     this.renderer.updateCamera(rawDt, this.player.isDead ? null : this.player, this.allFairies);
 
     // screen effects (crystal glow, freeze glow)
-    this.screenEffects.update(this.player);
+    this.screenEffects.update();
 
     // update HUD
     if (this.introFlow.isPlaying()) {
@@ -589,6 +721,17 @@ export class Game {
     this.perf.setMetric('particles', this.particles.activeCount);
     this.perf.setMetric('fairies', physicsEntities.length);
     this.perf.setMetric('trailBursts', trailBursts);
+    if (this.player && this.player.mesh && !this.player.isDead) {
+      const floorY = getArenaFloorY(this.player.radius);
+      _playerDebugBox.setFromObject(this.player.mesh);
+      const meshMinY = _playerDebugBox.min.y;
+      this.perf.setMetric('playerY', this.player.position.y.toFixed(3));
+      this.perf.setMetric('floorY', floorY.toFixed(3));
+      this.perf.setMetric('groundY', '0.020');
+      this.perf.setMetric('meshOffsetY', Number(this.player.mesh.userData.groundOffsetY ?? 0).toFixed(3));
+      this.perf.setMetric('meshMinY', Number.isFinite(meshMinY) ? meshMinY.toFixed(3) : 'n/a');
+      this.perf.setMetric('sinkDelta', Number.isFinite(meshMinY) ? (floorY - meshMinY).toFixed(3) : 'n/a');
+    }
     this.perf.endFrame();
 
     // end frame input
@@ -610,13 +753,20 @@ export class Game {
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
     _playerMoveDir.normalize();
 
+    const playerSpeedMul = this.runtimeTuning?.playerFlightSpeed ?? 1;
+
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
-      thrust: THRUST_FORCE * 1.9,
-      cruiseSpeed: FORWARD_SPEED + 3.8,
+      thrust: THRUST_FORCE * 1.9 * playerSpeedMul,
+      cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul,
       response: 4.15,
       climbAssist: 0.42,
       diveAssist: 0.7,
     });
+
+    const floorY = getArenaFloorY(this.player.radius);
+    if (this.player.position.y <= floorY + 0.06) {
+      this.player.velocity.y = Math.max(this.player.velocity.y, 5.8 * playerSpeedMul);
+    }
     
     // Constant momentum build-up for auto-fire
     this.player.momentum += 5.2 * dt;
@@ -627,12 +777,14 @@ export class Game {
     }
 
     // slight forward drift in the viewed direction to keep third-person flight readable
-    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * 0.08);
+    this.player.velocity.addScaledVector(_playerMoveDir, FORWARD_SPEED * dt * 0.08 * playerSpeedMul);
   }
 
   _spawnPlayer() {
-    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions);
+    this.refreshRuntimeTuningFromFile();
+    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena);
     this.player.respawn(spawnPos);
+    this.player.setSpeedMultiplier?.(this.runtimeTuning?.playerFlightSpeed ?? 1);
     this.player.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
     this.player.lookPitch = -0.12;
     this.renderer.setCameraMode('follow');
@@ -683,25 +835,30 @@ export class Game {
         const d = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
         this.audio.playAtDistance('hit', 0.48, d);
       }
-      this.juice.addScreenShake(0.18);
+      const playerInvolved = shot.owner === this.player || results.hits.some((hit) => hit.entity === this.player);
+      if (playerInvolved) {
+        this.juice.addScreenShake(0.12);
+      }
     }
 
     for (const hit of results.hits) {
-      this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
-      if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      if (hit.damage > 0) {
+        this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
+      }
+      if (hit.entity === this.player) {
+        this.juice.onPlayerHit(hit.damage);
+        this.screenEffects.triggerDamage(clamp(hit.damage / 18, 0.35, 1));
+      }
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
         this.scoring.onPlayerHitBot(hit.entity);
       }
+      this._awardObjectiveHitBonus(hit.entity, shot.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
     }
 
     if (results.hitCloud) {
       this.hud.showDamageNumber(shot.endPoint, results.cloudDamage, 'direct', this.renderer.camera);
-    }
-
-    if (results.hits.length > 0 || results.kills.length > 0) {
-      this._hitStopTimer = Math.max(this._hitStopTimer, 0.04);
     }
 
     for (const kill of results.kills) {
@@ -743,20 +900,25 @@ export class Game {
       isBigHit = true;
       this.audio.play('hit', 0.6);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
-      if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      if (hit.entity === this.player) {
+        this.juice.onPlayerHit(hit.damage);
+        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.35, 1));
+      }
+      this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
     }
     for (const hit of results.splashHits) {
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'splash', this.renderer.camera);
-      if (hit.entity === this.player) this.juice.onPlayerHit(hit.damage);
+      if (hit.entity === this.player) {
+        this.juice.onPlayerHit(hit.damage);
+        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.3, 0.8));
+      }
+      this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
     }
     if (results.selfDamage > 0 && rocket.owner === this.player) {
       this.hud.showDamageNumber(this.player.position, results.selfDamage, 'self', this.renderer.camera);
-    }
-
-    if (isBigHit || results.kills.length > 0) {
-      this._hitStopTimer = Math.max(this._hitStopTimer, 0.08); // 80ms freeze on direct hit/kill for AAA feel
+      this.screenEffects.triggerDamage(clamp(results.selfDamage / 24, 0.35, 0.9));
     }
 
     // kills
@@ -807,6 +969,34 @@ export class Game {
     }
   }
 
+  _dealDamage(entity, amount, shooter) {
+    if (entity.isDead) return;
+    const actual = entity.takeDamage(amount, shooter);
+    
+    // Play hit sound
+    if (shooter === this.player) {
+      this.audio.play('hit', 0.48);
+      if (entity.type === 'bot') this.scoring.onPlayerHitBot(entity);
+    } else {
+      const d = (this.player && shooter) ? shooter.position.distanceTo(this.player.position) : 0;
+      this.audio.playAtDistance('hit', 0.48, d);
+    }
+    this.juice.addScreenShake(0.18);
+    
+    this.hud.showDamageNumber(entity.position, actual, 'direct', this.renderer.camera);
+    if (entity === this.player) this.juice.onPlayerHit(actual);
+    this._playLowHealthPain(entity, actual);
+    
+    if (entity.isDead) {
+      if (shooter && shooter.type !== 'bot') {
+        const killMsg = entity === this.player ? 'You were eliminated!' : 
+          `${shooter.name || 'Player'} eliminated ${entity.name || 'Bot'}`;
+        this.hud.showKillFeed(shooter.name || 'Player', entity.name || 'Bot');
+      }
+      this._onFairyDeath(entity, shooter);
+    }
+  }
+
   _onFairyDeath(fairy, killer) {
     fairy.onDeath();
     emitFairyDeathEffects(this.particles, fairy);
@@ -825,16 +1015,30 @@ export class Game {
       entity: fairy,
       time: performance.now() + delay,
     });
+
+    if (fairy.type === 'bot') {
+      this._ensureObjectiveCoverage();
+    }
   }
 
   _doRespawn(entity) {
+    this.refreshRuntimeTuningFromFile();
     const spawnPos = this.arena.spawnSystem.selectSpawn(
       this.allFairies.filter(f => f !== entity),
       this.combat.recentExplosions,
+      this.arena,
     );
+    if (entity.type === 'bot') {
+      const objectiveIndex = this.teamObjectives.indexOf(entity.teamId);
+      entity.isObjective = objectiveIndex !== -1 && !this.teamCaptured[objectiveIndex];
+    }
     entity.respawn(spawnPos);
+    entity.setSpeedMultiplier?.(entity.type === 'bot' ? (this.runtimeTuning?.botFlightSpeed ?? 1) : (this.runtimeTuning?.playerFlightSpeed ?? 1));
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     this.particles.emit('spawnShimmer', entity.position, { count: 10 });
+    if (entity.type === 'bot' && this.teamObjectives.length === 0) {
+      this._assignFreshObjectiveSet('respawn');
+    }
     if (entity === this.player) {
       this.renderer.setCameraMode('follow');
       this.renderer.startFlyIn(1.2);
@@ -906,6 +1110,8 @@ export class Game {
         this._doRespawn(bot);
       }
     }
+
+    this._assignFreshObjectiveSet('roundReset');
 
     if (toSpectator) {
       this.introFlow.resetToSpectator();

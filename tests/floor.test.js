@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { Physics, getArenaFloorY, getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
+import { ARENA_GROUND_Y } from '../src/constants.js';
 import { Fairy } from '../src/entities/Fairy.js';
 
 describe('Floor collision', () => {
@@ -15,6 +16,7 @@ describe('Floor collision', () => {
     physics.handleStaticCollisions([fairy], { group: new THREE.Group() }); 
     
     expect(fairy.position.y).toBe(getArenaFloorY(fairy.radius));
+    expect(fairy.position.y).toBeCloseTo(fairy.radius + ARENA_GROUND_Y, 5);
     expect(fairy.velocity.y).toBe(0);
   });
 

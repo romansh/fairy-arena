@@ -14,6 +14,109 @@ export class HUD {
     this._roundTimer = document.getElementById('round-timer');
     this._hud = document.getElementById('hud');
     this._damageNumbers = [];
+    this._createTeamObjectives();
+  }
+
+  _createTeamObjectives() {
+    this._teamObjectives = document.createElement('div');
+    this._teamObjectives.style.cssText = [
+      'position:fixed',
+      'top:16px',
+      'left:50%',
+      'transform:translateX(-50%)',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'gap:10px',
+      'z-index:110',
+      'padding:15px 22px 18px',
+      'border-radius:18px',
+      'background:linear-gradient(180deg, rgba(11,18,34,0.88), rgba(9,14,28,0.72))',
+      'border:1px solid rgba(170,220,255,0.22)',
+      'box-shadow:0 10px 30px rgba(0,0,0,0.28), 0 0 24px rgba(90,180,255,0.10)',
+      'backdrop-filter:blur(8px)',
+    ].join(';');
+
+    const title = document.createElement('div');
+    title.textContent = 'FEED THE CLOUD';
+    title.style.cssText = 'color:#eaf6ff;font-size:15px;font-weight:900;letter-spacing:2.1px;text-shadow:0 0 12px rgba(120,200,255,0.42)';
+    this._teamObjectives.appendChild(title);
+
+    const subtitle = document.createElement('div');
+    subtitle.textContent = 'Capture these team colors';
+    subtitle.style.cssText = 'color:rgba(220,236,255,0.88);font-size:13px;font-weight:700;letter-spacing:0.3px';
+    this._teamObjectives.appendChild(subtitle);
+
+    const scoreLine = document.createElement('div');
+    scoreLine.textContent = 'Score 0';
+    scoreLine.style.cssText = 'color:#ffd978;font-size:14px;font-weight:900;letter-spacing:0.7px;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
+    this._teamObjectives.appendChild(scoreLine);
+    this._objectiveScoreEl = scoreLine;
+    this._objectiveScoreValue = 0;
+    this._objectiveScorePulseTimer = null;
+
+    const diamondsRow = document.createElement('div');
+    diamondsRow.style.cssText = 'display:flex;align-items:center;gap:22px;padding-top:6px';
+
+    this._teamDiamonds = [];
+    for(let i=0; i<3; i++) {
+        const el = document.createElement('div');
+        el.style.cssText = [
+          'width:44px',
+          'height:44px',
+          'transform:rotate(45deg)',
+          'border:3px solid rgba(255,255,255,0.28)',
+          'background:rgba(255,255,255,0.02)',
+          'box-shadow:inset 0 0 12px rgba(255,255,255,0.06)',
+          'transition:all 0.22s ease',
+        ].join(';');
+        this._teamDiamonds.push(el);
+        diamondsRow.appendChild(el);
+    }
+    this._teamObjectives.appendChild(diamondsRow);
+    this._hud.appendChild(this._teamObjectives);
+  }
+  
+  updateTeamObjective(index, colorHex, captured) {
+    if(!this._teamDiamonds) this._createTeamObjectives();
+    const el = this._teamDiamonds[index];
+    if(!el) return;
+
+    if (!colorHex) {
+        el.style.background = 'rgba(255,255,255,0.02)';
+        el.style.borderColor = 'rgba(255,255,255,0.12)';
+        el.style.boxShadow = 'none';
+        el.style.opacity = '0.32';
+        el.style.transform = 'rotate(45deg) scale(0.92)';
+        return;
+    }
+
+    el.style.opacity = '1';
+    
+    if (captured) {
+        el.style.background = '#' + colorHex.toString(16).padStart(6, '0');
+        el.style.borderColor = '#' + colorHex.toString(16).padStart(6, '0');
+        el.style.boxShadow = '0 0 18px #' + colorHex.toString(16).padStart(6, '0') + ', inset 0 0 10px rgba(255,255,255,0.22)';
+        el.style.transform = 'rotate(45deg) scale(1.08)';
+    } else {
+        el.style.background = 'rgba(255,255,255,0.03)';
+        el.style.borderColor = 'rgba(255,255,255,0.3)';
+        el.style.boxShadow = 'inset 0 0 12px rgba(255,255,255,0.06)';
+        el.style.transform = 'rotate(45deg) scale(1)';
+        
+        if (colorHex) {
+           el.style.borderColor = 'rgba(' + [
+              (colorHex >> 16) & 255,
+              (colorHex >> 8) & 255,
+              colorHex & 255
+           ].join(',') + ', 0.6)';
+          el.style.boxShadow = '0 0 16px rgba(' + [
+            (colorHex >> 16) & 255,
+            (colorHex >> 8) & 255,
+            colorHex & 255
+          ].join(',') + ', 0.16), inset 0 0 12px rgba(255,255,255,0.06)';
+        }
+    }
   }
 
   update(player, camera, cloud, wind = null, scoring = null) {
@@ -60,6 +163,10 @@ export class HUD {
       const secs = Math.floor(t % 60);
       const pad = secs < 10 ? '0' : '';
       this._roundTimer.textContent = `${mins}:${pad}${secs} | ${Math.round(scoring.score)} pts`;
+    }
+
+    if (scoring) {
+      this.updateObjectiveScore(scoring.score, false);
     }
 
     // update floating damage numbers
@@ -114,6 +221,27 @@ export class HUD {
     el.textContent = message;
     this._captureAlertContainer.appendChild(el);
     setTimeout(() => el.remove(), 2200);
+  }
+
+  updateObjectiveScore(score, emphasize = false) {
+    if (!this._objectiveScoreEl) return;
+    const rounded = Math.round(score || 0);
+    if (rounded !== this._objectiveScoreValue) {
+      this._objectiveScoreValue = rounded;
+      this._objectiveScoreEl.textContent = `Score ${rounded}`;
+      emphasize = true;
+    }
+    if (!emphasize) return;
+
+    this._objectiveScoreEl.style.transform = 'scale(1.14)';
+    this._objectiveScoreEl.style.filter = 'brightness(1.28)';
+    this._objectiveScoreEl.style.textShadow = '0 0 18px rgba(255,220,110,0.65)';
+    clearTimeout(this._objectiveScorePulseTimer);
+    this._objectiveScorePulseTimer = setTimeout(() => {
+      this._objectiveScoreEl.style.transform = 'scale(1)';
+      this._objectiveScoreEl.style.filter = 'brightness(1)';
+      this._objectiveScoreEl.style.textShadow = 'none';
+    }, 220);
   }
 
   _esc(str) {

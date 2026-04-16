@@ -48,9 +48,17 @@ export class Bot extends Fairy {
     this._roamTarget = new THREE.Vector3(randRange(-18, 18), randRange(2, 16), randRange(-18, 18));
     this._thrustCooldown = 0;
     this._mistakeChance = difficulty === 'easy' ? 0.2 : difficulty === 'medium' ? 0.11 : 0.06;
-    // Lower cooldowns slightly since they are limited by active rocket anyway
     this._botFireCooldown = difficulty === 'hard' ? 2000 : difficulty === 'medium' ? 2800 : 3500;
     this._engageRange = difficulty === 'hard' ? 13.5 : difficulty === 'medium' ? 12 : 10.5;
+    this._speedMultiplier = 1;
+  }
+
+  setSpeedMultiplier(multiplier = 1) {
+    this._speedMultiplier = Number.isFinite(multiplier) ? multiplier : 1;
+  }
+
+  _scaledThrust(scale = 1) {
+    return THRUST_FORCE * this._speedMultiplier * scale;
   }
 
   get reactionTime() {
@@ -75,6 +83,14 @@ export class Bot extends Fairy {
     this.nextDecisionTime = now + this.reactionTime + randRange(-50, 50);
     this._decide(gameState);
     this._executeCurrentState(dt, gameState);
+  }
+
+  respawn(pos) {
+    super.respawn(pos);
+    this.aiState = 'roam';
+    this.targetEntity = null;
+    this.nextDecisionTime = 0;
+    this._thrustCooldown = 0;
   }
 
   _decide(gameState) {
@@ -163,7 +179,7 @@ export class Bot extends Fairy {
     }
     if (_separationDir.lengthSq() > 0.0001) {
       _separationDir.normalize();
-      this.velocity.addScaledVector(_separationDir, THRUST_FORCE * dt * 0.55);
+      this.velocity.addScaledVector(_separationDir, this._scaledThrust(0.55) * dt);
     }
   }
 
@@ -174,7 +190,7 @@ export class Bot extends Fairy {
       const panicDist = Math.max(0.5, _tmpDir.length());
       // Full 3D evasion — flee in all axes
       _tmpDir.normalize();
-      this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * (0.8 + Math.max(0, 1.2 - panicDist * 0.14)));
+      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.8 + Math.max(0, 1.2 - panicDist * 0.14)) * dt);
 
       // add lateral + vertical panic drift so bots scatter in all directions
       const sideX = -_tmpDir.z;
@@ -182,14 +198,14 @@ export class Bot extends Fairy {
       const sideLen = Math.hypot(sideX, sideZ) || 1;
       const phaseH = Math.sin(performance.now() * 0.0016 + this.id) > 0 ? 1 : -1;
       const phaseV = Math.cos(performance.now() * 0.0021 + this.id * 1.3) > 0 ? 1 : -1;
-      const sideMul = THRUST_FORCE * dt * 0.6 * phaseH;
+      const sideMul = this._scaledThrust(0.6) * dt * phaseH;
       this.velocity.x += (sideX / sideLen) * sideMul;
       this.velocity.z += (sideZ / sideLen) * sideMul;
       // vertical scatter — prevents bots clumping at same altitude
-      this.velocity.y += THRUST_FORCE * dt * 0.45 * phaseV;
+      this.velocity.y += this._scaledThrust(0.45) * dt * phaseV;
     } else {
       _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
-      this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.5);
+      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.5) * dt);
     }
     this._doThrust(dt);
   }
@@ -207,7 +223,7 @@ export class Bot extends Fairy {
     _tmpDir.subVectors(nearest.position, this.position);
     _tmpDir.y = Math.max(_tmpDir.y, 0);
     _tmpDir.normalize();
-    this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.4);
+    this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.4) * dt);
   }
 
   _doAttack(dt, gameState) {
@@ -239,19 +255,19 @@ export class Bot extends Fairy {
 
     if (distance > 7.5) {
       toTarget.normalize();
-      this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.95 * kbFactor);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.95 * kbFactor) * dt);
     } else if (distance < 4.8) {
       toTarget.normalize().negate();
-      this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.85 * kbFactor);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.85 * kbFactor) * dt);
     } else {
       toTarget.normalize();
-      this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.3 * kbFactor);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.3 * kbFactor) * dt);
     }
 
     // strafe sideways for orbiting
     const sx = -toTarget.z, sz = toTarget.x;
     const sl = Math.sqrt(sx * sx + sz * sz) || 1;
-    const strafeMul = THRUST_FORCE * dt * 0.85 * kbFactor * (Math.sin(performance.now() * 0.0012 + this.id * 1.7) > 0 ? 1 : -1);
+    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * (Math.sin(performance.now() * 0.0012 + this.id * 1.7) > 0 ? 1 : -1);
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
 
@@ -260,7 +276,7 @@ export class Bot extends Fairy {
     const baseAlt = this.targetEntity.position.y + verticalWave;
     const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 17);
     const altitudeError = desiredAltitude - this.position.y;
-    this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -THRUST_FORCE * 0.6 * dt, THRUST_FORCE * 0.8 * dt);
+    this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
 
     this.momentum += 12.0 * dt;
 
@@ -283,10 +299,10 @@ export class Bot extends Fairy {
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
     toTarget.normalize();
-    this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.8 * kbFactor);
+    this.velocity.addScaledVector(toTarget, this._scaledThrust(0.8 * kbFactor) * dt);
     const roamAltitude = this._roamTarget.y + Math.sin(performance.now() * 0.0016 + this.id) * 3.0;
     const roamAltitudeError = roamAltitude - this.position.y;
-    this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -THRUST_FORCE * 0.55 * dt, THRUST_FORCE * 0.7 * dt);
+    this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -this._scaledThrust(0.55) * dt, this._scaledThrust(0.7) * dt);
     this.momentum += 8.0 * dt;
     
     this._doThrust(dt);
@@ -294,7 +310,7 @@ export class Bot extends Fairy {
 
   _doThrust(dt) {
     if (this._thrustCooldown > 0) return;
-    this.velocity.y += THRUST_FORCE * randRange(0.2, 0.42);
+    this.velocity.y += this._scaledThrust(randRange(0.2, 0.42));
     this._thrustCooldown = 90 + randRange(20, 110);
 
     // momentum builds from movement → enables auto-shoot

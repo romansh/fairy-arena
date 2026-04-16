@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR, FAIRY_FLOOR_HEIGHT } from '../constants.js';
+import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR, ARENA_GROUND_Y } from '../constants.js';
 
 const _tmpV = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
 const _tmpRelVel = new THREE.Vector3();
+const _tmpTangent = new THREE.Vector3();
 
 const ARENA_WALL_MARGIN = 1.55;
 const DOME_CENTER_Y = 10;
@@ -11,7 +12,7 @@ const DOME_INNER_RADIUS = ARENA_RADIUS - 1.8;
 const CYLINDER_TOP_Y = 9.2;
 
 export function getArenaFloorY(entityRadius) {
-  return Math.max(entityRadius + 0.22, FAIRY_FLOOR_HEIGHT);
+  return entityRadius + ARENA_GROUND_Y;
 }
 
 export function getArenaMaxRadiusAtHeight(y, entityRadius = 0) {
@@ -41,6 +42,7 @@ export class Physics {
     
     // Trees (grass patches)
     const obstacles = greenhouse.group.children.filter(c => c.userData.isObstacle);
+    const fans = greenhouse.wind?.fans ?? [];
     
     // Flowers
     const flowers = greenhouse.flowers ? greenhouse.flowers.getFlowers() : [];
@@ -70,10 +72,14 @@ export class Physics {
             const dist = Math.sqrt(distSq);
             if (dist > 0) {
               const overlap = minDist - dist;
-              e.position.x += (dx / dist) * overlap;
-              e.position.z += (dz / dist) * overlap;
+              const nx = dx / dist;
+              const nz = dz / dist;
+              e.position.x += nx * (overlap + 0.02);
+              e.position.z += nz * (overlap + 0.02);
+              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.96, e.knockbackTimer > 0 ? 0.88 : 0.08, e.knockbackTimer > 0 ? 0.28 : 0.08);
             } else {
               e.position.x += minDist;
+              this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.96, e.knockbackTimer > 0 ? 0.88 : 0.08, e.knockbackTimer > 0 ? 0.28 : 0.08);
             }
           }
         }
@@ -91,15 +97,86 @@ export class Physics {
           const dist = Math.sqrt(distSq);
           if (dist > 0) {
             const overlap = minDist - dist;
-            e.position.x += (dx / dist) * overlap;
-            e.position.z += (dz / dist) * overlap;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            e.position.x += nx * (overlap + 0.02);
+            e.position.z += nz * (overlap + 0.02);
+            this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.98, e.knockbackTimer > 0 ? 0.92 : 0.1, e.knockbackTimer > 0 ? 0.3 : 0.1);
+          } else {
+            e.position.x += minDist;
+            this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.98, e.knockbackTimer > 0 ? 0.92 : 0.1, e.knockbackTimer > 0 ? 0.3 : 0.1);
           }
+        }
+      }
+
+      for (const fan of fans) {
+        const dx = e.position.x - fan.position.x;
+        const dz = e.position.z - fan.position.z;
+        const distSq = dx * dx + dz * dz;
+        const minDist = e.radius + (fan.collisionRadius ?? 2.45);
+        const verticalBand = fan.isFloor
+          ? e.position.y < fan.position.y + (fan.collisionHeight ?? 1.35)
+          : Math.abs(e.position.y - fan.position.y) < (fan.collisionHeight ?? 1.35);
+
+        if (!verticalBand || distSq >= minDist * minDist) continue;
+
+        const dist = Math.sqrt(distSq);
+        const nx = dist > 0.0001 ? dx / dist : 1;
+        const nz = dist > 0.0001 ? dz / dist : 0;
+        const overlap = minDist - Math.max(dist, 0.0001);
+        e.position.x += nx * (overlap + 0.03);
+        e.position.z += nz * (overlap + 0.03);
+        this._slideAlongHorizontalObstacle(e, nx, nz, 1.04, 0.94, fan.isFloor ? 0.42 : 0.2);
+
+        if (fan.isFloor) {
+          const topSurfaceY = (fan.topSurfaceY ?? 0.96) + e.radius * 0.95;
+          const topCoreRadius = fan.topCoreRadius ?? 1.5;
+          if (dist < topCoreRadius && e.position.y < topSurfaceY) {
+            e.position.y = topSurfaceY;
+            e.velocity.y = Math.max(e.velocity.y, 3.6 + overlap * 2.4);
+          }
+          const tangentX = -nz;
+          const tangentZ = nx;
+          const sideBias = e.velocity.x * tangentX + e.velocity.z * tangentZ;
+          const tangentSign = sideBias >= 0 ? 1 : -1;
+          const outwardBoost = 2.4 + overlap * 2.6;
+          const tangentBoost = 1.8 + overlap * 1.4;
+          e.velocity.x += nx * outwardBoost + tangentX * tangentBoost * tangentSign;
+          e.velocity.z += nz * outwardBoost + tangentZ * tangentBoost * tangentSign;
+          e.velocity.y = Math.max(e.velocity.y, 2.8 + overlap * 2.2);
+        } else {
+          const tangentX = -nz;
+          const tangentZ = nx;
+          const lateral = 1.6 + Math.abs(e.position.y - fan.position.y) * 0.8;
+          e.velocity.x += tangentX * lateral;
+          e.velocity.z += tangentZ * lateral;
+          e.velocity.y = Math.min(e.velocity.y, -1.8);
         }
       }
       
       // Enforce bounds after all static collision resolutions
       this.enforceBounds(e);
     }
+  }
+
+  _slideAlongHorizontalObstacle(entity, normalX, normalZ, tangentRetention = 0.94, bounceRetention = 0.2, lift = 0.06) {
+    _tmpNormal.set(normalX, 0, normalZ);
+    const inwardSpeed = entity.velocity.dot(_tmpNormal);
+    if (inwardSpeed < 0) {
+      entity.velocity.addScaledVector(_tmpNormal, -inwardSpeed * (1 + bounceRetention));
+    }
+
+    _tmpTangent.set(-normalZ, 0, normalX);
+    const tangentSpeed = entity.velocity.dot(_tmpTangent);
+    const outwardSpeed = entity.velocity.dot(_tmpNormal);
+    if (Math.abs(tangentSpeed) > 0.001) {
+      entity.velocity.x = _tmpNormal.x * outwardSpeed + _tmpTangent.x * tangentSpeed * tangentRetention;
+      entity.velocity.z = _tmpNormal.z * outwardSpeed + _tmpTangent.z * tangentSpeed * tangentRetention;
+    } else {
+      entity.velocity.x = _tmpNormal.x * outwardSpeed + _tmpTangent.x * 0.12;
+      entity.velocity.z = _tmpNormal.z * outwardSpeed + _tmpTangent.z * 0.12;
+    }
+    entity.velocity.y = Math.max(entity.velocity.y, Math.abs(inwardSpeed) * lift);
   }
 
   applyGravity(entity, dt) {
@@ -111,7 +188,7 @@ export class Physics {
   }
 
   clampSpeed(entity) {
-    const limit = entity.knockbackTimer > 0 ? MAX_SPEED * 2.5 : MAX_SPEED;
+    const limit = entity.knockbackTimer > 0 ? MAX_SPEED * 6 : MAX_SPEED;
     const speed = entity.velocity.length();
     if (speed > limit) {
       entity.velocity.multiplyScalar(limit / speed);
@@ -146,7 +223,7 @@ export class Physics {
     // ceiling
     if (entity.position.y > ARENA_HEIGHT) {
       entity.position.y = ARENA_HEIGHT;
-      entity.velocity.y = -Math.abs(entity.velocity.y) * BOUNCE_FACTOR;
+      entity.velocity.y = -Math.abs(entity.velocity.y) * (entity.knockbackTimer > 0 ? 0.92 : BOUNCE_FACTOR);
     }
 
     // greenhouse boundary: cylindrical lower wall plus narrowing dome roof
@@ -161,7 +238,15 @@ export class Physics {
       const normal = _tmpNormal.set(entity.position.x, 0, entity.position.z).normalize();
       const dot = entity.velocity.dot(normal);
       if (dot > 0) {
-        entity.velocity.addScaledVector(normal, -dot * (1 + BOUNCE_FACTOR));
+        entity.velocity.addScaledVector(normal, -dot * (entity.knockbackTimer > 0 ? 1.96 : 1.38));
+        const tangentX = -normal.z;
+        const tangentZ = normal.x;
+        const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
+        const tangentRetention = entity.knockbackTimer > 0 ? 1.01 : 0.96;
+        const reflectedNormal = entity.velocity.dot(normal);
+        entity.velocity.x = normal.x * reflectedNormal + tangentX * tangentSpeed * tangentRetention;
+        entity.velocity.z = normal.z * reflectedNormal + tangentZ * tangentSpeed * tangentRetention;
+        entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * (entity.knockbackTimer > 0 ? 0.32 : 0.1));
       }
     }
   }

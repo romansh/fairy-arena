@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, ARENA_HEIGHT, FLOWER_COUNT, WATER_PUDDLE_COUNT,
-         DEW_DROP_COUNT, DOME_SEGMENTS, SPAWN_POINTS_COUNT } from '../constants.js';
+         DOME_SEGMENTS, SPAWN_POINTS_COUNT } from '../constants.js';
 import { createDomeMesh, createGroundMesh, createMushroomMesh, createGrassPatch } from '../utils/ProceduralModels.js';
 import { Flowers } from './Flowers.js';
 import { Hazards } from './Hazards.js';
@@ -8,7 +8,6 @@ import { Destructibles } from './Destructibles.js';
 import { SpawnSystem } from './SpawnSystem.js';
 import { WindSystem } from '../systems/WindSystem.js';
 import { ArenaAtmosphere } from './ArenaAtmosphere.js';
-import { PowerCrystals } from './PowerCrystals.js';
 import { randRange, pointInCircle } from '../utils/math.js';
 
 export class Greenhouse {
@@ -21,7 +20,6 @@ export class Greenhouse {
     this.spawnSystem = new SpawnSystem();
     this.wind = new WindSystem(this.group);
     this.atmosphere = new ArenaAtmosphere(this.group);
-    this.powerCrystals = new PowerCrystals(this.group);
     this._fireflies = [];
     this._time = 0;
   }
@@ -39,6 +37,9 @@ export class Greenhouse {
     // light shafts (sprites through broken dome panels)
     this._createLightShafts();
 
+    // wind system (fans + bubbles)
+    this.wind.create(5, 3);
+
     // flowers
     this.flowers.create(FLOWER_COUNT);
 
@@ -47,7 +48,6 @@ export class Greenhouse {
 
     // hazards
     this.hazards.createPuddles(WATER_PUDDLE_COUNT);
-    this.hazards.createDewDrops(DEW_DROP_COUNT);
 
     // mushroom clusters (decoration)
     this._createMushrooms(8);
@@ -60,9 +60,6 @@ export class Greenhouse {
 
     // destructible petals
     this.destructibles.create(this.flowers.getFlowers());
-
-    // wind system (fans + bubbles)
-    this.wind.create(5, 3);
 
     this.scene.add(this.group);
   }
@@ -78,7 +75,6 @@ export class Greenhouse {
   updateWind(dt, entities, particles) {
     this.wind.update(dt, entities, particles);
     this.atmosphere.update(dt);
-    this.powerCrystals.update(dt, entities, particles);
   }
 
   setRuntimeTuning(tuning) {
@@ -105,7 +101,7 @@ export class Greenhouse {
 
   _createMushrooms(count) {
     for (let i = 0; i < count; i++) {
-      const p = pointInCircle(0, 0, ARENA_RADIUS - 4);
+      const p = this._sampleClearFloorPoint(ARENA_RADIUS - 4, 2.9);
       const mush = createMushroomMesh();
       mush.position.set(p.x, 0, p.z);
       mush.rotation.y = randRange(0, Math.PI * 2);
@@ -117,7 +113,7 @@ export class Greenhouse {
 
   _createGrass(count) {
     for (let i = 0; i < count; i++) {
-      const p = pointInCircle(0, 0, ARENA_RADIUS - 2.5);
+      const p = this._sampleClearFloorPoint(ARENA_RADIUS - 2.5, 3.8);
       const patch = createGrassPatch();
       const s = randRange(2.8, 5.2);
       patch.position.set(p.x, 0.02, p.z);
@@ -130,6 +126,25 @@ export class Greenhouse {
       
       this.group.add(patch);
     }
+  }
+
+  _sampleClearFloorPoint(radius, fanMargin = 3.2, maxAttempts = 24) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const p = pointInCircle(0, 0, radius);
+      if (this._isClearOfFans(p.x, p.z, fanMargin)) return p;
+    }
+    return pointInCircle(0, 0, radius);
+  }
+
+  _isClearOfFans(x, z, margin) {
+    const fans = this.wind?.fans ?? [];
+    for (const fan of fans) {
+      const dx = x - fan.position.x;
+      const dz = z - fan.position.z;
+      const clearRadius = (fan.collisionRadius ?? fan.radius ?? 2.45) + margin;
+      if (dx * dx + dz * dz < clearRadius * clearRadius) return false;
+    }
+    return true;
   }
 
   _createFireflies(count) {

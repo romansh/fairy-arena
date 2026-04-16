@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, COLOR_PLAYER, COLOR_BOTS, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
+import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, ARENA_GROUND_Y, COLOR_PLAYER, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
 import { createModelInstance } from '../assets/ModelLibrary.js';
 
 const _shared = {};
@@ -408,12 +408,6 @@ export function createFlowerMesh(type, height = 1.8) {
 }
 
 export function createDomeMesh(radius, detail) {
-  const loaded = createModelInstance('dome');
-  if (loaded) {
-    loaded.scale.setScalar(radius / 25);
-    return loaded;
-  }
-
   const group = new THREE.Group();
 
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x8899a6, roughness: 0.5, metalness: 0.35, flatShading: true, emissive: 0x334455, emissiveIntensity: 0.08 });
@@ -541,11 +535,21 @@ export function createDomeMesh(radius, detail) {
   innerGlassRoof.position.y = 10;
   group.add(innerGlassRoof);
 
-  const baseGeo = new THREE.CylinderGeometry(radius + 0.1, radius + 0.1, 1.5, 18, 1, false);
+  const baseGeo = new THREE.CylinderGeometry(radius + 0.1, radius + 0.1, 1.5, 18, 1, true);
   const brickMat = new THREE.MeshStandardMaterial({ color: 0x6d5b52, roughness: 0.9, flatShading: true });
   const baseWall = new THREE.Mesh(baseGeo, brickMat);
+  baseWall.name = 'domeBaseWall';
   baseWall.position.y = 0.75;
   group.add(baseWall);
+
+  const baseTrim = new THREE.Mesh(
+    new THREE.TorusGeometry(radius + 0.02, 0.18, 8, 32),
+    brickMat,
+  );
+  baseTrim.name = 'domeBaseTrim';
+  baseTrim.rotation.x = Math.PI / 2;
+  baseTrim.position.y = 1.48;
+  group.add(baseTrim);
 
   const baseRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius, 0.4, 8, 32),
@@ -559,12 +563,6 @@ export function createDomeMesh(radius, detail) {
 }
 
 export function createGroundMesh(radius) {
-  const loaded = createModelInstance('ground');
-  if (loaded) {
-    loaded.scale.set(radius / 27, 1, radius / 27);
-    return loaded;
-  }
-
   const group = new THREE.Group();
   const geo = new THREE.CylinderGeometry(radius, radius * 0.92, 1.8, 36);
   const mat = new THREE.MeshStandardMaterial({
@@ -584,7 +582,7 @@ export function createGroundMesh(radius) {
     new THREE.MeshStandardMaterial({ color: 0x577b48, roughness: 1, flatShading: true })
   );
   top.rotation.x = -Math.PI / 2;
-  top.position.y = 0.02;
+  top.position.y = ARENA_GROUND_Y;
   top.receiveShadow = true;
   group.add(top);
 
@@ -729,6 +727,7 @@ export function createGrassPatch() {
 }
 
 function applyFairyColor(group, color) {
+  const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
   const torso = group.getObjectByName('fairyTorso');
   const skirt = group.getObjectByName('fairySkirt');
   const hair = group.getObjectByName('fairyHair');
@@ -740,12 +739,22 @@ function applyFairyColor(group, color) {
   const glow = group.getObjectByName('fairyGlow');
   const launcher = group.getObjectByName('fairyLauncher');
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
-  const torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : null;
+  let torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : fallbackDressColor;
 
   const recolorDressMaterial = (material) => {
     if (!material?.color) return;
     material.color.setHex(color);
     if (material.emissive) material.emissive.setHex(color);
+  };
+
+  const recolorIfDressLike = (material) => {
+    if (!material?.color) return;
+    const delta = Math.abs(material.color.r - torsoBaseColor.r)
+      + Math.abs(material.color.g - torsoBaseColor.g)
+      + Math.abs(material.color.b - torsoBaseColor.b);
+    if (delta < 0.12) {
+      recolorDressMaterial(material);
+    }
   };
 
   if (torso?.material) recolorDressMaterial(torso.material);
@@ -770,18 +779,14 @@ function applyFairyColor(group, color) {
 
   // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like
   // material that matched the original torso color in the exported template.
-  if (torsoBaseColor) {
-    group.traverse((node) => {
-      if (!node?.isMesh || !node.material?.color) return;
-      const material = node.material;
-      const delta = Math.abs(material.color.r - torsoBaseColor.r)
-        + Math.abs(material.color.g - torsoBaseColor.g)
-        + Math.abs(material.color.b - torsoBaseColor.b);
-      if (delta < 0.08) {
-        recolorDressMaterial(material);
-      }
-    });
-  }
+  group.traverse((node) => {
+    if (!node?.isMesh || !node.material) return;
+    if (Array.isArray(node.material)) {
+      for (const material of node.material) recolorIfDressLike(material);
+      return;
+    }
+    recolorIfDressLike(node.material);
+  });
 
   group.userData.wings = [wingL, wingR].filter(Boolean);
   group.userData.bodyMat = torso?.material ?? null;
