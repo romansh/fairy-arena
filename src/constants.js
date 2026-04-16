@@ -41,7 +41,7 @@ export const AUTO_FIRE_ANGLE = 0.5; // roughly 30 degrees
 // === MOMENTUM WEAPON === // Momentum is now mostly for boost and defense
 export const MOMENTUM_FIRE_THRESHOLD = 5; // Reduced since it's just cooldown now
 export const MOMENTUM_CHARGE_RATE = 1.0;
-export const MOMENTUM_COOLDOWN = 1000; // 1 second minimum between shots
+export const MOMENTUM_COOLDOWN = 180; // short hitscan cadence without frame-by-frame spam
 
 // === NECTAR ===
 export const NECTAR_HEAL_RATE = 10;
@@ -62,7 +62,7 @@ export const RESPAWN_DELAY = 2000;
 export const SPAWN_POINTS_COUNT = 8;
 
 // === BOTS ===
-export const BOT_COUNT = 9;
+export const BOT_COUNT = 28;
 export const BOT_EASY_REACTION = 800;
 export const BOT_MEDIUM_REACTION = 400;
 export const BOT_HARD_REACTION = 200;
@@ -104,14 +104,15 @@ export const TARGET_FPS = 60;
 
 // === ENTITY SIZES ===
 export const FAIRY_RADIUS = 0.42;
+export const ARENA_GROUND_Y = 0.02;
 export const FAIRY_VISUAL_GROUND_OFFSET = 0.28;
-export const FAIRY_FLOOR_HEIGHT = 0.88;
+export const FAIRY_FLOOR_HEIGHT = 0.64;
 export const HIT_EFFECT_RADIUS = FAIRY_RADIUS * 5;
 export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
 // === COLORS (Neon Redesign) ===
-export const COLOR_PLAYER = 0x00ffff; // Cyan Glow
+export const COLOR_PLAYER = 0xff3366; // Team 0 color
 export const COLOR_BOTS = [
   0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344,
   0x44bbff, 0xff8844, 0x88ff44, 0xff44aa, 0x44ffdd,
@@ -125,3 +126,12 @@ export const COLOR_DAMAGE_SPLASH = '#ffaa00';
 export const COLOR_DAMAGE_DIRECT = '#ffffff';
 export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)
+export const TEAM_COLORS = [
+  0xff3366, // Team 0 (player team)
+  0x33ccff, // Blue (Team 1)
+  0x33ff66, // Green (Team 2)
+  0xffcc33, // Yellow (Team 3)
+  0xff9933, // Orange (Team 4)
+  0xcc33ff, // Purple (Team 5)
+  0x33ffff  // Cyan (Team 6)
+];
