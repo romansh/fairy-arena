@@ -12,10 +12,15 @@ export class Entity {
     this.health = MAX_HEALTH;
     this.maxHealth = MAX_HEALTH;
     this.isDead = false;
+    if (this.mesh && this.mesh.userData && this.mesh.userData.star) {
+      if (this.isObjective) this.mesh.userData.star.material.emissiveIntensity = 2.0;
+      else this.mesh.userData.star.material.emissiveIntensity = 0.0;
+    }
     this.isInvulnerable = false;
     this.invulnerableUntil = 0;
     this.radius = FAIRY_RADIUS;
     this.mesh = null;
+    this.previousPosition = null;
     this.type = 'entity';
     this.gameState = 'active'; // 'active', 'stunned', 'tethered'
     this.knockbackTimer = 0;
@@ -29,24 +34,10 @@ export class Entity {
     if (this.isDead || this.isInvulnerable || this.gameState !== 'active') return 0;
     const actual = Math.min(this.health, amount);
     this.health -= actual;
-    
+
     if (this.health <= 0) {
       this.health = 0;
       this.isDead = true;
-      if (this.type === 'bot' || this.type === 'fairy') {
-        // Instead of immediate death, become stunned (unless it's the player, but let's just make bots stun)
-        if (this.type !== 'player' && source && source.type === 'fairy') { // if killed by player or generally 
-          this.isDead = false;
-          this.gameState = 'stunned';
-          this.health = this.maxHealth * 0.5; // restore some health so it doesn't instantly die to splash
-          this.momentum = 0;
-          this.velocity.y += 4.0; // slight pop-up
-          
-          if (this.mesh && this.mesh.userData.bodyMat) {
-            this.colorPulseTime = performance.now();
-          }
-        }
-      }
     }
     return actual;
   }
@@ -98,10 +89,14 @@ export class Entity {
 
   respawn(pos) {
     this.position.copy(pos);
+    if (!this.previousPosition) this.previousPosition = pos.clone();
+    else this.previousPosition.copy(pos);
     this.velocity.set(0, 0, 0);
     this.health = this.maxHealth;
     this.isDead = false;
     this.gameState = 'active';
+    this.freezeTimer = 0;
+    this.knockbackTimer = 0;
     this.leader = null;
     this.tail = [];
     this._deathProcessed = false;

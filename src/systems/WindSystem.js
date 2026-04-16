@@ -101,7 +101,7 @@ export class WindSystem {
       const r = 6 + Math.random() * (ARENA_RADIUS - 10);
       const x = Math.cos(angle) * r;
       const z = Math.sin(angle) * r;
-      this._createFan(x, 0.15, z, 1, 8 + Math.random() * 4); // direction up, strength
+      this._createFan(x, 0, z, 1, 8 + Math.random() * 4); // direction up, strength
     }
 
     // Ceiling fans
@@ -120,9 +120,19 @@ export class WindSystem {
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
+    const mount = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.45, 2.65, 0.2, 20),
+      new THREE.MeshStandardMaterial({ color: 0x465564, metalness: 0.55, roughness: 0.5, flatShading: true }),
+    );
+    mount.position.y = directionY > 0 ? 0.14 : -0.14;
+    mount.renderOrder = 3;
+    group.add(mount);
+
     // Fan housing
     const housing = new THREE.Mesh(this._fanGeo, this._fanBladeMat);
     if (directionY < 0) housing.rotation.x = Math.PI; // flip ceiling fans
+    housing.position.y = directionY > 0 ? 0.52 : -0.52;
+    housing.renderOrder = 4;
     group.add(housing);
 
     // Glowing center — brighter for visibility
@@ -130,7 +140,24 @@ export class WindSystem {
       new THREE.CylinderGeometry(0.7, 0.7, 0.55, 8),
       this._fanGlowMat.clone(),
     );
+    glow.position.y = directionY > 0 ? 0.52 : -0.52;
+    glow.renderOrder = 5;
     group.add(glow);
+
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(1.45, 0.12, 10, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0x8de7ff,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = directionY > 0 ? 0.8 : -0.8;
+    halo.renderOrder = 5;
+    group.add(halo);
 
     // Fan blades (visual spinning) — larger
     const bladeGroup = new THREE.Group();
@@ -141,8 +168,16 @@ export class WindSystem {
       blade.rotation.y = (i / 4) * Math.PI * 2;
       bladeGroup.add(blade);
     }
-    bladeGroup.position.y = directionY > 0 ? 0.18 : -0.18;
+    bladeGroup.position.y = directionY > 0 ? 0.82 : -0.82;
     group.add(bladeGroup);
+
+    const cage = new THREE.Mesh(
+      new THREE.TorusGeometry(2.05, 0.08, 8, 24),
+      new THREE.MeshStandardMaterial({ color: 0x9bb9c8, metalness: 0.72, roughness: 0.28, flatShading: true }),
+    );
+    cage.rotation.x = Math.PI / 2;
+    cage.position.y = directionY > 0 ? 0.86 : -0.86;
+    group.add(cage);
 
     this.scene.add(group);
 
@@ -154,6 +189,10 @@ export class WindSystem {
       strength,
       baseStrength: strength,
       radius: 2.5, // affect radius
+      collisionRadius: 2.15,
+      collisionHeight: directionY > 0 ? 1.45 : 1.55,
+      topCoreRadius: directionY > 0 ? 1.48 : 0,
+      topSurfaceY: directionY > 0 ? 0.96 : y,
       streamHeight: directionY > 0 ? 12 : 8, // how far the stream reaches
       spinSpeed: 3 + Math.random() * 2,
       isFloor: directionY > 0,
@@ -173,6 +212,10 @@ export class WindSystem {
       const glowChild = fan.mesh.children[1];
       if (glowChild?.material) {
         glowChild.material.opacity = 0.2 + Math.sin(this._time * 2 + fan.position.x) * 0.1;
+      }
+      const haloChild = fan.mesh.children[2];
+      if (haloChild?.material) {
+        haloChild.material.opacity = 0.25 + Math.sin(this._time * 2.4 + fan.position.z) * 0.12;
       }
     }
 
@@ -215,7 +258,8 @@ export class WindSystem {
     }
 
     const falloff = 1 - (horizontalDist / (fan.radius * 1.8));
-    const force = fan.strength * falloff * dt * 1.15;
+    const coreRatio = THREE.MathUtils.clamp(1 - horizontalDist / Math.max(0.001, fan.radius * 0.72), 0, 1);
+    const force = fan.strength * falloff * (1.15 + coreRatio * 2.9) * dt;
 
     _tmpForce.set(0, fan.directionY * force, 0);
     // Moderate outward push to scatter entities away from fan center
@@ -228,6 +272,17 @@ export class WindSystem {
       _tmpForce.x += Math.cos(scatter) * force * 0.25;
       _tmpForce.z += Math.sin(scatter) * force * 0.25;
     }
+
+    if (coreRatio > 0.08) {
+      const dominantVertical = fan.directionY * fan.strength * (0.55 + coreRatio * 1.45);
+      if (fan.directionY > 0) {
+        entity.velocity.y = Math.max(entity.velocity.y, dominantVertical);
+      } else {
+        entity.velocity.y = Math.min(entity.velocity.y, dominantVertical);
+      }
+      entity.velocity.x *= 1 - coreRatio * 0.45;
+      entity.velocity.z *= 1 - coreRatio * 0.45;
+    }
     entity.velocity.add(_tmpForce);
   }
 
@@ -239,7 +294,7 @@ export class WindSystem {
       const r = Math.random() * fan.radius * 0.8;
       this._streamParticles.push({
         x: fan.position.x + Math.cos(angle) * r,
-        y: fan.position.y + fan.directionY * 0.5,
+        y: fan.position.y + fan.directionY * 1.15,
         z: fan.position.z + Math.sin(angle) * r,
         vy: fan.directionY * (3 + Math.random() * 4),
         life: 2.0 + Math.random() * 1.0,

@@ -159,12 +159,17 @@ export class Fairy extends Entity {
     this._wingTime += dt * Math.max(1.8, flapRate);
     const wings = this.mesh?.userData.wings;
     if (!wings) return;
-    const flutter = Math.sin(this._wingTime) * 0.42;
-    const lift = Math.cos(this._wingTime * 0.5) * 0.08;
-    wings[0].rotation.z = wings[0].userData.baseRotZ + flutter;
-    wings[1].rotation.z = wings[1].userData.baseRotZ - flutter;
-    wings[0].rotation.x = wings[0].userData.baseRotX + lift;
-    wings[1].rotation.x = wings[1].userData.baseRotX + lift;
+    const baseLeftZ = wings[0].userData.baseRotZ ?? wings[0].rotation.z;
+    const baseRightZ = wings[1].userData.baseRotZ ?? wings[1].rotation.z;
+    const baseLeftX = wings[0].userData.baseRotX ?? wings[0].rotation.x;
+    const baseRightX = wings[1].userData.baseRotX ?? wings[1].rotation.x;
+    const swing = Math.sin(this._wingTime);
+    const flutter = swing > 0 ? swing * 0.18 : swing * 0.34;
+    const lift = Math.cos(this._wingTime * 0.5) * 0.06;
+    wings[0].rotation.z = baseLeftZ + flutter;
+    wings[1].rotation.z = baseRightZ - flutter;
+    wings[0].rotation.x = baseLeftX + lift;
+    wings[1].rotation.x = baseRightX + lift;
   }
 
   _updateVisuals() {
@@ -173,15 +178,20 @@ export class Fairy extends Entity {
     // wing glow based on charge
     const wingMat = this.mesh.userData.wingMat;
     if (wingMat) {
-      wingMat.emissiveIntensity = 0.06 + this.chargeLevel * 0.18;
+      wingMat.emissiveIntensity = 0.06 + this.chargeLevel * 0.18 + (this.isObjective ? 0.12 : 0);
       wingMat.opacity = 0.82;
     }
 
     // body glow on invulnerability
     const glow = this.mesh.userData.glow;
     if (glow?.material) {
-      glow.material.emissiveIntensity = this.isInvulnerable ? 1.3 : (0.18 + this.chargeLevel * 0.22 + this._fireVisual * 0.35);
-      const scale = this.isInvulnerable ? 1.28 : (0.9 + this.chargeLevel * 0.12 + this._fireVisual * 0.08);
+      const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
+      glow.material.emissiveIntensity = this.isInvulnerable
+        ? 1.3
+        : (0.18 + this.chargeLevel * 0.22 + this._fireVisual * 0.35 + objectivePulse);
+      const scale = this.isInvulnerable
+        ? 1.28
+        : (0.9 + this.chargeLevel * 0.12 + this._fireVisual * 0.08 + (this.isObjective ? 0.2 : 0));
       glow.scale.setScalar(scale);
     }
 
@@ -206,7 +216,7 @@ export class Fairy extends Entity {
       const starScale = 0.8 + this.chargeLevel * 0.8 + this._fireVisual * 1.25;
       star.scale.setScalar(starScale);
       if (star.material) {
-        star.material.emissiveIntensity = 0.5 + this.chargeLevel * 0.6 + this._fireVisual * 1.1;
+        star.material.emissiveIntensity = 0.5 + this.chargeLevel * 0.6 + this._fireVisual * 1.1 + (this.isObjective ? 1.4 : 0);
       }
     }
 
@@ -215,7 +225,7 @@ export class Fairy extends Entity {
     if (bodyMat && this.isInvulnerable) {
       bodyMat.emissiveIntensity = 0.3 + Math.sin(performance.now() * 0.01) * 0.2;
     } else if (bodyMat) {
-      bodyMat.emissiveIntensity = 0.15 + this.chargeLevel * 0.15;
+      bodyMat.emissiveIntensity = 0.15 + this.chargeLevel * 0.15 + (this.isObjective ? 0.28 : 0);
     }
   }
 
