@@ -14,10 +14,10 @@ describe('Greenhouse dome', () => {
     dome.traverse((child) => {
       if (child.geometry && child.geometry.uuid) {
         // Just rough counting
-        if (child.material && child.material.opacity === 0.3) {
+        if (child.material && child.material.opacity === 0.18) {
           panes++;
         }
-        if (child.material && child.material.color && child.material.color.getHex() === 0x697076) {
+        if (child.material && child.material.color && child.material.color.getHex() === 0x8899a6) {
           frames++;
         }
       }

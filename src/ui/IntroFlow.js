@@ -50,6 +50,13 @@ export class IntroFlow {
     }
   }
 
+  resetToSpectator() {
+    this.state = 'spectator';
+    this._timer = 0;
+    this._stateStartTime = performance.now();
+    this._clickPrompt?.classList.remove('visible');
+  }
+
   getAimAssist() {
     switch (this.state) {
       case 'assisted1': return 1.0;

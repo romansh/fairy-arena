@@ -45,6 +45,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
 
   const skirtGeo = getSharedGeo('fairySkirt', () => new THREE.ConeGeometry(FAIRY_RADIUS * 0.82, FAIRY_RADIUS * 1.18, 12));
   const skirt = new THREE.Mesh(skirtGeo, dressMat);
+  skirt.name = 'fairySkirt';
   skirt.position.set(0, FAIRY_RADIUS * 0.2, 0.04);
   skirt.castShadow = true;
   group.add(skirt);
@@ -172,10 +173,10 @@ export function createFairyMesh(color = COLOR_PLAYER) {
 
   const wingL = new THREE.Group();
   wingL.name = 'fairyWingL';
-  wingL.position.set(-FAIRY_RADIUS * 0.18, FAIRY_RADIUS * 0.98, -FAIRY_RADIUS * 0.32);
-  wingL.rotation.set(0.16, -0.08, 0.42);
+  wingL.position.set(-FAIRY_RADIUS * 0.12, FAIRY_RADIUS * 1.02, -FAIRY_RADIUS * 0.52);
+  wingL.rotation.set(0.25, -0.22, 0.42);
   wingL.userData.baseRotZ = 0.42;
-  wingL.userData.baseRotX = 0.16;
+  wingL.userData.baseRotX = 0.25;
   const wingLUp = new THREE.Mesh(upperWingGeo, wingMat);
   wingLUp.name = 'fairyWingLMesh';
   wingLUp.scale.set(0.72, 0.8, 1);
@@ -189,10 +190,11 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const wingR = wingL.clone();
   wingR.name = 'fairyWingR';
   wingR.position.x *= -1;
-  wingR.rotation.x = 0.16;
+  wingR.rotation.x = 0.25;
+  wingR.rotation.y = 0.22;
   wingR.rotation.z = -0.42;
   wingR.userData.baseRotZ = -0.42;
-  wingR.userData.baseRotX = 0.16;
+  wingR.userData.baseRotX = 0.25;
   wingR.scale.x = -1;
   wingR.getObjectByName('fairyWingLMesh').name = 'fairyWingRMesh';
   group.add(wingR);
@@ -252,6 +254,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.bodyMat = dressMat;
   group.userData.wingMat = wingMat;
   group.userData.star = star;
+  group.userData.launcher = launcher;
+  group.userData.launcherBarrel = barrel;
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
 
   return group;
@@ -412,16 +416,19 @@ export function createDomeMesh(radius, detail) {
 
   const group = new THREE.Group();
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x697076, roughness: 0.58, metalness: 0.24, flatShading: true });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0xb9ecf8,
-    emissive: 0x12333d,
-    emissiveIntensity: 0.12,
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x8899a6, roughness: 0.5, metalness: 0.35, flatShading: true, emissive: 0x334455, emissiveIntensity: 0.08 });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc8f2ff,
+    emissive: 0x224466,
+    emissiveIntensity: 0.2,
     transparent: true,
-    opacity: 0.3,
-    roughness: 0.12,
-    metalness: 0.08,
+    opacity: 0.18,
+    roughness: 0.05,
+    metalness: 0.15,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.1,
     side: THREE.DoubleSide,
+    depthWrite: false,
   });
 
   const hexRingGeo = getSharedGeo('domeHexRing', () => {
@@ -515,10 +522,22 @@ export function createDomeMesh(radius, detail) {
   group.add(apex);
 
   // Add an inner unbroken glass shell to guarantee no gaps are naked
-  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), glassMat);
+  const innerGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xb0e0f0,
+    emissive: 0x1a3344,
+    emissiveIntensity: 0.18,
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.05,
+    metalness: 0.12,
+    clearcoat: 0.8,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), innerGlassMat);
   innerGlassBase.position.y = 10.5 / 2 + 0.5;
   group.add(innerGlassBase);
-  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), glassMat);
+  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), innerGlassMat);
   innerGlassRoof.position.y = 10;
   group.add(innerGlassRoof);
 
@@ -711,6 +730,7 @@ export function createGrassPatch() {
 
 function applyFairyColor(group, color) {
   const torso = group.getObjectByName('fairyTorso');
+  const skirt = group.getObjectByName('fairySkirt');
   const hair = group.getObjectByName('fairyHair');
   const wingL = group.getObjectByName('fairyWingL');
   const wingR = group.getObjectByName('fairyWingR');
@@ -720,11 +740,16 @@ function applyFairyColor(group, color) {
   const glow = group.getObjectByName('fairyGlow');
   const launcher = group.getObjectByName('fairyLauncher');
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
+  const torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : null;
 
-  if (torso?.material) {
-    torso.material.color.setHex(color);
-    torso.material.emissive.setHex(color);
-  }
+  const recolorDressMaterial = (material) => {
+    if (!material?.color) return;
+    material.color.setHex(color);
+    if (material.emissive) material.emissive.setHex(color);
+  };
+
+  if (torso?.material) recolorDressMaterial(torso.material);
+  if (skirt?.material) recolorDressMaterial(skirt.material);
   if (hair?.material) {
     hair.material.color.setHex(color);
     hair.material.emissive.setHex(color);
@@ -741,6 +766,21 @@ function applyFairyColor(group, color) {
   if (glow?.material) {
     glow.material.color.setHex(color);
     glow.material.emissive.setHex(color);
+  }
+
+  // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like
+  // material that matched the original torso color in the exported template.
+  if (torsoBaseColor) {
+    group.traverse((node) => {
+      if (!node?.isMesh || !node.material?.color) return;
+      const material = node.material;
+      const delta = Math.abs(material.color.r - torsoBaseColor.r)
+        + Math.abs(material.color.g - torsoBaseColor.g)
+        + Math.abs(material.color.b - torsoBaseColor.b);
+      if (delta < 0.08) {
+        recolorDressMaterial(material);
+      }
+    });
   }
 
   group.userData.wings = [wingL, wingR].filter(Boolean);

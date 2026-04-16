@@ -49,6 +49,7 @@ export class Fairy extends Entity {
   update(dt) {
     this.updateInvulnerability();
     this.updateKnockback(dt);
+    this.updateStunVisuals(dt);
     this._updateMomentum(dt);
     this._fireVisual = Math.max(0, this._fireVisual - dt * 5.5);
     if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
@@ -88,9 +89,12 @@ export class Fairy extends Entity {
   canFire() {
     const now = performance.now();
     if (this.activeRocket && !this.activeRocket.hasExploded) return false;
-    return this.momentum >= MOMENTUM_FIRE_THRESHOLD &&
-           now - this.lastFireTime >= MOMENTUM_COOLDOWN &&
-           !this.isDead;
+    if (this.isDead || this.gameState !== 'active') return false;
+    if (this.freezeTimer > 0) return false;
+    if (now - this.lastFireTime < MOMENTUM_COOLDOWN) return false;
+    // Player can fire whenever cooldown is ready (item 14)
+    if (this.type === 'player') return true;
+    return this.momentum >= MOMENTUM_FIRE_THRESHOLD;
   }
 
   onFire() {

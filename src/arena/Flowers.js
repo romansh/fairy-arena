@@ -51,6 +51,7 @@ export class Flowers {
   }
 
   update(dt) {
+    const now = performance.now();
     for (const f of this._flowers) {
       // recharge
       if (f.nectarReserve < f.maxReserve) {
@@ -61,18 +62,21 @@ export class Flowers {
         }
       }
 
-      // nectar light indicates remaining reserve
-      const nectarCore = f.mesh.userData.nectarCore;
-      if (nectarCore?.material) {
-        nectarCore.material.emissiveIntensity = 0.2 + (f.nectarReserve / f.maxReserve) * 0.8;
-        const scale = 0.8 + (f.nectarReserve / f.maxReserve) * 0.35;
-        nectarCore.scale.setScalar(scale);
+      // nectar light — only update when ratio changed
+      const ratio = f.nectarReserve / f.maxReserve;
+      if (f._lastRatio !== ratio) {
+        f._lastRatio = ratio;
+        const nectarCore = f.mesh.userData.nectarCore;
+        if (nectarCore?.material) {
+          nectarCore.material.emissiveIntensity = 0.2 + ratio * 0.8;
+          nectarCore.scale.setScalar(0.8 + ratio * 0.35);
+        }
       }
 
-      // shake animation
+      // shake animation — use cached now
       if (f.shakeAmount > 0.01) {
-        f.mesh.rotation.z = Math.sin(performance.now() * 0.02) * f.shakeAmount * 0.1;
-        f.mesh.rotation.x = Math.cos(performance.now() * 0.015) * f.shakeAmount * 0.08;
+        f.mesh.rotation.z = Math.sin(now * 0.02) * f.shakeAmount * 0.1;
+        f.mesh.rotation.x = Math.cos(now * 0.015) * f.shakeAmount * 0.08;
         f.shakeAmount *= 0.92;
       } else {
         f.mesh.rotation.z *= 0.95;

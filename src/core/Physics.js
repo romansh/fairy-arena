@@ -173,7 +173,7 @@ export class Physics {
         const a = entities[i], b = entities[j];
         if (a.isDead || b.isDead) continue;
         const d = a.position.distanceTo(b.position);
-        const minDist = a.radius + b.radius;
+        const minDist = (a.radius + b.radius) * 1.8; // enlarged collision radius so fairies can't clip through
         if (d < minDist) {
           collisions.push({ a, b, overlap: minDist - d });
           const overlap = minDist - d;
@@ -183,13 +183,14 @@ export class Physics {
             _tmpNormal.set(1, 0, 0);
           }
 
-          a.position.addScaledVector(_tmpNormal, overlap * 0.5);
-          b.position.addScaledVector(_tmpNormal, -overlap * 0.5);
+          // Strong position correction — push apart fully
+          a.position.addScaledVector(_tmpNormal, overlap * 0.55);
+          b.position.addScaledVector(_tmpNormal, -overlap * 0.55);
 
           _tmpRelVel.subVectors(a.velocity, b.velocity);
           const closingSpeed = _tmpRelVel.dot(_tmpNormal);
           if (closingSpeed < 0) {
-            const impulse = Math.min(8.5, -closingSpeed * 0.45 + overlap * 9.5);
+            const impulse = Math.min(12, -closingSpeed * 0.6 + overlap * 12);
             a.velocity.addScaledVector(_tmpNormal, impulse * 0.5);
             b.velocity.addScaledVector(_tmpNormal, -impulse * 0.5);
           }

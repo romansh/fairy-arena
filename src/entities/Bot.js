@@ -8,17 +8,44 @@ import {
 import { randRange, dist } from '../utils/math.js';
 
 const _tmpDir = new THREE.Vector3();
+const _separationDir = new THREE.Vector3();
+
+function isAttackableTarget(bot, entity) {
+  return !!entity
+    && entity !== bot
+    && !entity.isDead
+    && entity.type !== 'rocket'
+    && entity.gameState === 'active';
+}
+
+const BOT_NAMES = [
+  'Luna', 'Zephyr', 'Petal', 'Ivy', 'Bramble', 'Fern', 'Clover', 'Thistle',
+  'Moth', 'Dusk', 'Briar', 'Sorrel', 'Aster', 'Maple', 'Willow', 'Sage',
+  'Foxglove', 'Wren', 'Juniper', 'Ember', 'Alder', 'Rue', 'Tansy', 'Lark',
+  'Dewdrop', 'Hazel', 'Marigold', 'Snapdragon', 'Bluebell', 'Thorn',
+];
+const _usedNames = new Set();
+
+function pickBotName() {
+  const available = BOT_NAMES.filter(n => !_usedNames.has(n));
+  const name = available.length > 0
+    ? available[Math.floor(Math.random() * available.length)]
+    : BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
+  _usedNames.add(name);
+  return name;
+}
 
 export class Bot extends Fairy {
   constructor(color, difficulty = 'easy') {
     super(color);
     this.type = 'bot';
+    this.name = pickBotName();
     this.difficulty = difficulty;
     this.aiState = 'roam';
     this.targetEntity = null;
     this.reactionTimer = 0;
     this.nextDecisionTime = 0;
-    this._roamTarget = new THREE.Vector3(randRange(-10, 10), randRange(3, 12), randRange(-10, 10));
+    this._roamTarget = new THREE.Vector3(randRange(-18, 18), randRange(2, 16), randRange(-18, 18));
     this._thrustCooldown = 0;
     this._mistakeChance = difficulty === 'easy' ? 0.2 : difficulty === 'medium' ? 0.11 : 0.06;
     // Lower cooldowns slightly since they are limited by active rocket anyway
@@ -35,7 +62,7 @@ export class Bot extends Fairy {
   }
 
   updateAI(dt, gameState) {
-    if (this.isDead) return;
+    if (this.isDead || this.gameState !== 'active') return;
     this.reactionTimer -= dt * 1000;
     this._thrustCooldown -= dt * 1000;
 
@@ -51,7 +78,16 @@ export class Bot extends Fairy {
   }
 
   _decide(gameState) {
-    const { hazards, flowers, entities } = gameState;
+    const { hazards, flowers, entities, cloud } = gameState;
+
+    if (cloud) {
+      const cloudDist = dist(this.position, cloud.position);
+      const panicRadius = 5.8 + cloud.tail.length * 0.28;
+      if (cloudDist < panicRadius) {
+        this.aiState = 'evade';
+        return;
+      }
+    }
 
     // Priority 1: In water → evade
     if (hazards && this._isInHazard(hazards)) {
@@ -67,11 +103,13 @@ export class Bot extends Fairy {
 
     // Priority 3: Attack nearest enemy
     if (entities && this.health > 30) {
-      let nearest = null, nearestDist = Infinity;
+      let nearest = null, nearestScore = Infinity;
       for (const e of entities) {
-        if (e === this || e.isDead || e.type === 'rocket') continue;
+        if (!isAttackableTarget(this, e)) continue;
         const d = dist(this.position, e.position);
-        if (d < nearestDist) { nearestDist = d; nearest = e; }
+        const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
+        const pushScore = d * 0.45 + cloudDistance * 0.95;
+        if (pushScore < nearestScore) { nearestScore = pushScore; nearest = e; }
       }
       if (nearest) {
         this.targetEntity = nearest;
@@ -95,16 +133,64 @@ export class Bot extends Fairy {
       default: this._doRoam(dt); break;
     }
 
+    this._applySeparation(dt, gameState?.entities);
+
     // always thrust to stay airborne
     if (this.position.y < 2 || this.speed < STALL_SPEED) {
       this._doThrust(dt);
     }
   }
 
-  _doEvade(dt) {
-    // move up and toward center
-    _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
-    this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.5);
+  reassignName() {
+    _usedNames.delete(this.name);
+    this.name = pickBotName();
+  }
+
+  _applySeparation(dt, entities) {
+    if (!entities) return;
+    _separationDir.set(0, 0, 0);
+    for (const entity of entities) {
+      if (entity === this || entity.type !== 'bot' || entity.isDead || entity.gameState !== 'active') continue;
+      const dx = this.position.x - entity.position.x;
+      const dy = this.position.y - entity.position.y;
+      const dz = this.position.z - entity.position.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq <= 0.0001 || distSq > 20) continue;
+      const scale = (1 - distSq / 20) * 1.8;
+      _separationDir.x += dx * scale;
+      _separationDir.y += dy * scale * 0.8 + Math.sin(this.id + performance.now() * 0.002) * 0.1;
+      _separationDir.z += dz * scale;
+    }
+    if (_separationDir.lengthSq() > 0.0001) {
+      _separationDir.normalize();
+      this.velocity.addScaledVector(_separationDir, THRUST_FORCE * dt * 0.55);
+    }
+  }
+
+  _doEvade(dt, gameState) {
+    const cloud = gameState?.cloud ?? null;
+    if (cloud) {
+      _tmpDir.subVectors(this.position, cloud.position);
+      const panicDist = Math.max(0.5, _tmpDir.length());
+      // Full 3D evasion — flee in all axes
+      _tmpDir.normalize();
+      this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * (0.8 + Math.max(0, 1.2 - panicDist * 0.14)));
+
+      // add lateral + vertical panic drift so bots scatter in all directions
+      const sideX = -_tmpDir.z;
+      const sideZ = _tmpDir.x;
+      const sideLen = Math.hypot(sideX, sideZ) || 1;
+      const phaseH = Math.sin(performance.now() * 0.0016 + this.id) > 0 ? 1 : -1;
+      const phaseV = Math.cos(performance.now() * 0.0021 + this.id * 1.3) > 0 ? 1 : -1;
+      const sideMul = THRUST_FORCE * dt * 0.6 * phaseH;
+      this.velocity.x += (sideX / sideLen) * sideMul;
+      this.velocity.z += (sideZ / sideLen) * sideMul;
+      // vertical scatter — prevents bots clumping at same altitude
+      this.velocity.y += THRUST_FORCE * dt * 0.45 * phaseV;
+    } else {
+      _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
+      this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.5);
+    }
     this._doThrust(dt);
   }
 
@@ -124,38 +210,59 @@ export class Bot extends Fairy {
     this.velocity.addScaledVector(_tmpDir, THRUST_FORCE * dt * 0.4);
   }
 
-  _doAttack(dt) {
-    if (!this.targetEntity || this.targetEntity.isDead) {
+  _doAttack(dt, gameState) {
+    if (!isAttackableTarget(this, this.targetEntity)) {
+      this.targetEntity = null;
       this.aiState = 'roam';
       return;
     }
-    const toTarget = _tmpDir.subVectors(this.targetEntity.position, this.position);
+    const cloud = gameState?.cloud ?? null;
+    const desiredAttackPoint = new THREE.Vector3();
+    
+    // Position to push the target TOWARD the cloud
+    if (cloud && cloud.isActive()) {
+      // Get between target and away-from-cloud direction
+      desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
+      if (desiredAttackPoint.lengthSq() > 0.0001) {
+        desiredAttackPoint.normalize().multiplyScalar(8).add(this.targetEntity.position);
+      } else {
+        desiredAttackPoint.copy(this.targetEntity.position);
+      }
+    } else {
+      desiredAttackPoint.copy(this.targetEntity.position);
+    }
+
+    const toTarget = _tmpDir.subVectors(desiredAttackPoint, this.position);
     const distance = toTarget.length();
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
 
-    // bots must maintain significant forward cruising to look like they fly
     if (distance > 7.5) {
       toTarget.normalize();
       this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.95 * kbFactor);
     } else if (distance < 4.8) {
-      // back off
       toTarget.normalize().negate();
       this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.85 * kbFactor);
     } else {
-      // slow orbit distance
       toTarget.normalize();
       this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.3 * kbFactor);
     }
 
-    // strafe sideways significantly for orbiting speed
+    // strafe sideways for orbiting
     const sx = -toTarget.z, sz = toTarget.x;
     const sl = Math.sqrt(sx * sx + sz * sz) || 1;
-    const strafeMul = THRUST_FORCE * dt * 0.85 * kbFactor * (Math.sin(performance.now() * 0.0012) > 0 ? 1 : -1);
+    const strafeMul = THRUST_FORCE * dt * 0.85 * kbFactor * (Math.sin(performance.now() * 0.0012 + this.id * 1.7) > 0 ? 1 : -1);
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
 
-    this.momentum += 12.0 * dt; // build momentum faster from movement
+    // Wide altitude variation - bots should fight at many different heights
+    const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 4.0;
+    const baseAlt = this.targetEntity.position.y + verticalWave;
+    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 17);
+    const altitudeError = desiredAltitude - this.position.y;
+    this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -THRUST_FORCE * 0.6 * dt, THRUST_FORCE * 0.8 * dt);
+
+    this.momentum += 12.0 * dt;
 
     this._doThrust(dt);
   }
@@ -163,13 +270,23 @@ export class Bot extends Fairy {
   _doRoam(dt) {
     const toTarget = _tmpDir.subVectors(this._roamTarget, this.position);
     if (toTarget.length() < 3) {
-      this._roamTarget.set(randRange(-15, 15), randRange(3, 12), randRange(-15, 15));
+      // Spread roam targets across the entire arena volume
+      this._roamTarget.set(randRange(-20, 20), randRange(2, 17), randRange(-20, 20));
+      // Clamp to arena radius
+      const r = Math.hypot(this._roamTarget.x, this._roamTarget.z);
+      if (r > 20) {
+        this._roamTarget.x *= 20 / r;
+        this._roamTarget.z *= 20 / r;
+      }
       return;
     }
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
     toTarget.normalize();
     this.velocity.addScaledVector(toTarget, THRUST_FORCE * dt * 0.8 * kbFactor);
+    const roamAltitude = this._roamTarget.y + Math.sin(performance.now() * 0.0016 + this.id) * 3.0;
+    const roamAltitudeError = roamAltitude - this.position.y;
+    this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -THRUST_FORCE * 0.55 * dt, THRUST_FORCE * 0.7 * dt);
     this.momentum += 8.0 * dt;
     
     this._doThrust(dt);
@@ -177,15 +294,15 @@ export class Bot extends Fairy {
 
   _doThrust(dt) {
     if (this._thrustCooldown > 0) return;
-    this.velocity.y += THRUST_FORCE * 0.28; // bigger hop/flap manually
-    this._thrustCooldown = 120 + randRange(30, 90); // flap more often
+    this.velocity.y += THRUST_FORCE * randRange(0.2, 0.42);
+    this._thrustCooldown = 90 + randRange(20, 110);
 
     // momentum builds from movement → enables auto-shoot
     this.momentum += 2.0;
   }
 
   canFire() {
-    if (!this.targetEntity || this.targetEntity.isDead) return false;
+    if (!isAttackableTarget(this, this.targetEntity)) return false;
     const distance = dist(this.position, this.targetEntity.position);
     if (distance < 4.5 || distance > this._engageRange) return false;
     if (performance.now() - this.lastFireTime < this._botFireCooldown) return false;
@@ -201,7 +318,7 @@ export class Bot extends Fairy {
   }
 
   getAimDirection(targets) {
-    if (!this.targetEntity || this.targetEntity.isDead) {
+    if (!isAttackableTarget(this, this.targetEntity)) {
       return new THREE.Vector3(0, -0.2, -1).normalize();
     }
     const dir = new THREE.Vector3().subVectors(this.targetEntity.position, this.position).normalize();
