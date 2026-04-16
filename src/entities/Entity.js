@@ -20,6 +20,7 @@ export class Entity {
     this.invulnerableUntil = 0;
     this.radius = FAIRY_RADIUS;
     this.mesh = null;
+    this.previousPosition = null;
     this.type = 'entity';
     this.gameState = 'active'; // 'active', 'stunned', 'tethered'
     this.knockbackTimer = 0;
@@ -88,6 +89,8 @@ export class Entity {
 
   respawn(pos) {
     this.position.copy(pos);
+    if (!this.previousPosition) this.previousPosition = pos.clone();
+    else this.previousPosition.copy(pos);
     this.velocity.set(0, 0, 0);
     this.health = this.maxHealth;
     this.isDead = false;

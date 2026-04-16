@@ -5,7 +5,7 @@
   "fanLift": 2.8,
   "playerFlightSpeed": 1.1,
   "botFlightSpeed": 1.3,
-  "pointBlankPushRadii": 12,
+  "pointBlankPushRadii": 24,
   "freezeDuration": 0.5,
   "crystalSpeedMul": 1.5,
   "crystalDuration": 5,

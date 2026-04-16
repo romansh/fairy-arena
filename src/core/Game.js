@@ -192,8 +192,8 @@ export class Game {
         e.preventDefault();
         this.pauseMenu.toggle(
           () => { /* resume — game loop continues automatically */ },
-          () => { this._resetRound({ rebuildBots: true }); },
-          () => { this._resetRound({ rebuildBots: true, toSpectator: true }); },
+          () => { this._resetRound({ rebuildBots: true, resetScore: true }); },
+          () => { this._resetRound({ rebuildBots: true, toSpectator: true, resetScore: true }); },
         );
       }
     };
@@ -315,7 +315,7 @@ export class Game {
 
   _addObjectiveScore(points, worldPos, label = null) {
     this.scoring.score += points;
-    this.hud.updateObjectiveScore(this.scoring.score, true);
+    this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
     if (worldPos) {
       this.hud.showDamageNumber(worldPos, points, 'heal', this.renderer.camera);
       this.particles.emit('chargeGlow', worldPos, { count: 8, scale: 1.2, color: 0xffd766 });
@@ -1082,9 +1082,10 @@ export class Game {
     }
 
     // Finish round scoring
+    const isRecord = this.scoring.wouldSetRecord();
     const roundResult = this.scoring.finishRound();
-    const isRecord = this.scoring.isNewRecord();
-    const scoreInfo = `Score: ${roundResult.score} | Time: ${roundResult.time}s${isRecord ? ' \u2605 NEW RECORD!' : ''}`;
+    const bestScore = this.scoring.getBestScore();
+    const scoreInfo = `Score: ${roundResult.score} | Best: ${bestScore} | Time: ${roundResult.time}s${isRecord ? ' \u2605 NEW RECORD!' : ''}`;
 
     this._showRoundOverlay(title, subtitle + `<br><span style="color:#ffdd44;font-size:16px;margin-top:8px;display:inline-block">${scoreInfo}</span>`);
     setTimeout(() => {
@@ -1095,13 +1096,17 @@ export class Game {
   }
 
   _resetRound(options = {}) {
-    const { rebuildBots = false, toSpectator = false } = options;
+    const { rebuildBots = false, toSpectator = false, resetScore = false } = options;
     this.weapon.cleanup(this.renderer.scene);
     this.combat.recentExplosions.length = 0;
     this._respawnTimers.clear();
     this._capturedBotCount = 0;
     this.cloud.reset(this.bots);
-    this.scoring.reset();
+    if (resetScore) {
+      this.scoring.resetSession();
+    } else {
+      this.scoring.resetRound(true);
+    }
 
     if (rebuildBots || this.bots.length !== this._getDesiredBotCount()) {
       this._rebuildBotRoster();

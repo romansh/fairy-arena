@@ -22,10 +22,16 @@ export class ScoringSystem {
     this.records = this._loadRecords();
   }
 
-  reset() {
-    this.score = 0;
+  resetRound(keepScore = true) {
+    if (!keepScore) {
+      this.score = 0;
+    }
     this.roundTime = 0;
     this._frozenBots.clear();
+  }
+
+  resetSession() {
+    this.resetRound(false);
   }
 
   update(dt) {
@@ -69,9 +75,17 @@ export class ScoringSystem {
     return entry;
   }
 
-  isNewRecord() {
+  wouldSetRecord(score = this.score) {
     if (this.records.length < MAX_RECORDS) return true;
-    return Math.round(this.score) > this.records[this.records.length - 1].score;
+    return Math.round(score) > this.records[this.records.length - 1].score;
+  }
+
+  isNewRecord() {
+    return this.wouldSetRecord(this.score);
+  }
+
+  getBestScore() {
+    return this.records.length > 0 ? this.records[0].score : 0;
   }
 
   _loadRecords() {

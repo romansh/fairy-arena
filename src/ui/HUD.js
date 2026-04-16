@@ -47,12 +47,24 @@ export class HUD {
     subtitle.style.cssText = 'color:rgba(220,236,255,0.88);font-size:13px;font-weight:700;letter-spacing:0.3px';
     this._teamObjectives.appendChild(subtitle);
 
+    const scoreRow = document.createElement('div');
+    scoreRow.style.cssText = 'display:flex;align-items:baseline;gap:18px;justify-content:center;flex-wrap:wrap';
+
     const scoreLine = document.createElement('div');
-    scoreLine.textContent = 'Score 0';
-    scoreLine.style.cssText = 'color:#ffd978;font-size:14px;font-weight:900;letter-spacing:0.7px;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
-    this._teamObjectives.appendChild(scoreLine);
+    scoreLine.textContent = 'SCORE 0';
+    scoreLine.style.cssText = 'color:#ffd978;font-size:30px;font-weight:900;letter-spacing:1.1px;line-height:1;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
+    scoreRow.appendChild(scoreLine);
     this._objectiveScoreEl = scoreLine;
+
+    const bestLine = document.createElement('div');
+    bestLine.textContent = 'BEST 0';
+    bestLine.style.cssText = 'color:#b9e8ff;font-size:22px;font-weight:900;letter-spacing:0.8px;line-height:1;text-shadow:0 0 14px rgba(90,180,255,0.18)';
+    scoreRow.appendChild(bestLine);
+    this._objectiveBestEl = bestLine;
+
+    this._teamObjectives.appendChild(scoreRow);
     this._objectiveScoreValue = 0;
+    this._objectiveBestValue = 0;
     this._objectiveScorePulseTimer = null;
 
     const diamondsRow = document.createElement('div');
@@ -162,11 +174,11 @@ export class HUD {
       const mins = Math.floor(t / 60);
       const secs = Math.floor(t % 60);
       const pad = secs < 10 ? '0' : '';
-      this._roundTimer.textContent = `${mins}:${pad}${secs} | ${Math.round(scoring.score)} pts`;
+      this._roundTimer.textContent = `${mins}:${pad}${secs}`;
     }
 
     if (scoring) {
-      this.updateObjectiveScore(scoring.score, false);
+      this.updateObjectiveScore(scoring.score, scoring.getBestScore(), false);
     }
 
     // update floating damage numbers
@@ -185,7 +197,11 @@ export class HUD {
     el.style.color = colors[type] || COLOR_DAMAGE_DIRECT;
     el.style.left = screenPos.x + 'px';
     el.style.top = screenPos.y + 'px';
-    el.style.fontSize = type === 'direct' ? '24px' : '16px';
+    el.style.fontSize = type === 'direct' ? '40px' : type === 'heal' ? '34px' : '32px';
+    el.style.fontWeight = '900';
+    el.style.letterSpacing = '0.4px';
+    el.style.textShadow = '0 2px 10px rgba(0,0,0,0.72), 0 0 18px currentColor';
+    el.style.transform = 'translate(-50%, -50%)';
 
     this._hud.appendChild(el);
     setTimeout(() => el.remove(), 1000);
@@ -223,12 +239,18 @@ export class HUD {
     setTimeout(() => el.remove(), 2200);
   }
 
-  updateObjectiveScore(score, emphasize = false) {
+  updateObjectiveScore(score, bestScore = 0, emphasize = false) {
     if (!this._objectiveScoreEl) return;
     const rounded = Math.round(score || 0);
     if (rounded !== this._objectiveScoreValue) {
       this._objectiveScoreValue = rounded;
-      this._objectiveScoreEl.textContent = `Score ${rounded}`;
+      this._objectiveScoreEl.textContent = `SCORE ${rounded}`;
+      emphasize = true;
+    }
+    const roundedBest = Math.round(bestScore || 0);
+    if (this._objectiveBestEl && roundedBest !== this._objectiveBestValue) {
+      this._objectiveBestValue = roundedBest;
+      this._objectiveBestEl.textContent = `BEST ${roundedBest}`;
       emphasize = true;
     }
     if (!emphasize) return;

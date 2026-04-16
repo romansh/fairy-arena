@@ -27,6 +27,8 @@
     .damage-number {
       position: absolute; pointer-events: none; font-weight: 700;
       font-size: 18px; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
       animation: dmgFloat 1s ease-out forwards;
     }
     @keyframes dmgFloat { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-60px); } }

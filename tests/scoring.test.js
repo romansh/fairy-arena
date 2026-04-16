@@ -36,8 +36,30 @@ describe('ScoringSystem', () => {
     const scoring = new ScoringSystem();
     scoring.update(3.0);
     scoring.onPlayerHitBot({ id: 1 });
-    scoring.reset();
+    scoring.resetSession();
     expect(scoring.score).toBe(0);
     expect(scoring.roundTime).toBe(0);
+  });
+
+  it('keeps score when only resetting the round', () => {
+    const scoring = new ScoringSystem();
+    scoring.update(3.0);
+    scoring.onPlayerHitBot({ id: 1 });
+
+    scoring.resetRound(true);
+
+    expect(scoring.score).toBe(13);
+    expect(scoring.roundTime).toBe(0);
+  });
+
+  it('returns the best stored score', () => {
+    const scoring = new ScoringSystem();
+    scoring.score = 25;
+    scoring.finishRound();
+    scoring.resetSession();
+    scoring.score = 10;
+    scoring.finishRound();
+
+    expect(scoring.getBestScore()).toBe(25);
   });
 });

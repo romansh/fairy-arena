@@ -22,6 +22,25 @@ describe('Fairy collisions', () => {
     expect(b.velocity.x).toBeGreaterThan(-0.5);
   });
 
+  it('bounces fairies even when they cross through each other within one frame', () => {
+    const physics = new Physics();
+    const a = new Fairy(0xffffff);
+    const b = new Fairy(0xff00ff);
+    a.isDead = false;
+    b.isDead = false;
+    a.previousPosition = new THREE.Vector3(-2.4, 1, 0);
+    b.previousPosition = new THREE.Vector3(2.4, 1, 0);
+    a.position.set(1.8, 1, 0);
+    b.position.set(-1.8, 1, 0);
+    a.velocity.set(12, 0, 0);
+    b.velocity.set(-12, 0, 0);
+
+    physics.checkEntityCollisions([a, b]);
+
+    expect(a.velocity.x).toBeLessThan(0);
+    expect(b.velocity.x).toBeGreaterThan(0);
+  });
+
   it('slides along plant obstacles instead of sticking into them', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
@@ -45,6 +64,35 @@ describe('Fairy collisions', () => {
 
     expect(Math.abs(fairy.velocity.x)).toBeLessThan(0.25);
     expect(Math.abs(fairy.velocity.z)).toBeGreaterThan(1.5);
+  });
+
+  it('blocks side entries through flower petals', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(2.4, 4.2, 0);
+    fairy.position.set(0.25, 4.2, 0);
+    fairy.velocity.set(-8, 0, 0.2);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: {
+        getFlowers() {
+          return [{
+            mesh: { position: new THREE.Vector3(0, 0, 0) },
+            height: 5.2,
+            collisionBaseRadius: 0.45,
+            collisionRadius: 1.55,
+            collisionTop: 5.8,
+          }];
+        },
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(1.2);
+    expect(fairy.velocity.x).toBeGreaterThan(-2.5);
   });
 
   it('slides along the arena wall and gains lift instead of stopping dead', () => {

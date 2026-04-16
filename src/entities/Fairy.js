@@ -159,12 +159,17 @@ export class Fairy extends Entity {
     this._wingTime += dt * Math.max(1.8, flapRate);
     const wings = this.mesh?.userData.wings;
     if (!wings) return;
-    const flutter = Math.sin(this._wingTime) * 0.42;
-    const lift = Math.cos(this._wingTime * 0.5) * 0.08;
-    wings[0].rotation.z = wings[0].userData.baseRotZ + flutter;
-    wings[1].rotation.z = wings[1].userData.baseRotZ - flutter;
-    wings[0].rotation.x = wings[0].userData.baseRotX + lift;
-    wings[1].rotation.x = wings[1].userData.baseRotX + lift;
+    const baseLeftZ = wings[0].userData.baseRotZ ?? wings[0].rotation.z;
+    const baseRightZ = wings[1].userData.baseRotZ ?? wings[1].rotation.z;
+    const baseLeftX = wings[0].userData.baseRotX ?? wings[0].rotation.x;
+    const baseRightX = wings[1].userData.baseRotX ?? wings[1].rotation.x;
+    const swing = Math.sin(this._wingTime);
+    const flutter = swing > 0 ? swing * 0.18 : swing * 0.34;
+    const lift = Math.cos(this._wingTime * 0.5) * 0.06;
+    wings[0].rotation.z = baseLeftZ + flutter;
+    wings[1].rotation.z = baseRightZ - flutter;
+    wings[0].rotation.x = baseLeftX + lift;
+    wings[1].rotation.x = baseRightX + lift;
   }
 
   _updateVisuals() {

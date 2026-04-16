@@ -5,6 +5,8 @@ const _tmpV = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
 const _tmpRelVel = new THREE.Vector3();
 const _tmpTangent = new THREE.Vector3();
+const _tmpSweep = new THREE.Vector3();
+const _tmpSweepVel = new THREE.Vector3();
 
 const ARENA_WALL_MARGIN = 1.55;
 const DOME_CENTER_Y = 10;
@@ -30,6 +32,8 @@ export class Physics {
   update(entities, dt) {
     for (const e of entities) {
       if (e.isDead) continue;
+      if (!e.previousPosition) e.previousPosition = e.position.clone();
+      else e.previousPosition.copy(e.position);
       this.applyGravity(e, dt);
       this.applyAirResistance(e, dt);
       this.clampSpeed(e);
@@ -56,30 +60,37 @@ export class Physics {
         const dx = e.position.x - f.mesh.position.x;
         const dz = e.position.z - f.mesh.position.z;
         const distSq = dx * dx + dz * dz;
+        const sweepHit = this._getHorizontalSweepHit(e.previousPosition, e.position, f.mesh.position.x, f.mesh.position.z);
         const canopyHeight = f.collisionTop ?? (f.height + 0.5);
         const trunkRadius = f.collisionBaseRadius ?? 0.5;
         const canopyRadius = f.collisionRadius ?? trunkRadius;
-        const collisionRadius = e.position.y < canopyHeight * 0.58 ? trunkRadius : canopyRadius;
+        const peakY = Math.max(e.position.y, e.previousPosition?.y ?? e.position.y);
+        const collisionRadius = peakY < canopyHeight * 0.34 ? trunkRadius : canopyRadius;
         const minDist = e.radius + collisionRadius;
+        const hitsNow = e.position.y < canopyHeight + e.radius * 0.35 && distSq < minDist * minDist;
+        const hitsSweep = !!(sweepHit && peakY < canopyHeight + e.radius * 0.35 && sweepHit.distSq < minDist * minDist);
         
-        if (e.position.y < canopyHeight + e.radius * 0.2 && distSq < minDist * minDist) {
+        if (hitsNow || hitsSweep) {
           // If we're coming down from above, land on the canopy instead of sliding through
-          if (e.position.y > canopyHeight - e.radius && e.velocity.y < 0 && distSq < canopyRadius * canopyRadius * 0.64) {
+          if (hitsNow && e.position.y > canopyHeight - e.radius && e.velocity.y < 0 && distSq < canopyRadius * canopyRadius * 0.7) {
             e.position.y = canopyHeight + e.radius * 0.2;
             e.velocity.y = Math.max(0, e.velocity.y) * BOUNCE_FACTOR;
           } else {
             // Push away horizontally
-            const dist = Math.sqrt(distSq);
+            const hitDx = hitsNow ? dx : sweepHit.dx;
+            const hitDz = hitsNow ? dz : sweepHit.dz;
+            const hitDistSq = hitsNow ? distSq : sweepHit.distSq;
+            const dist = Math.sqrt(hitDistSq);
             if (dist > 0) {
               const overlap = minDist - dist;
-              const nx = dx / dist;
-              const nz = dz / dist;
+              const nx = hitDx / dist;
+              const nz = hitDz / dist;
               e.position.x += nx * (overlap + 0.02);
               e.position.z += nz * (overlap + 0.02);
-              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.96, e.knockbackTimer > 0 ? 0.88 : 0.08, e.knockbackTimer > 0 ? 0.28 : 0.08);
+              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.01 : 0.94, e.knockbackTimer > 0 ? 0.9 : 0.14, e.knockbackTimer > 0 ? 0.3 : 0.12);
             } else {
               e.position.x += minDist;
-              this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.96, e.knockbackTimer > 0 ? 0.88 : 0.08, e.knockbackTimer > 0 ? 0.28 : 0.08);
+              this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.01 : 0.94, e.knockbackTimer > 0 ? 0.9 : 0.14, e.knockbackTimer > 0 ? 0.3 : 0.12);
             }
           }
         }
@@ -257,32 +268,93 @@ export class Physics {
       for (let j = i + 1; j < entities.length; j++) {
         const a = entities[i], b = entities[j];
         if (a.isDead || b.isDead) continue;
+        _tmpRelVel.subVectors(a.velocity, b.velocity);
+        const relativeSpeed = _tmpRelVel.length();
         const d = a.position.distanceTo(b.position);
-        const minDist = (a.radius + b.radius) * 1.8; // enlarged collision radius so fairies can't clip through
-        if (d < minDist) {
-          collisions.push({ a, b, overlap: minDist - d });
-          const overlap = minDist - d;
-          if (d > 0.0001) {
+        const minDist = (a.radius + b.radius) * (1.8 + Math.min(0.85, relativeSpeed * 0.035));
+        const sweepHit = d < minDist ? null : this._getSweepCollision(a, b, minDist);
+        if (d < minDist || sweepHit) {
+          const overlap = d < minDist ? minDist - d : Math.max(minDist * 0.08, sweepHit.penetration);
+          collisions.push({ a, b, overlap });
+          if (d < minDist && d > 0.0001) {
             _tmpNormal.subVectors(a.position, b.position).multiplyScalar(1 / d);
+          } else if (sweepHit) {
+            _tmpNormal.copy(sweepHit.normal);
           } else {
             _tmpNormal.set(1, 0, 0);
           }
 
-          // Strong position correction — push apart fully
-          a.position.addScaledVector(_tmpNormal, overlap * 0.55);
-          b.position.addScaledVector(_tmpNormal, -overlap * 0.55);
+          if (d < minDist) {
+            a.position.addScaledVector(_tmpNormal, overlap * 0.55);
+            b.position.addScaledVector(_tmpNormal, -overlap * 0.55);
+          } else {
+            a.position.addScaledVector(_tmpNormal, overlap * 0.28);
+            b.position.addScaledVector(_tmpNormal, -overlap * 0.28);
+          }
 
           _tmpRelVel.subVectors(a.velocity, b.velocity);
           const closingSpeed = _tmpRelVel.dot(_tmpNormal);
-          if (closingSpeed < 0) {
-            const impulse = Math.min(12, -closingSpeed * 0.6 + overlap * 12);
+          const impactSpeed = sweepHit ? Math.max(sweepHit.approachSpeed, -closingSpeed) : -closingSpeed;
+          if (closingSpeed < 0 || sweepHit) {
+            const restitution = THREE.MathUtils.clamp(0.48 + impactSpeed * 0.045 + overlap * 0.55, 0.52, 1.02);
+            const impulse = Math.min(48, ((1 + restitution) * Math.max(0.2, impactSpeed)) / 2 + overlap * 14);
             a.velocity.addScaledVector(_tmpNormal, impulse * 0.5);
             b.velocity.addScaledVector(_tmpNormal, -impulse * 0.5);
+
+            _tmpTangent.set(-_tmpNormal.z, 0, _tmpNormal.x);
+            const tangentSpeed = _tmpRelVel.dot(_tmpTangent) * 0.06;
+            a.velocity.addScaledVector(_tmpTangent, -tangentSpeed);
+            b.velocity.addScaledVector(_tmpTangent, tangentSpeed);
           }
         }
       }
     }
     return collisions;
+  }
+
+  _getHorizontalSweepHit(previousPosition, currentPosition, centerX, centerZ) {
+    if (!previousPosition || !currentPosition) return null;
+    const vx = currentPosition.x - previousPosition.x;
+    const vz = currentPosition.z - previousPosition.z;
+    const lenSq = vx * vx + vz * vz;
+    if (lenSq < 1e-6) return null;
+    const px = previousPosition.x - centerX;
+    const pz = previousPosition.z - centerZ;
+    const t = THREE.MathUtils.clamp(-(px * vx + pz * vz) / lenSq, 0, 1);
+    const closestX = previousPosition.x + vx * t;
+    const closestZ = previousPosition.z + vz * t;
+    const dx = closestX - centerX;
+    const dz = closestZ - centerZ;
+    return { dx, dz, distSq: dx * dx + dz * dz, t };
+  }
+
+  _getSweepCollision(a, b, minDist) {
+    if (!a.previousPosition || !b.previousPosition) return null;
+    _tmpSweep.subVectors(a.previousPosition, b.previousPosition);
+    _tmpSweepVel.subVectors(a.position, a.previousPosition);
+    _tmpSweepVel.sub(_tmpV.subVectors(b.position, b.previousPosition));
+    const lenSq = _tmpSweepVel.lengthSq();
+    if (lenSq < 1e-6) return null;
+    const t = THREE.MathUtils.clamp(-_tmpSweep.dot(_tmpSweepVel) / lenSq, 0, 1);
+    const closest = _tmpSweep.clone().addScaledVector(_tmpSweepVel, t);
+    const distSq = closest.lengthSq();
+    if (distSq >= minDist * minDist) return null;
+    let dist = Math.sqrt(Math.max(distSq, 1e-6));
+    let normal = closest.multiplyScalar(1 / dist);
+    if (distSq < 1e-6) {
+      normal = _tmpNormal.subVectors(a.previousPosition, b.previousPosition);
+      if (normal.lengthSq() < 1e-6) {
+        normal.copy(_tmpSweepVel).normalize().negate();
+      } else {
+        normal.normalize();
+      }
+      dist = 0;
+    }
+    return {
+      normal,
+      penetration: minDist - dist,
+      approachSpeed: Math.sqrt(lenSq),
+    };
   }
 
   raycast(origin, direction, entities, maxDist) {
