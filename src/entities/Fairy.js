@@ -18,6 +18,7 @@ export class Fairy extends Entity {
     this.color = color;
     this.radius = FAIRY_RADIUS;
     this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
+    this.staticCollisionRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
 
     // momentum weapon system
     this.momentum = 0;
@@ -236,5 +237,9 @@ export class Fairy extends Entity {
 
   getCloudCaptureRadius() {
     return this.cloudCaptureRadius ?? this.radius;
+  }
+
+  getStaticCollisionRadius() {
+    return this.staticCollisionRadius ?? this.cloudCaptureRadius ?? this.radius;
   }
 }

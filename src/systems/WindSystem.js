@@ -191,8 +191,9 @@ export class WindSystem {
       radius: 2.5, // affect radius
       collisionRadius: 2.15,
       collisionHeight: directionY > 0 ? 1.45 : 1.55,
-      topCoreRadius: directionY > 0 ? 1.48 : 0,
+      topCoreRadius: directionY > 0 ? 1.48 : 1.12,
       topSurfaceY: directionY > 0 ? 0.96 : y,
+      bottomCoreY: directionY > 0 ? 0 : y - 0.98,
       streamHeight: directionY > 0 ? 12 : 8, // how far the stream reaches
       spinSpeed: 3 + Math.random() * 2,
       isFloor: directionY > 0,

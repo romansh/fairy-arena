@@ -53,44 +53,66 @@ export class Physics {
     
     for (const e of entities) {
       if (e.isDead) continue;
+      const horizontalRadius = this._getHorizontalCollisionRadius(e);
       
       // Flowers: block stems and broad leaf/flower heads so entities don't pass through them.
       for (const f of flowers) {
         if (!f.mesh) continue;
-        const dx = e.position.x - f.mesh.position.x;
-        const dz = e.position.z - f.mesh.position.z;
-        const distSq = dx * dx + dz * dz;
-        const sweepHit = this._getHorizontalSweepHit(e.previousPosition, e.position, f.mesh.position.x, f.mesh.position.z);
         const canopyHeight = f.collisionTop ?? (f.height + 0.5);
         const trunkRadius = f.collisionBaseRadius ?? 0.5;
         const canopyRadius = f.collisionRadius ?? trunkRadius;
         const peakY = Math.max(e.position.y, e.previousPosition?.y ?? e.position.y);
         const collisionRadius = peakY < canopyHeight * 0.34 ? trunkRadius : canopyRadius;
-        const minDist = e.radius + collisionRadius;
-        const hitsNow = e.position.y < canopyHeight + e.radius * 0.35 && distSq < minDist * minDist;
-        const hitsSweep = !!(sweepHit && peakY < canopyHeight + e.radius * 0.35 && sweepHit.distSq < minDist * minDist);
-        
-        if (hitsNow || hitsSweep) {
-          // If we're coming down from above, land on the canopy instead of sliding through
-          if (hitsNow && e.position.y > canopyHeight - e.radius && e.velocity.y < 0 && distSq < canopyRadius * canopyRadius * 0.7) {
+        let hit = null;
+
+        const considerHit = (centerX, centerZ, radius, top) => {
+          const minDist = horizontalRadius + radius;
+          const dx = e.position.x - centerX;
+          const dz = e.position.z - centerZ;
+          const distSq = dx * dx + dz * dz;
+          const sweepHit = this._getHorizontalSweepHit(e.previousPosition, e.position, centerX, centerZ);
+          const hitsNow = e.position.y < top + e.radius * 0.35 && distSq < minDist * minDist;
+          const hitsSweep = !!(sweepHit && peakY < top + e.radius * 0.35 && sweepHit.distSq < minDist * minDist);
+          if (!hitsNow && !hitsSweep) return;
+
+          const candidate = hitsNow
+            ? { dx, dz, distSq, minDist, top, radius, hitsNow }
+            : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist, top, radius, hitsNow };
+          if (!hit || candidate.distSq < hit.distSq) {
+            hit = candidate;
+          }
+        };
+
+        considerHit(f.mesh.position.x, f.mesh.position.z, collisionRadius, canopyHeight);
+
+        const rotationY = f.mesh.rotation?.y ?? 0;
+        const cosY = Math.cos(rotationY);
+        const sinY = Math.sin(rotationY);
+        for (const node of f.collisionNodes ?? []) {
+          const offsetX = node.offsetX ?? 0;
+          const offsetZ = node.offsetZ ?? 0;
+          const nodeX = f.mesh.position.x + offsetX * cosY - offsetZ * sinY;
+          const nodeZ = f.mesh.position.z + offsetX * sinY + offsetZ * cosY;
+          considerHit(nodeX, nodeZ, node.radius ?? canopyRadius, node.top ?? canopyHeight);
+        }
+
+        if (hit) {
+          this._markStaticContact(e);
+          if (hit.hitsNow && e.position.y > hit.top - e.radius && e.velocity.y < 0 && hit.distSq < hit.radius * hit.radius * 0.7) {
             e.position.y = canopyHeight + e.radius * 0.2;
             e.velocity.y = Math.max(0, e.velocity.y) * BOUNCE_FACTOR;
           } else {
-            // Push away horizontally
-            const hitDx = hitsNow ? dx : sweepHit.dx;
-            const hitDz = hitsNow ? dz : sweepHit.dz;
-            const hitDistSq = hitsNow ? distSq : sweepHit.distSq;
-            const dist = Math.sqrt(hitDistSq);
+            const dist = Math.sqrt(hit.distSq);
             if (dist > 0) {
-              const overlap = minDist - dist;
-              const nx = hitDx / dist;
-              const nz = hitDz / dist;
+              const overlap = hit.minDist - dist;
+              const nx = hit.dx / dist;
+              const nz = hit.dz / dist;
               e.position.x += nx * (overlap + 0.02);
               e.position.z += nz * (overlap + 0.02);
-              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.01 : 0.94, e.knockbackTimer > 0 ? 0.9 : 0.14, e.knockbackTimer > 0 ? 0.3 : 0.12);
+              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.01 : 0.995, e.knockbackTimer > 0 ? 0.9 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
             } else {
-              e.position.x += minDist;
-              this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.01 : 0.94, e.knockbackTimer > 0 ? 0.9 : 0.14, e.knockbackTimer > 0 ? 0.3 : 0.12);
+              e.position.x += hit.minDist;
+              this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.01 : 0.995, e.knockbackTimer > 0 ? 0.9 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
             }
           }
         }
@@ -102,9 +124,10 @@ export class Physics {
         const dz = e.position.z - p.position.z;
         const distSq = dx * dx + dz * dz;
         const trunkRadius = p.userData.radius || 1.0;
-        const minDist = e.radius + trunkRadius;
+        const minDist = horizontalRadius + trunkRadius;
         
         if (distSq < minDist * minDist) {
+          this._markStaticContact(e);
           const dist = Math.sqrt(distSq);
           if (dist > 0) {
             const overlap = minDist - dist;
@@ -112,10 +135,10 @@ export class Physics {
             const nz = dz / dist;
             e.position.x += nx * (overlap + 0.02);
             e.position.z += nz * (overlap + 0.02);
-            this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.98, e.knockbackTimer > 0 ? 0.92 : 0.1, e.knockbackTimer > 0 ? 0.3 : 0.1);
+            this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
           } else {
             e.position.x += minDist;
-            this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.98, e.knockbackTimer > 0 ? 0.92 : 0.1, e.knockbackTimer > 0 ? 0.3 : 0.1);
+            this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
           }
         }
       }
@@ -124,22 +147,50 @@ export class Physics {
         const dx = e.position.x - fan.position.x;
         const dz = e.position.z - fan.position.z;
         const distSq = dx * dx + dz * dz;
-        const minDist = e.radius + (fan.collisionRadius ?? 2.45);
+        const bodyCollisionRadius = Math.min(horizontalRadius, e.radius ?? horizontalRadius);
+        const wingCollisionRadius = horizontalRadius;
+        const bodyMinDist = bodyCollisionRadius + (fan.collisionRadius ?? 2.45);
+        const wingMinDist = wingCollisionRadius + (fan.collisionRadius ?? 2.45);
         const verticalBand = fan.isFloor
           ? e.position.y < fan.position.y + (fan.collisionHeight ?? 1.35)
-          : Math.abs(e.position.y - fan.position.y) < (fan.collisionHeight ?? 1.35);
+          : Math.abs(e.position.y - fan.position.y) < Math.max(0.72, (fan.collisionHeight ?? 1.55) - 0.35);
 
-        if (!verticalBand || distSq >= minDist * minDist) continue;
+        if (!verticalBand || distSq >= wingMinDist * wingMinDist) continue;
+
+        this._markStaticContact(e);
 
         const dist = Math.sqrt(distSq);
         const nx = dist > 0.0001 ? dx / dist : 1;
         const nz = dist > 0.0001 ? dz / dist : 0;
-        const overlap = minDist - Math.max(dist, 0.0001);
-        e.position.x += nx * (overlap + 0.03);
-        e.position.z += nz * (overlap + 0.03);
-        this._slideAlongHorizontalObstacle(e, nx, nz, 1.04, 0.94, fan.isFloor ? 0.42 : 0.2);
+        const shellOnlyContact = distSq >= bodyMinDist * bodyMinDist;
+        const actualMinDist = shellOnlyContact ? wingMinDist : bodyMinDist;
+        const overlap = actualMinDist - Math.max(dist, 0.0001);
+        const incomingVelocityY = e.velocity.y;
+        let skipHorizontal = false;
+        let bottomHit = false;
+
+        if (!fan.isFloor) {
+          const bottomCoreY = fan.bottomCoreY ?? (fan.position.y - 0.98);
+          const vertOverlap = (e.position.y + e.radius * 0.9) - bottomCoreY;
+          if (vertOverlap > 0 && vertOverlap < overlap && e.position.y < bottomCoreY + 0.1) {
+            skipHorizontal = true;
+            bottomHit = true;
+          }
+        }
 
         if (fan.isFloor) {
+          if (!skipHorizontal) {
+            e.position.x += nx * (overlap + 0.03);
+            e.position.z += nz * (overlap + 0.03);
+            this._slideAlongHorizontalObstacle(
+              e,
+              nx,
+              nz,
+              shellOnlyContact ? 1.01 : 1.04,
+              shellOnlyContact ? 0.04 : 0.94,
+              shellOnlyContact ? 0.02 : 0.42
+            );
+          }
           const topSurfaceY = (fan.topSurfaceY ?? 0.96) + e.radius * 0.95;
           const topCoreRadius = fan.topCoreRadius ?? 1.5;
           if (dist < topCoreRadius && e.position.y < topSurfaceY) {
@@ -150,27 +201,71 @@ export class Physics {
           const tangentZ = nx;
           const sideBias = e.velocity.x * tangentX + e.velocity.z * tangentZ;
           const tangentSign = sideBias >= 0 ? 1 : -1;
-          const outwardBoost = 2.4 + overlap * 2.6;
-          const tangentBoost = 1.8 + overlap * 1.4;
+          const outwardBoost = shellOnlyContact ? (0.75 + overlap * 1.1) : (2.4 + overlap * 2.6);
+          const tangentBoost = shellOnlyContact ? (0.55 + overlap * 0.7) : (1.8 + overlap * 1.4);
           e.velocity.x += nx * outwardBoost + tangentX * tangentBoost * tangentSign;
           e.velocity.z += nz * outwardBoost + tangentZ * tangentBoost * tangentSign;
-          e.velocity.y = Math.max(e.velocity.y, 2.8 + overlap * 2.2);
+          if (!shellOnlyContact) {
+            e.velocity.y = Math.max(e.velocity.y, 2.8 + overlap * 2.2);
+          }
         } else {
-          const tangentX = -nz;
-          const tangentZ = nx;
-          const lateral = 1.6 + Math.abs(e.position.y - fan.position.y) * 0.8;
-          e.velocity.x += tangentX * lateral;
-          e.velocity.z += tangentZ * lateral;
-          e.velocity.y = Math.min(e.velocity.y, -1.8);
+          const ceilingTopSurfaceY = (fan.topSurfaceY ?? fan.position.y) + e.radius * 0.95;
+          const ceilingTopRadius = Math.max(0.95, actualMinDist - e.radius * 0.08);
+          const topVertOverlap = ceilingTopSurfaceY - e.position.y;
+          let hitCeilingTop = false;
+          const ceilingCoreRadius = fan.topCoreRadius ?? 1.12;
+          const bottomCoreY = fan.bottomCoreY ?? (fan.position.y - 0.98);
+          const undersideCoreHit = dist < ceilingCoreRadius && e.position.y > bottomCoreY - e.radius * 0.15;
+
+          if (e.position.y > fan.position.y - e.radius && topVertOverlap > -e.radius * 0.7 && topVertOverlap < overlap + e.radius * 0.25) {
+            skipHorizontal = true;
+            if (incomingVelocityY < -0.1 && dist < ceilingTopRadius) {
+              hitCeilingTop = true;
+            }
+          }
+
+          if (!skipHorizontal) {
+            e.position.x += nx * (overlap + 0.03);
+            e.position.z += nz * (overlap + 0.03);
+            this._slideAlongHorizontalObstacle(
+              e,
+              nx,
+              nz,
+              shellOnlyContact ? 1.01 : 1.02,
+              shellOnlyContact ? 0.04 : 0.2,
+              shellOnlyContact ? 0.02 : 0.08
+            );
+          }
+
+          if (hitCeilingTop) {
+            e.position.x += nx * Math.min(0.22, overlap * 0.18 + 0.04);
+            e.position.z += nz * Math.min(0.22, overlap * 0.18 + 0.04);
+            e.position.y = Math.max(e.position.y, ceilingTopSurfaceY);
+            e.velocity.y = Math.max(e.velocity.y * -0.08, 0.65 + overlap * 0.55);
+            e.velocity.x += nx * (1.05 + overlap * 1.05);
+            e.velocity.z += nz * (1.05 + overlap * 1.05);
+          }
+
+          if (bottomHit || (undersideCoreHit && incomingVelocityY >= -0.1)) {
+            e.position.x += nx * Math.max(0.2, overlap * 0.18);
+            e.position.z += nz * Math.max(0.2, overlap * 0.18);
+            e.position.y = bottomCoreY - e.radius * 0.92;
+            e.velocity.x += nx * (1.2 + overlap * 0.5);
+            e.velocity.z += nz * (1.2 + overlap * 0.5);
+            e.velocity.y = Math.min(e.velocity.y, -2.9);
+          } else if (!hitCeilingTop && !skipHorizontal && !shellOnlyContact) {
+            e.velocity.y = Math.min(e.velocity.y, -0.9);
+          }
         }
       }
       
       // Enforce bounds after all static collision resolutions
-      this.enforceBounds(e);
+      this.enforceBounds(e, horizontalRadius);
     }
   }
 
   _slideAlongHorizontalObstacle(entity, normalX, normalZ, tangentRetention = 0.94, bounceRetention = 0.2, lift = 0.06) {
+    const planarSpeedBefore = Math.hypot(entity.velocity.x, entity.velocity.z);
     _tmpNormal.set(normalX, 0, normalZ);
     const inwardSpeed = entity.velocity.dot(_tmpNormal);
     if (inwardSpeed < 0) {
@@ -186,6 +281,20 @@ export class Physics {
     } else {
       entity.velocity.x = _tmpNormal.x * outwardSpeed + _tmpTangent.x * 0.12;
       entity.velocity.z = _tmpNormal.z * outwardSpeed + _tmpTangent.z * 0.12;
+    }
+
+    const planarSpeedAfter = Math.hypot(entity.velocity.x, entity.velocity.z);
+    const impactFactor = Math.abs(inwardSpeed) / (planarSpeedBefore + 0.001);
+    const speedPreservation = 1.0 - Math.pow(impactFactor, 1.5);
+    const desiredPlanarSpeed = Math.max(
+      Math.abs(tangentSpeed) * tangentRetention,
+      planarSpeedBefore * tangentRetention * speedPreservation,
+    );
+
+    if (planarSpeedAfter > 0.001 && desiredPlanarSpeed > planarSpeedAfter) {
+      const scale = desiredPlanarSpeed / planarSpeedAfter;
+      entity.velocity.x = _tmpNormal.x * outwardSpeed + _tmpTangent.x * tangentSpeed * scale;
+      entity.velocity.z = _tmpNormal.z * outwardSpeed + _tmpTangent.z * tangentSpeed * scale;
     }
     entity.velocity.y = Math.max(entity.velocity.y, Math.abs(inwardSpeed) * lift);
   }
@@ -223,7 +332,7 @@ export class Physics {
     entity.velocity.add(_tmpV);
   }
 
-  enforceBounds(entity) {
+  enforceBounds(entity, horizontalRadius = this._getHorizontalCollisionRadius(entity)) {
     // ground
     const MIN_Y = getArenaFloorY(entity.radius);
     if (entity.position.y < MIN_Y) {
@@ -239,7 +348,7 @@ export class Physics {
 
     // greenhouse boundary: cylindrical lower wall plus narrowing dome roof
     const distFromCenter = Math.sqrt(entity.position.x * entity.position.x + entity.position.z * entity.position.z);
-    const maxRadius = getArenaMaxRadiusAtHeight(entity.position.y, entity.radius);
+    const maxRadius = getArenaMaxRadiusAtHeight(entity.position.y, horizontalRadius);
     if (distFromCenter > maxRadius && distFromCenter > 0) {
       const pushBack = maxRadius / distFromCenter;
       entity.position.x *= pushBack;
@@ -355,6 +464,14 @@ export class Physics {
       penetration: minDist - dist,
       approachSpeed: Math.sqrt(lenSq),
     };
+  }
+
+  _getHorizontalCollisionRadius(entity) {
+    return entity.getStaticCollisionRadius?.() ?? entity.staticCollisionRadius ?? entity.radius;
+  }
+
+  _markStaticContact(entity) {
+    entity._lastStaticCollisionTime = performance.now();
   }
 
   raycast(origin, direction, entities, maxDist) {

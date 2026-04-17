@@ -66,6 +66,31 @@ describe('Fairy collisions', () => {
     expect(Math.abs(fairy.velocity.z)).toBeGreaterThan(1.5);
   });
 
+  it('preserves most tangential speed while gliding around a plant obstacle', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(0.28, 1.0, 0);
+    fairy.velocity.set(-2.8, 0, 5.4);
+
+    const greenhouse = {
+      group: {
+        children: [
+          {
+            position: new THREE.Vector3(0, 0, 0),
+            userData: { isObstacle: true, radius: 1.0 },
+          },
+        ],
+      },
+      flowers: { getFlowers() { return []; } },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(Math.hypot(fairy.velocity.x, fairy.velocity.z)).toBeGreaterThan(4.8);
+    expect(fairy.velocity.z).toBeGreaterThan(4.6);
+  });
+
   it('blocks side entries through flower petals', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
@@ -95,6 +120,95 @@ describe('Fairy collisions', () => {
     expect(fairy.velocity.x).toBeGreaterThan(-2.5);
   });
 
+  it('uses wing span when sliding around flower petals from the side', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(2.15, 4.2, 0);
+    fairy.position.set(1.46, 4.2, 0);
+    fairy.velocity.set(-4.8, 0, 0.15);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: {
+        getFlowers() {
+          return [{
+            mesh: { position: new THREE.Vector3(0, 0, 0) },
+            height: 5.2,
+            collisionBaseRadius: 0.45,
+            collisionRadius: 1.0,
+            collisionTop: 5.8,
+          }];
+        },
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(1.6);
+    expect(fairy.velocity.x).toBeGreaterThan(-2.8);
+  });
+
+  it('blocks a side pass through a wide petal lobe even when the flower center radius would miss', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(2.45, 4.2, 0);
+    fairy.position.set(1.78, 4.2, 0);
+    fairy.velocity.set(-5.4, 0, 0.1);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: {
+        getFlowers() {
+          return [{
+            mesh: { position: new THREE.Vector3(0, 0, 0), rotation: { y: 0 } },
+            height: 5.2,
+            collisionBaseRadius: 0.45,
+            collisionRadius: 0.78,
+            collisionTop: 5.8,
+            collisionNodes: [{ offsetX: 1.2, offsetZ: 0, radius: 0.82, top: 5.45 }],
+          }];
+        },
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(2.15);
+    expect(fairy.velocity.x).toBeGreaterThan(-3);
+  });
+
+  it('blocks a low side pass through a leaf lobe instead of letting it cut through the stem gap', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(1.9, 2.7, 0);
+    fairy.position.set(1.2, 2.7, 0);
+    fairy.velocity.set(-4.2, 0, 0.1);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: {
+        getFlowers() {
+          return [{
+            mesh: { position: new THREE.Vector3(0, 0, 0), rotation: { y: 0 } },
+            height: 5.2,
+            collisionBaseRadius: 0.32,
+            collisionRadius: 0.7,
+            collisionTop: 5.8,
+            collisionNodes: [{ offsetX: 0.85, offsetZ: 0, radius: 0.5, top: 3.1 }],
+          }];
+        },
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(1.5);
+    expect(fairy.velocity.x).toBeGreaterThan(-2.7);
+  });
+
   it('slides along the arena wall and gains lift instead of stopping dead', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
@@ -107,6 +221,19 @@ describe('Fairy collisions', () => {
 
     expect(fairy.velocity.z).toBeGreaterThan(4);
     expect(fairy.velocity.y).toBeGreaterThan(0);
+  });
+
+  it('keeps wing span outside the arena wall instead of letting it clip through', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(24.8, 4, 0);
+    fairy.velocity.set(6, 0, 2);
+
+    physics.enforceBounds(fairy);
+
+    expect(fairy.position.x).toBeLessThan(23);
+    expect(fairy.velocity.x).toBeLessThan(6);
   });
 
   it('treats ceiling fans as solid and throws sideways instead of letting fairies pass through', () => {
@@ -126,6 +253,8 @@ describe('Fairy collisions', () => {
             position: new THREE.Vector3(0, 16, 0),
             collisionRadius: 2.15,
             collisionHeight: 1.55,
+            topCoreRadius: 1.12,
+            bottomCoreY: 15.02,
           },
         ],
       },
@@ -135,7 +264,102 @@ describe('Fairy collisions', () => {
 
     expect(Math.hypot(fairy.position.x, fairy.position.z)).toBeGreaterThan(0.5);
     expect(Math.hypot(fairy.velocity.x, fairy.velocity.z)).toBeGreaterThan(1.2);
-    expect(fairy.velocity.y).toBeLessThanOrEqual(-1.8);
+    expect(fairy.position.y).toBeLessThan(15.05);
+    expect(fairy.velocity.y).toBeLessThanOrEqual(-2.4);
+  });
+
+  it('lets fairies skim around the side of a ceiling fan without wing-sticking', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(2.35, 16.25, 0.15);
+    fairy.velocity.set(0.8, 0.3, 4.6);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      wind: {
+        fans: [
+          {
+            isFloor: false,
+            position: new THREE.Vector3(0, 16, 0),
+            collisionRadius: 2.15,
+            collisionHeight: 1.55,
+            topCoreRadius: 1.12,
+            bottomCoreY: 15.02,
+          },
+        ],
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(2.1);
+    expect(fairy.velocity.z).toBeGreaterThan(3.2);
+    expect(fairy.velocity.y).toBeGreaterThan(-1.1);
+  });
+
+  it('uses wing span when a fairy grazes the edge of a ceiling fan', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(2.62, 16.18, 0.08);
+    fairy.velocity.set(-0.15, -0.2, 4.1);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      wind: {
+        fans: [
+          {
+            isFloor: false,
+            position: new THREE.Vector3(0, 16, 0),
+            collisionRadius: 2.15,
+            collisionHeight: 1.55,
+            topCoreRadius: 1.12,
+            bottomCoreY: 15.02,
+          },
+        ],
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(2.68);
+    expect(fairy.velocity.z).toBeGreaterThan(3.2);
+    expect(Math.abs(fairy.velocity.x)).toBeGreaterThan(0.3);
+    expect(fairy.velocity.y).toBeGreaterThan(-0.35);
+  });
+
+  it('keeps fairies above a ceiling fan when they descend across its top edge', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(2.08, 16.68, 0.18);
+    fairy.velocity.set(0.2, -3.4, 4.2);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      wind: {
+        fans: [
+          {
+            isFloor: false,
+            position: new THREE.Vector3(0, 16, 0),
+            collisionRadius: 2.15,
+            collisionHeight: 1.55,
+            topCoreRadius: 1.12,
+            bottomCoreY: 15.02,
+          },
+        ],
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.y).toBeGreaterThan(16.55);
+    expect(fairy.velocity.y).toBeGreaterThan(0);
+    expect(fairy.velocity.z).toBeGreaterThan(3);
   });
 
   it('ejects fairies upward and sideways when they clip a floor fan from the side', () => {
