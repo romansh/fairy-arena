@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { CloudMonster } from '../src/entities/CloudMonster.js';
+import { Fairy } from '../src/entities/Fairy.js';
+import { CombatSystem } from '../src/systems/CombatSystem.js';
 
 describe('CloudMonster targeting', () => {
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {
@@ -54,5 +56,164 @@ describe('CloudMonster targeting', () => {
     cloud.update(0.5, player, [], greenhouse);
 
     expect(Math.hypot(cloud.position.x - 2.2, cloud.position.z)).toBeGreaterThanOrEqual(2.9);
+  });
+
+  it('prefers low targets so bottom camping stays dangerous', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+
+    const highPlayer = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(-8, 13.5, 0),
+    };
+
+    const lowBot = {
+      id: 2,
+      type: 'bot',
+      name: 'Low',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(8, 2.2, 0),
+    };
+
+    cloud.update(0.25, highPlayer, [lowBot]);
+
+    expect(cloud.velocity.x).toBeGreaterThan(0);
+  });
+
+  it('keeps patrol movement below the top lane of the arena', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 17.5, 0);
+    cloud.velocity.set(0, 0, 0);
+
+    cloud.update(0.5, null, []);
+
+    expect(cloud.position.y).toBeLessThanOrEqual(15.5);
+  });
+
+  it('shrinks capture reach when tuning lowers the cloud capture diameter', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    const target = new THREE.Vector3(2.3, 10, 0);
+
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 0.8, cloudAggression: 0.1, cloudSpeed: 0.2 });
+    const catchesWithSmallDiameter = cloud._touchesDanger(target, 0.42, 1);
+
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 6.4, cloudAggression: 0.1, cloudSpeed: 0.2 });
+    const catchesWithLargeDiameter = cloud._touchesDanger(target, 0.42, 1);
+
+    expect(catchesWithSmallDiameter).toBe(false);
+    expect(catchesWithLargeDiameter).toBe(true);
+  });
+
+  it('treats fairy wing span as part of the cloud capture radius', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.position.set(2.15, 10, 0);
+    fairy.isDead = false;
+    fairy.isInvulnerable = false;
+    fairy.gameState = 'active';
+
+    const touchesBodyOnly = cloud._touchesDanger(fairy.position, fairy.radius, 1);
+    const touchesWithWingSpan = cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1);
+
+    expect(touchesBodyOnly).toBe(false);
+    expect(touchesWithWingSpan).toBe(true);
+  });
+
+  it('is less forgiving on close passes above or below the cloud', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.position.set(1.35, 11.95, 0);
+
+    expect(cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1)).toBe(true);
+  });
+
+  it('pulls nearby fairies inward instead of letting sharp-angle skims slip away', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.position.set(2.9, 10.05, 0);
+    fairy.velocity.set(3.2, 0, 0);
+    fairy.isDead = false;
+    fairy.gameState = 'active';
+
+    cloud._pullEntityTowardDanger(fairy, 0.2, 1);
+
+    expect(fairy.velocity.x).toBeLessThan(3.2);
+    expect(fairy.position.x).toBeLessThan(2.9);
+  });
+
+  it('captures very fast fly-bys that cross the cloud between frames', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud._previousPosition.copy(cloud.position);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.previousPosition = new THREE.Vector3(-3, 10, 0);
+    fairy.position.set(3, 10, 0);
+
+    expect(cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1, fairy.previousPosition)).toBe(true);
+  });
+
+  it('captures a fairy that is knocked quickly past the cloud after being shot', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    const combat = new CombatSystem();
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud._previousPosition.copy(cloud.position);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.position.set(-2.6, 10, 0);
+    fairy.previousPosition = fairy.position.clone();
+    fairy.isDead = false;
+    fairy.isInvulnerable = false;
+    fairy.gameState = 'active';
+
+    combat.processLaserHit({
+      owner: null,
+      power: 1,
+      distance: 1.2,
+      endPoint: new THREE.Vector3(-3.1, 10, 0),
+      direction: new THREE.Vector3(1, 0, 0),
+      hitEntity: fairy,
+      sideSign: 0,
+    }, [fairy]);
+
+    fairy.velocity.y = 0;
+    fairy.previousPosition.copy(fairy.position);
+    fairy.position.addScaledVector(fairy.velocity, 0.16);
+
+    expect(cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1, fairy.previousPosition)).toBe(true);
   });
 });

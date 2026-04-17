@@ -4,9 +4,9 @@ const SAVE_URL = '/__runtime-tuning';
 export const FIXED_TEAM_COUNT = 2;
 
 export const DEFAULT_RUNTIME_TUNING = Object.freeze({
-  cloudAggression: 0.82,
-  cloudCaptureDiameter: 5.1,
-  cloudSpeed: 3.5,
+  cloudAggression: 0.68,
+  cloudCaptureDiameter: 3.2,
+  cloudSpeed: 2.2,
   fanLift: 1.45,
   playerFlightSpeed: 1.0,
   botFlightSpeed: 1.0,
@@ -42,9 +42,9 @@ export function normalizeRuntimeTuning(value = {}) {
         : DEFAULT_RUNTIME_TUNING.initialTeamSize));
 
   return {
-    cloudAggression: clampValue(value.cloudAggression, 0.45, 1.4, DEFAULT_RUNTIME_TUNING.cloudAggression),
-    cloudCaptureDiameter: clampValue(value.cloudCaptureDiameter, 3.2, 8.2, DEFAULT_RUNTIME_TUNING.cloudCaptureDiameter),
-    cloudSpeed: clampValue(value.cloudSpeed, 1.0, 8.0, DEFAULT_RUNTIME_TUNING.cloudSpeed),
+    cloudAggression: clampValue(value.cloudAggression, 0.2, 0.95, DEFAULT_RUNTIME_TUNING.cloudAggression),
+    cloudCaptureDiameter: clampValue(value.cloudCaptureDiameter, 0.8, 4.4, DEFAULT_RUNTIME_TUNING.cloudCaptureDiameter),
+    cloudSpeed: clampValue(value.cloudSpeed, 0.6, 3.2, DEFAULT_RUNTIME_TUNING.cloudSpeed),
     fanLift: clampValue(value.fanLift, 0.4, 8.0, DEFAULT_RUNTIME_TUNING.fanLift),
     playerFlightSpeed: clampValue(value.playerFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.playerFlightSpeed),
     botFlightSpeed: clampValue(value.botFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.botFlightSpeed),

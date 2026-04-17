@@ -24,7 +24,10 @@ describe('RuntimeTuning normalization', () => {
 
   it('clamps values to valid ranges', () => {
     const result = normalizeRuntimeTuning({
+      cloudAggression: -5,
+      cloudCaptureDiameter: -5,
       cloudSpeed: -5,
+      cloudAggressionMax: 99,
       fanLift: 99,
       playerFlightSpeed: 99,
       botFlightSpeed: 0.1,
@@ -34,7 +37,9 @@ describe('RuntimeTuning normalization', () => {
       crystalSpeedMul: 0.1,
       capturedBotsForRespawn: -1,
     });
-    expect(result.cloudSpeed).toBe(1.0); // min
+    expect(result.cloudAggression).toBe(0.2); // min
+    expect(result.cloudCaptureDiameter).toBe(0.8); // min
+    expect(result.cloudSpeed).toBe(0.6); // min
     expect(result.fanLift).toBe(8.0); // max
     expect(result.playerFlightSpeed).toBe(2.2); // max
     expect(result.botFlightSpeed).toBe(0.6); // min

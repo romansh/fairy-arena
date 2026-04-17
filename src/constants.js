@@ -104,6 +104,7 @@ export const TARGET_FPS = 60;
 
 // === ENTITY SIZES ===
 export const FAIRY_RADIUS = 0.42;
+export const FAIRY_CLOUD_CAPTURE_RADIUS = 0.68;
 export const ARENA_GROUND_Y = 0.02;
 export const FAIRY_VISUAL_GROUND_OFFSET = 0.28;
 export const FAIRY_FLOOR_HEIGHT = 0.64;

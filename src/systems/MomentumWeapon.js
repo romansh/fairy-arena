@@ -16,6 +16,15 @@ const _cameraAimTarget = new THREE.Vector3();
 const _playerAimDir = new THREE.Vector3();
 const _cameraSide = new THREE.Vector3();
 const _cameraUp = new THREE.Vector3();
+const _movingAStart = new THREE.Vector3();
+const _movingAEnd = new THREE.Vector3();
+const _movingBStart = new THREE.Vector3();
+const _movingBEnd = new THREE.Vector3();
+const _movingDirA = new THREE.Vector3();
+const _movingDirB = new THREE.Vector3();
+const _movingBetween = new THREE.Vector3();
+const _movingClosestA = new THREE.Vector3();
+const _movingClosestB = new THREE.Vector3();
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
   const launcherBarrel = fairy.mesh?.userData?.launcherBarrel;
@@ -451,7 +460,13 @@ export class MomentumWeapon {
       let hitDistance = step + 1;
       for (const entity of fairies) {
         if (entity === bolt.owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
-        const distance = this._intersectSegmentSphere(bolt.previousPosition, bolt.position, entity.position, entity.radius * 1.6);
+        const distance = this._intersectSegmentMovingSphere(
+          bolt.previousPosition,
+          bolt.position,
+          entity.previousPosition ?? entity.position,
+          entity.position,
+          entity.radius * 1.6,
+        );
         if (distance !== null && distance < hitDistance) {
           hitDistance = distance;
           hitEntity = entity;
@@ -506,6 +521,61 @@ export class MomentumWeapon {
     const hitT = tca - thc;
     if (hitT < 0 || hitT > len) return null;
     return hitT;
+  }
+
+  _intersectSegmentMovingSphere(start, end, centerStart, centerEnd, radius) {
+    const staticHit = this._intersectSegmentSphere(start, end, centerEnd, radius);
+    if (staticHit !== null) return staticHit;
+
+    const movingDistance = this._distanceBetweenSegments(start, end, centerStart, centerEnd);
+    if (movingDistance > radius) return null;
+
+    return 0;
+  }
+
+  _distanceBetweenSegments(aStart, aEnd, bStart, bEnd) {
+    _movingAStart.copy(aStart);
+    _movingAEnd.copy(aEnd);
+    _movingBStart.copy(bStart);
+    _movingBEnd.copy(bEnd);
+    _movingDirA.subVectors(_movingAEnd, _movingAStart);
+    _movingDirB.subVectors(_movingBEnd, _movingBStart);
+    _movingBetween.subVectors(_movingAStart, _movingBStart);
+
+    const a = _movingDirA.dot(_movingDirA);
+    const e = _movingDirB.dot(_movingDirB);
+    const f = _movingDirB.dot(_movingBetween);
+
+    let s = 0;
+    let t = 0;
+
+    if (a <= 1e-6 && e <= 1e-6) return _movingAStart.distanceTo(_movingBStart);
+    if (a <= 1e-6) {
+      t = THREE.MathUtils.clamp(f / e, 0, 1);
+    } else {
+      const c = _movingDirA.dot(_movingBetween);
+      if (e <= 1e-6) {
+        s = THREE.MathUtils.clamp(-c / a, 0, 1);
+      } else {
+        const b = _movingDirA.dot(_movingDirB);
+        const denom = a * e - b * b;
+        if (denom !== 0) {
+          s = THREE.MathUtils.clamp((b * f - c * e) / denom, 0, 1);
+        }
+        t = (b * s + f) / e;
+        if (t < 0) {
+          t = 0;
+          s = THREE.MathUtils.clamp(-c / a, 0, 1);
+        } else if (t > 1) {
+          t = 1;
+          s = THREE.MathUtils.clamp((b - c) / a, 0, 1);
+        }
+      }
+    }
+
+    _movingClosestA.copy(_movingDirA).multiplyScalar(s).add(_movingAStart);
+    _movingClosestB.copy(_movingDirB).multiplyScalar(t).add(_movingBStart);
+    return _movingClosestA.distanceTo(_movingClosestB);
   }
 
   collectResolvedShots() {
@@ -584,8 +654,15 @@ export class MomentumWeapon {
       for (const e of entities) {
         if (e.isDead || e === r.owner || e.type === 'rocket') continue;
 
+        const sweptHit = this._intersectSegmentMovingSphere(
+          r.previousPosition ?? r.position,
+          r.position,
+          e.previousPosition ?? e.position,
+          e.position,
+          e.radius,
+        );
         const dist = r.position.distanceTo(e.position);
-        if (dist <= e.radius * 1.0) {
+        if (sweptHit !== null || dist <= e.radius * 1.0) {
           proximityHit = true;
           break;
         } else if (dist <= e.radius * 2.0) {

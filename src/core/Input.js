@@ -15,6 +15,7 @@ export class Input {
     this._pointerLocked = false;
     this._anyClickEver = false;
     this._interactionCallbacks = [];
+    this._pointerLockCallbacks = [];
 
     // Touch state
     this._isTouchDevice = false;
@@ -145,6 +146,9 @@ export class Input {
 
   _onPointerLockChange() {
     this._pointerLocked = document.pointerLockElement === this._canvas;
+    for (const callback of this._pointerLockCallbacks) {
+      callback(this._pointerLocked);
+    }
   }
 
   get isPressed() { return this._pressed; }
@@ -174,6 +178,10 @@ export class Input {
 
   onFirstInteraction(callback) {
     this._interactionCallbacks.push(callback);
+  }
+
+  onPointerLockChange(callback) {
+    this._pointerLockCallbacks.push(callback);
   }
 
   consumeLookDelta() {

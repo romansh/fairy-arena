@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Entity } from './Entity.js';
 import {
   MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, MOMENTUM_DECAY,
-  STALL_SPEED, FAIRY_RADIUS, COLOR_PLAYER
+  STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, COLOR_PLAYER
 } from '../constants.js';
 import { createFairyMesh } from '../utils/ProceduralModels.js';
 
@@ -17,6 +17,7 @@ export class Fairy extends Entity {
     this.type = 'fairy';
     this.color = color;
     this.radius = FAIRY_RADIUS;
+    this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
 
     // momentum weapon system
     this.momentum = 0;
@@ -231,5 +232,9 @@ export class Fairy extends Entity {
 
   get isStalling() {
     return this._isStalling;
+  }
+
+  getCloudCaptureRadius() {
+    return this.cloudCaptureRadius ?? this.radius;
   }
 }

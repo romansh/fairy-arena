@@ -102,4 +102,59 @@ describe('MomentumWeapon ricochets', () => {
     expect(visualOrigin.distanceTo(fairy.position)).toBeLessThan(1.8);
     expect(visualOrigin.z).toBeLessThan(fairy.position.z);
   });
+
+  it('detects a fast target crossing a plasma bolt between frames', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const owner = { type: 'player' };
+    const boltMesh = { position: new THREE.Vector3(), traverse() {} };
+    weapon._plasmaBolts.push({
+      owner,
+      power: 1,
+      sideSign: 1,
+      direction: new THREE.Vector3(1, 0, 0),
+      position: new THREE.Vector3(-3, 0, 0),
+      previousPosition: new THREE.Vector3(-3, 0, 0),
+      life: 1,
+      remainingRange: 20,
+      speed: 360,
+      mesh: boltMesh,
+    });
+
+    const target = {
+      isDead: false,
+      type: 'fairy',
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(0, 3, 0),
+      previousPosition: new THREE.Vector3(0, -3, 0),
+    };
+
+    weapon._updatePlasmaBolts(1 / 60, [target], null, scene);
+
+    const resolved = weapon.collectResolvedShots();
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0].hitEntity).toBe(target);
+  });
+
+  it('detects a fast target crossing a rocket between frames', () => {
+    const weapon = new MomentumWeapon();
+    const rocket = new Rocket(null, new THREE.Vector3(-3, 0, 0), new THREE.Vector3(1, 0, 0), 1);
+    rocket.previousPosition = new THREE.Vector3(-3, 0, 0);
+    rocket.position.set(3, 0, 0);
+    weapon.rockets.push(rocket);
+
+    const target = {
+      isDead: false,
+      type: 'fairy',
+      radius: 0.42,
+      position: new THREE.Vector3(0, 3, 0),
+      previousPosition: new THREE.Vector3(0, -3, 0),
+    };
+
+    const exploded = weapon.checkHits([target]);
+
+    expect(exploded).toContain(rocket);
+    expect(rocket.hasExploded).toBe(true);
+  });
 });

@@ -85,7 +85,7 @@ export class Renderer {
     // camera state
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
-    this._cameraOffset = new THREE.Vector3(1.02, 1.92, 3.35);
+    this._cameraOffset = new THREE.Vector3(0.88, 1.88, 3.2);
 
     // reusable vectors to avoid per-frame allocations
     this._tmpForward = new THREE.Vector3();
@@ -161,7 +161,7 @@ export class Renderer {
       // Dynamic FOV based on speed for extreme game feel
       const speed = target.velocity.length();
       const currentFOV = this.camera.fov;
-      const targetFOV = Math.min(105, 75 + (speed / 15) * 25);
+      const targetFOV = Math.min(92, 75 + (speed / 15) * 15);
       if (Math.abs(currentFOV - targetFOV) > 0.1) {
         this.camera.fov += (targetFOV - currentFOV) * dt * 6.0;
         this.camera.updateProjectionMatrix();
@@ -179,8 +179,8 @@ export class Renderer {
           this._flyIn.active = false;
         }
       } else {
-        this.camera.position.lerp(pose.desiredPos, dt * 6);
-        this._cameraTarget.lerp(pose.lookAt, dt * 10);
+        this.camera.position.lerp(pose.desiredPos, dt * 7.5);
+        this._cameraTarget.lerp(pose.lookAt, dt * 18);
       }
       this.camera.lookAt(this._cameraTarget);
     } else if (this._cameraMode === 'replay' && target) {

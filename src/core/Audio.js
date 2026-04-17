@@ -256,12 +256,16 @@ export class Audio {
   }
 
   _makeCloudBeep() {
-    // Radar-style pulse — short, urgent beep
-    return this._createBuffer(0.12, (d, sr, len) => {
+    // Softer cockpit-style caution chirp: less abrasive than the stall horn.
+    return this._createBuffer(0.16, (d, sr, len) => {
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        const freq = 880 + 220 * t;
-        d[i] = Math.sin(2 * Math.PI * freq * i / sr) * 0.35 * (1 - t);
+        const pulseA = t < 0.28 ? 1 : 0;
+        const pulseB = t > 0.42 && t < 0.72 ? 0.85 : 0;
+        const env = (pulseA + pulseB) * Math.max(0, 1 - t * 1.15);
+        const toneA = Math.sin(2 * Math.PI * 760 * i / sr);
+        const toneB = Math.sin(2 * Math.PI * 980 * i / sr) * 0.32;
+        d[i] = (toneA + toneB) * 0.22 * env;
       }
     });
   }
