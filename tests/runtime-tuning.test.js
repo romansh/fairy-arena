@@ -13,6 +13,7 @@ describe('RuntimeTuning normalization', () => {
     expect(result.crystalSpeedMul).toBe(DEFAULT_RUNTIME_TUNING.crystalSpeedMul);
     expect(result.crystalDuration).toBe(DEFAULT_RUNTIME_TUNING.crystalDuration);
     expect(result.teamCount).toBe(DEFAULT_RUNTIME_TUNING.teamCount);
+    expect(result.initialTeamSize).toBe(DEFAULT_RUNTIME_TUNING.initialTeamSize);
     expect(result.capturedBotsForRespawn).toBe(DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn);
   });
 
@@ -29,7 +30,7 @@ describe('RuntimeTuning normalization', () => {
       botFlightSpeed: 0.1,
       pointBlankPushRadii: 999,
       freezeDuration: 100,
-      teamCount: 999,
+      initialTeamSize: 999,
       crystalSpeedMul: 0.1,
       capturedBotsForRespawn: -1,
     });
@@ -39,19 +40,22 @@ describe('RuntimeTuning normalization', () => {
     expect(result.botFlightSpeed).toBe(0.6); // min
     expect(result.pointBlankPushRadii).toBe(100); // max
     expect(result.freezeDuration).toBe(3.0); // max
-    expect(result.teamCount).toBe(7); // max
+    expect(result.teamCount).toBe(2); // fixed
+    expect(result.initialTeamSize).toBe(10); // max
     expect(result.crystalSpeedMul).toBe(1.0); // min
     expect(result.capturedBotsForRespawn).toBe(1); // min
   });
 
-  it('rounds teamCount to integer', () => {
-    const result = normalizeRuntimeTuning({ teamCount: 5.7, capturedBotsForRespawn: 4.6 });
-    expect(result.teamCount).toBe(6);
+  it('rounds initialTeamSize to integer', () => {
+    const result = normalizeRuntimeTuning({ initialTeamSize: 5.7, capturedBotsForRespawn: 4.6 });
+    expect(result.teamCount).toBe(2);
+    expect(result.initialTeamSize).toBe(6);
     expect(result.capturedBotsForRespawn).toBe(5);
   });
 
-  it('migrates legacy botCount values into teamCount', () => {
+  it('migrates legacy botCount values into initialTeamSize', () => {
     const result = normalizeRuntimeTuning({ botCount: 20 });
-    expect(result.teamCount).toBe(7);
+    expect(result.teamCount).toBe(2);
+    expect(result.initialTeamSize).toBe(10);
   });
 });

@@ -1,4 +1,4 @@
-import { normalizeRuntimeTuning, saveRuntimeTuning, getBotCountForTeamCount } from '../core/RuntimeTuning.js';
+import { normalizeRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize } from '../core/RuntimeTuning.js';
 
 export class TuningPanel {
   constructor(initialTuning, onChange, onClose = null) {
@@ -56,7 +56,7 @@ export class TuningPanel {
       this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('botFlightSpeed', 'Bot Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('pointBlankPushRadii', 'Point-Blank Push (fairy radii)', '12', '100', '1'),
-      this._controlMarkup('teamCount', 'Team Count (restart, bots = teams*3-1)', '2', '7', '1'),
+      this._controlMarkup('initialTeamSize', 'Initial Team Size (restart)', '1', '10', '1'),
       this._controlMarkup('capturedBotsForRespawn', 'Respawn Wave Trigger', '1', '10', '1'),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
       '<div data-role="status" style="color:#8ac6a2;font-size:12px">Ready</div>',
@@ -73,7 +73,7 @@ export class TuningPanel {
       playerFlightSpeed: this._root.querySelector('[data-key="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-key="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-key="pointBlankPushRadii"]'),
-      teamCount: this._root.querySelector('[data-key="teamCount"]'),
+      initialTeamSize: this._root.querySelector('[data-key="initialTeamSize"]'),
       capturedBotsForRespawn: this._root.querySelector('[data-key="capturedBotsForRespawn"]'),
     };
     this._outputs = {
@@ -84,7 +84,7 @@ export class TuningPanel {
       playerFlightSpeed: this._root.querySelector('[data-out="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-out="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-out="pointBlankPushRadii"]'),
-      teamCount: this._root.querySelector('[data-out="teamCount"]'),
+      initialTeamSize: this._root.querySelector('[data-out="initialTeamSize"]'),
       capturedBotsForRespawn: this._root.querySelector('[data-out="capturedBotsForRespawn"]'),
     };
 
@@ -121,7 +121,7 @@ export class TuningPanel {
     if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
     if (key === 'playerFlightSpeed' || key === 'botFlightSpeed') return `x${value.toFixed(2)}`;
     if (key === 'pointBlankPushRadii') return `${Math.round(value)}r`;
-    if (key === 'teamCount') return `${Math.round(value)} teams / ${getBotCountForTeamCount(value)} bots`;
+    if (key === 'initialTeamSize') return `${Math.round(value)} per team / ${getBotCountForTeamSize(value)} bots total`;
     if (key === 'capturedBotsForRespawn') return `${Math.round(value)}`;
     return value.toFixed(2);
   }

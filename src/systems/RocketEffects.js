@@ -3,6 +3,9 @@ import * as THREE from 'three';
 const _tailDir = new THREE.Vector3();
 const _backblastPos = new THREE.Vector3();
 const _backblastDir = new THREE.Vector3();
+const _rocketTrailDirection = new THREE.Vector3();
+const _rocketDirectionFallback = new THREE.Vector3(0, 0, 1);
+const _backblastRocketDir = new THREE.Vector3();
 
 export function emitRocketFlightEffects(particles, rocket, dt) {
   if (rocket.hasExploded) return false;
@@ -12,9 +15,10 @@ export function emitRocketFlightEffects(particles, rocket, dt) {
 
   _tailDir.copy(rocket.velocity);
   if (_tailDir.lengthSq() < 0.0001) {
-    _tailDir.copy(rocket.direction ?? new THREE.Vector3(0, 0, 1));
+    _tailDir.copy(rocket.direction ?? _rocketDirectionFallback);
   }
   _tailDir.normalize().multiplyScalar(-0.38);
+  _rocketTrailDirection.copy(_tailDir).multiplyScalar(1.8);
 
   particles.emit('rocketTrail', rocket.position, {
     count: 3,
@@ -23,7 +27,7 @@ export function emitRocketFlightEffects(particles, rocket, dt) {
   });
   particles.emit('rocketFire', rocket.position, {
     count: 3,
-    direction: _tailDir.clone().multiplyScalar(1.8),
+    direction: _rocketTrailDirection,
     scale: 1.2,
   });
   rocket.trailCooldown = 0.05;
@@ -38,7 +42,8 @@ export function emitLauncherBackblast(particles, owner, rocketDirection) {
   launcherBarrel.getWorldDirection(_backblastDir);
   _backblastDir.negate();
   if (rocketDirection) {
-    _backblastDir.lerp(rocketDirection.clone().negate(), 0.45).normalize();
+    _backblastRocketDir.copy(rocketDirection).negate();
+    _backblastDir.lerp(_backblastRocketDir, 0.45).normalize();
   }
 
   particles.emit('rocketFire', _backblastPos, {

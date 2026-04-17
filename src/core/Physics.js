@@ -45,7 +45,7 @@ export class Physics {
     if (!greenhouse) return;
     
     // Trees (grass patches)
-    const obstacles = greenhouse.group.children.filter(c => c.userData.isObstacle);
+    const obstacles = greenhouse.getStaticObstacles?.() ?? greenhouse._staticObstacles ?? greenhouse.group.children.filter(c => c.userData.isObstacle);
     const fans = greenhouse.wind?.fans ?? [];
     
     // Flowers

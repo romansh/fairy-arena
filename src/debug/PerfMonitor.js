@@ -10,7 +10,8 @@ export class PerfMonitor {
     this._events = {};
     this._metrics = {};
     this._lastOverlayUpdate = 0;
-    this._visible = true;
+    this._enabled = window.location.search.includes('perf=1');
+    this._visible = this._enabled;
     this._consoleLoggingEnabled = window.location.search.includes('perf-log=1');
 
     this._overlay = document.createElement('div');
@@ -30,6 +31,7 @@ export class PerfMonitor {
       'white-space:pre-wrap',
       'pointer-events:none',
     ].join(';');
+    this._overlay.style.display = this._visible ? 'block' : 'none';
     document.body.appendChild(this._overlay);
 
     this._onKeyDown = (event) => {
@@ -118,6 +120,10 @@ export class PerfMonitor {
       ...Object.fromEntries(Object.entries(this._metrics).map(([key, value]) => [key, value])),
       ...Object.fromEntries(Object.entries(this._currentSections).map(([key, value]) => [`${key}Ms`, Number(value.toFixed(2))])),
     };
+  }
+
+  wantsDetailedMetrics() {
+    return this._enabled && this._visible;
   }
 
   destroy() {

@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'fairy-arena-runtime-tuning';
 const FILE_URL = '/game-tuning.json';
 const SAVE_URL = '/__runtime-tuning';
+export const FIXED_TEAM_COUNT = 2;
 
 export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   cloudAggression: 0.82,
@@ -13,12 +14,17 @@ export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   freezeDuration: 0.5,
   crystalSpeedMul: 1.5,
   crystalDuration: 5.0,
-  teamCount: 7,
+  teamCount: FIXED_TEAM_COUNT,
+  initialTeamSize: 3,
   capturedBotsForRespawn: 3,
 });
 
+export function getBotCountForTeamSize(teamSize) {
+  return Math.max(1, Math.round(teamSize) * FIXED_TEAM_COUNT - 1);
+}
+
 export function getBotCountForTeamCount(teamCount) {
-  return Math.max(1, Math.round(teamCount) * 3 - 1);
+  return getBotCountForTeamSize(teamCount);
 }
 
 function clampValue(value, min, max, fallback) {
@@ -27,9 +33,13 @@ function clampValue(value, min, max, fallback) {
 }
 
 export function normalizeRuntimeTuning(value = {}) {
-  const sourceTeamCount = Number.isFinite(value.teamCount)
-    ? value.teamCount
-    : (Number.isFinite(value.botCount) ? Math.round((value.botCount + 1) / 3) : DEFAULT_RUNTIME_TUNING.teamCount);
+  const sourceTeamSize = Number.isFinite(value.initialTeamSize)
+    ? value.initialTeamSize
+    : (Number.isFinite(value.teamSize)
+      ? value.teamSize
+      : (Number.isFinite(value.botCount)
+        ? Math.round((value.botCount + 1) / FIXED_TEAM_COUNT)
+        : DEFAULT_RUNTIME_TUNING.initialTeamSize));
 
   return {
     cloudAggression: clampValue(value.cloudAggression, 0.45, 1.4, DEFAULT_RUNTIME_TUNING.cloudAggression),
@@ -42,7 +52,8 @@ export function normalizeRuntimeTuning(value = {}) {
     freezeDuration: clampValue(value.freezeDuration, 0.2, 3.0, DEFAULT_RUNTIME_TUNING.freezeDuration),
     crystalSpeedMul: clampValue(value.crystalSpeedMul, 1.0, 3.0, DEFAULT_RUNTIME_TUNING.crystalSpeedMul),
     crystalDuration: clampValue(value.crystalDuration, 1.0, 15.0, DEFAULT_RUNTIME_TUNING.crystalDuration),
-    teamCount: clampValue(Math.round(sourceTeamCount), 2, 7, DEFAULT_RUNTIME_TUNING.teamCount),
+    teamCount: FIXED_TEAM_COUNT,
+    initialTeamSize: clampValue(Math.round(sourceTeamSize), 1, 10, DEFAULT_RUNTIME_TUNING.initialTeamSize),
     capturedBotsForRespawn: clampValue(
       Math.round(value.capturedBotsForRespawn ?? DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn),
       1,

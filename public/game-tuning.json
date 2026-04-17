@@ -9,6 +9,7 @@
   "freezeDuration": 0.5,
   "crystalSpeedMul": 1.5,
   "crystalDuration": 5,
-  "teamCount": 7,
+  "teamCount": 2,
+  "initialTeamSize": 3,
   "capturedBotsForRespawn": 3
 }

@@ -20,11 +20,14 @@ export class Greenhouse {
     this.spawnSystem = new SpawnSystem();
     this.wind = new WindSystem(this.group);
     this.atmosphere = new ArenaAtmosphere(this.group);
+    this._staticObstacles = [];
     this._fireflies = [];
     this._time = 0;
   }
 
   create() {
+    this._staticObstacles.length = 0;
+
     // ground
     const ground = createGroundMesh(ARENA_RADIUS + 2);
     this.group.add(ground);
@@ -125,6 +128,7 @@ export class Greenhouse {
       patch.userData.radius = 1.9 * (s / 4); // Appropriate trunk scale
       
       this.group.add(patch);
+      this._staticObstacles.push(patch);
     }
   }
 
@@ -204,6 +208,7 @@ export class Greenhouse {
   getSpawnPoints() { return this.spawnSystem; }
   getNectarSources() { return this.flowers.getFlowers(); }
   getHazardZones() { return this.hazards.getHazardZones(); }
+  getStaticObstacles() { return this._staticObstacles; }
   getBounds() { return { radius: ARENA_RADIUS, height: ARENA_HEIGHT }; }
 
   destroy() {

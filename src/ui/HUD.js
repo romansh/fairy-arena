@@ -38,12 +38,12 @@ export class HUD {
     ].join(';');
 
     const title = document.createElement('div');
-    title.textContent = 'FEED THE CLOUD';
+    title.textContent = 'CAUGHT BY CLOUD';
     title.style.cssText = 'color:#eaf6ff;font-size:15px;font-weight:900;letter-spacing:2.1px;text-shadow:0 0 12px rgba(120,200,255,0.42)';
     this._teamObjectives.appendChild(title);
 
     const subtitle = document.createElement('div');
-    subtitle.textContent = 'Capture these team colors';
+    subtitle.textContent = 'Enemy team and your team this round';
     subtitle.style.cssText = 'color:rgba(220,236,255,0.88);font-size:13px;font-weight:700;letter-spacing:0.3px';
     this._teamObjectives.appendChild(subtitle);
 
@@ -51,83 +51,93 @@ export class HUD {
     scoreRow.style.cssText = 'display:flex;align-items:baseline;gap:18px;justify-content:center;flex-wrap:wrap';
 
     const scoreLine = document.createElement('div');
-    scoreLine.textContent = 'SCORE 0';
-    scoreLine.style.cssText = 'color:#ffd978;font-size:30px;font-weight:900;letter-spacing:1.1px;line-height:1;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
+    scoreLine.textContent = 'SCORE 0/0';
+    scoreLine.style.cssText = 'color:#ffd978;font-size:26px;font-weight:900;letter-spacing:0.9px;line-height:1;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
     scoreRow.appendChild(scoreLine);
     this._objectiveScoreEl = scoreLine;
-
-    const bestLine = document.createElement('div');
-    bestLine.textContent = 'BEST 0';
-    bestLine.style.cssText = 'color:#b9e8ff;font-size:22px;font-weight:900;letter-spacing:0.8px;line-height:1;text-shadow:0 0 14px rgba(90,180,255,0.18)';
-    scoreRow.appendChild(bestLine);
-    this._objectiveBestEl = bestLine;
 
     this._teamObjectives.appendChild(scoreRow);
     this._objectiveScoreValue = 0;
     this._objectiveBestValue = 0;
     this._objectiveScorePulseTimer = null;
 
-    const diamondsRow = document.createElement('div');
-    diamondsRow.style.cssText = 'display:flex;align-items:center;gap:22px;padding-top:6px';
+    const diamondsCol = document.createElement('div');
+    diamondsCol.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:6px;min-width:260px';
 
     this._teamDiamonds = [];
-    for(let i=0; i<3; i++) {
-        const el = document.createElement('div');
-        el.style.cssText = [
-          'width:44px',
-          'height:44px',
-          'transform:rotate(45deg)',
-          'border:3px solid rgba(255,255,255,0.28)',
-          'background:rgba(255,255,255,0.02)',
-          'box-shadow:inset 0 0 12px rgba(255,255,255,0.06)',
-          'transition:all 0.22s ease',
-        ].join(';');
-        this._teamDiamonds.push(el);
-        diamondsRow.appendChild(el);
+    for (let i = 0; i < 2; i++) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px';
+
+      const left = document.createElement('div');
+      left.style.cssText = 'display:flex;align-items:center;gap:12px';
+
+      const diamond = document.createElement('div');
+      diamond.style.cssText = [
+        'width:24px',
+        'height:24px',
+        'transform:rotate(45deg)',
+        'border:3px solid rgba(255,255,255,0.28)',
+        'background:rgba(255,255,255,0.02)',
+        'box-shadow:inset 0 0 12px rgba(255,255,255,0.06)',
+        'transition:all 0.22s ease',
+        'flex:0 0 auto',
+      ].join(';');
+
+      const label = document.createElement('div');
+      label.style.cssText = 'color:#dcecff;font-size:14px;font-weight:800;letter-spacing:0.2px';
+
+      const count = document.createElement('div');
+      count.style.cssText = 'color:#f7fbff;font-size:20px;font-weight:900;letter-spacing:0.6px;font-variant-numeric:tabular-nums';
+
+      left.appendChild(diamond);
+      left.appendChild(label);
+      row.appendChild(left);
+      row.appendChild(count);
+      diamondsCol.appendChild(row);
+      this._teamDiamonds.push({ diamond, label, count });
     }
-    this._teamObjectives.appendChild(diamondsRow);
+    this._teamObjectives.appendChild(diamondsCol);
     this._hud.appendChild(this._teamObjectives);
   }
-  
-  updateTeamObjective(index, colorHex, captured) {
+
+  updateCloudCatchSummary(summary) {
     if(!this._teamDiamonds) this._createTeamObjectives();
-    const el = this._teamDiamonds[index];
-    if(!el) return;
 
-    if (!colorHex) {
-        el.style.background = 'rgba(255,255,255,0.02)';
-        el.style.borderColor = 'rgba(255,255,255,0.12)';
-        el.style.boxShadow = 'none';
-        el.style.opacity = '0.32';
-        el.style.transform = 'rotate(45deg) scale(0.92)';
-        return;
-    }
+    const rows = [
+      {
+        index: 0,
+        label: 'Enemy team',
+        count: `${summary.enemyCaptured}/${summary.enemyTotal}`,
+        colorHex: summary.enemyColor,
+      },
+      {
+        index: 1,
+        label: 'Your team',
+        count: `${summary.playerCaptured}/${summary.playerTotal}`,
+        colorHex: summary.playerColor,
+      },
+    ];
 
-    el.style.opacity = '1';
-    
-    if (captured) {
-        el.style.background = '#' + colorHex.toString(16).padStart(6, '0');
-        el.style.borderColor = '#' + colorHex.toString(16).padStart(6, '0');
-        el.style.boxShadow = '0 0 18px #' + colorHex.toString(16).padStart(6, '0') + ', inset 0 0 10px rgba(255,255,255,0.22)';
-        el.style.transform = 'rotate(45deg) scale(1.08)';
-    } else {
-        el.style.background = 'rgba(255,255,255,0.03)';
-        el.style.borderColor = 'rgba(255,255,255,0.3)';
-        el.style.boxShadow = 'inset 0 0 12px rgba(255,255,255,0.06)';
-        el.style.transform = 'rotate(45deg) scale(1)';
-        
-        if (colorHex) {
-           el.style.borderColor = 'rgba(' + [
-              (colorHex >> 16) & 255,
-              (colorHex >> 8) & 255,
-              colorHex & 255
-           ].join(',') + ', 0.6)';
-          el.style.boxShadow = '0 0 16px rgba(' + [
-            (colorHex >> 16) & 255,
-            (colorHex >> 8) & 255,
-            colorHex & 255
-          ].join(',') + ', 0.16), inset 0 0 12px rgba(255,255,255,0.06)';
-        }
+    for (const row of rows) {
+      const entry = this._teamDiamonds[row.index];
+      if (!entry) continue;
+      const { diamond, label, count } = entry;
+      label.textContent = row.label;
+      count.textContent = row.count;
+
+      const colorHex = row.colorHex;
+      const rgb = [
+        (colorHex >> 16) & 255,
+        (colorHex >> 8) & 255,
+        colorHex & 255,
+      ].join(',');
+
+      diamond.style.opacity = '1';
+      diamond.style.background = `rgba(${rgb}, 0.16)`;
+      diamond.style.borderColor = `rgba(${rgb}, 0.88)`;
+      diamond.style.boxShadow = `0 0 18px rgba(${rgb}, 0.26), inset 0 0 10px rgba(255,255,255,0.18)`;
+      diamond.style.transform = 'rotate(45deg) scale(1)';
     }
   }
 
@@ -244,15 +254,14 @@ export class HUD {
     const rounded = Math.round(score || 0);
     if (rounded !== this._objectiveScoreValue) {
       this._objectiveScoreValue = rounded;
-      this._objectiveScoreEl.textContent = `SCORE ${rounded}`;
       emphasize = true;
     }
     const roundedBest = Math.round(bestScore || 0);
-    if (this._objectiveBestEl && roundedBest !== this._objectiveBestValue) {
+    if (roundedBest !== this._objectiveBestValue) {
       this._objectiveBestValue = roundedBest;
-      this._objectiveBestEl.textContent = `BEST ${roundedBest}`;
       emphasize = true;
     }
+    this._objectiveScoreEl.textContent = `SCORE ${this._objectiveScoreValue}/${this._objectiveBestValue}`;
     if (!emphasize) return;
 
     this._objectiveScoreEl.style.transform = 'scale(1.14)';

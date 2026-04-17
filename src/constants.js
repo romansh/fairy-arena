@@ -112,7 +112,7 @@ export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
 // === COLORS (Neon Redesign) ===
-export const COLOR_PLAYER = 0xff3366; // Team 0 color
+export const COLOR_PLAYER = 0xff5f9f; // Team 0 color
 export const COLOR_BOTS = [
   0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344,
   0x44bbff, 0xff8844, 0x88ff44, 0xff44aa, 0x44ffdd,
@@ -127,8 +127,8 @@ export const COLOR_DAMAGE_DIRECT = '#ffffff';
 export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)
 export const TEAM_COLORS = [
-  0xff3366, // Team 0 (player team)
-  0x33ccff, // Blue (Team 1)
+  0xff5f9f, // Team 0 (player team, pink)
+  0x4ee46f, // Team 1 (enemy team, green)
   0x33ff66, // Green (Team 2)
   0xffcc33, // Yellow (Team 3)
   0xff9933, // Orange (Team 4)

@@ -28,7 +28,7 @@ import {
   TEAM_COLORS, COLOR_PLAYER, THRUST_FORCE,
   RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED
 } from '../constants.js';
-import { normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamCount } from './RuntimeTuning.js';
+import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
 
@@ -108,8 +108,13 @@ export function pickObjectiveTeams(availableTeams, desiredCount = 3) {
   return selected;
 }
 
-export function getDesiredBotCountFromTeams(teamCount) {
-  return getBotCountForTeamCount(teamCount);
+export function getDesiredBotCountFromTeamSize(teamSize) {
+  return getBotCountForTeamSize(teamSize);
+}
+
+export function getBotTeamForIndex(index, teamSize) {
+  const allyBotCount = Math.max(0, Math.round(teamSize) - 1);
+  return index < allyBotCount ? 0 : 1;
 }
 
 export class Game {
@@ -170,14 +175,14 @@ export class Game {
     this._holdThrustCooldown = 0;
     this._hitStopTimer = 0;
     this._musicStarted = false;
-    this.teamObjectives = [];
-    this.teamCaptured = [];
+    this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._lookSensitivity = 0.0032;
     this._roundResetPending = false;
     this._roundOverlay = null;
     this._cloudBeepCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
     this._runtimeTuningReloadPromise = null;
+    this._currentTeamSize = this._getInitialTeamSize();
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -192,8 +197,8 @@ export class Game {
         e.preventDefault();
         this.pauseMenu.toggle(
           () => { /* resume — game loop continues automatically */ },
-          () => { this._resetRound({ rebuildBots: true, resetScore: true }); },
-          () => { this._resetRound({ rebuildBots: true, toSpectator: true, resetScore: true }); },
+          () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); },
+          () => { this._resetRound({ rebuildBots: true, toSpectator: true, resetScore: true, resetTeamSize: true }); },
         );
       }
     };
@@ -217,22 +222,29 @@ export class Game {
     this.renderer.add(this.player.mesh);
 
     this._rebuildBotRoster();
-    this._assignFreshObjectiveSet('start');
+    this._resetCloudCatchSummary();
 
 
     // start game loop
-    this._updateTeamObjectivesUI();
     this._running = true;
     this._lastTime = performance.now();
     this._update();
   }
 
+  _getInitialTeamSize() {
+    return this.runtimeTuning?.initialTeamSize ?? 3;
+  }
+
   _getDesiredTeamCount() {
-    return this.runtimeTuning?.teamCount ?? 7;
+    return FIXED_TEAM_COUNT;
+  }
+
+  _getCurrentTeamSize() {
+    return this._currentTeamSize ?? this._getInitialTeamSize();
   }
 
   _getDesiredBotCount() {
-    return getDesiredBotCountFromTeams(this._getDesiredTeamCount());
+    return getDesiredBotCountFromTeamSize(this._getCurrentTeamSize());
   }
 
   _getRespawnWaveSize() {
@@ -247,65 +259,25 @@ export class Game {
     return count;
   }
 
-  generateTeamObjectives() {
-    const availableTeams = getAvailableObjectiveTeams(this.bots);
-    this.teamObjectives = pickObjectiveTeams(availableTeams, 3);
-    this.teamCaptured = new Array(this.teamObjectives.length).fill(false);
-  }
-  
-  _updateTeamObjectivesUI() {
-     for (let i = 0; i < 3; i++) {
-        const teamId = this.teamObjectives[i];
-        const color = teamId == null ? null : TEAM_COLORS[teamId];
-        this.hud.updateTeamObjective(i, color, this.teamCaptured[i]);
-     }
-  }
-
-  _assignFreshObjectiveSet(reason = 'refresh') {
-    this.generateTeamObjectives();
-    this._syncObjectiveFlags();
+  _resetCloudCatchSummary() {
+    this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._updateTeamObjectivesUI();
-
-    if (this.teamObjectives.length === 0) {
-      const message = reason === 'setComplete'
-        ? 'Set complete. No free rivals left. Starting a new round.'
-        : 'No free rivals left for objectives. Starting a new round.';
-      this.hud.showCaptureAlert(message);
-      if (!this._roundResetPending) {
-        this._scheduleRoundReset(_pick(WIN_TITLES), message);
-      }
-      return false;
-    }
-
-    if (this.teamObjectives.length < 3) {
-      this.hud.showCaptureAlert('Not enough free rivals for a full set. Recalculating targets.');
-    }
-
-    return true;
   }
 
-  _ensureObjectiveCoverage() {
-    const availableTeams = getAvailableObjectiveTeams(this.bots);
-    if (availableTeams.length === 0) {
-      if (!this._roundResetPending) {
-        this.hud.showCaptureAlert('No free rivals left. Starting a new round.');
-        this._scheduleRoundReset(_pick(WIN_TITLES), 'No free rivals left. Starting a new round.');
-      }
-      return false;
-    }
-
-    const remainingTeams = this.teamObjectives.filter((teamId, index) => !this.teamCaptured[index]);
-    const stillAvailable = remainingTeams.filter((teamId) => availableTeams.includes(teamId));
-    if (stillAvailable.length === remainingTeams.length && remainingTeams.length > 0) return true;
-
-    this.hud.showCaptureAlert('Objective set had no free rivals left. Recalculating targets.');
-    return this._assignFreshObjectiveSet('recalc');
+  _updateTeamObjectivesUI() {
+    this.hud.updateCloudCatchSummary({
+      enemyCaptured: this.teamCloudCaptures[1] ?? 0,
+      enemyTotal: this._getCurrentTeamSize(),
+      playerCaptured: this.teamCloudCaptures[0] ?? 0,
+      playerTotal: this._getCurrentTeamSize(),
+      enemyColor: TEAM_COLORS[1],
+      playerColor: TEAM_COLORS[0],
+    });
   }
 
   _syncObjectiveFlags() {
     for (const bot of this.bots) {
-      const objectiveIndex = this.teamObjectives.indexOf(bot.teamId);
-      bot.isObjective = objectiveIndex !== -1 && !this.teamCaptured[objectiveIndex];
+      bot.isObjective = false;
     }
   }
 
@@ -330,34 +302,22 @@ export class Game {
     this._addObjectiveScore(25, target.position, 'Target hit +25');
   }
 
-  _markObjectiveCapture(botId) {
+  _registerCloudCapture(botId) {
     const bot = this.bots.find((entity) => entity.id === botId);
     if (!bot) return;
 
-    const objectiveIndex = this.teamObjectives.indexOf(bot.teamId);
-    if (objectiveIndex === -1 || this.teamCaptured[objectiveIndex]) return;
-
-    this.teamCaptured[objectiveIndex] = true;
-    this._addObjectiveScore(25, bot.position, 'Target captured +25');
-    this._syncObjectiveFlags();
-    this._updateTeamObjectivesUI();
-
-    if (this.teamObjectives.length > 0 && this.teamCaptured.every(Boolean)) {
-      const setScore = 100;
-      this._addObjectiveScore(setScore, bot.position, `Set complete +${setScore}`);
-      this.particles.emit('spawnShimmer', bot.position, { count: 18, scale: 1.4, color: bot.color });
-      this.particles.emit('chargeGlow', bot.position, { count: 12, scale: 1.5, color: bot.color });
-      this.hud.showCaptureAlert(`Objective set complete! +${setScore} pts`);
-      this._assignFreshObjectiveSet('setComplete');
-    } else {
-      this._ensureObjectiveCoverage();
+    if (bot.teamId === 0 || bot.teamId === 1) {
+      this.teamCloudCaptures[bot.teamId] = Math.min(
+        this._getCurrentTeamSize(),
+        (this.teamCloudCaptures[bot.teamId] ?? 0) + 1,
+      );
     }
+    this.scoring.onBotCapturedByCloud(botId);
+    this._updateTeamObjectivesUI();
   }
 
   _getBotTeam(index) {
-    if (index < 2) return 0;
-    const enemyTeamCount = Math.max(1, this._getDesiredTeamCount() - 1);
-    return Math.min(enemyTeamCount, 1 + Math.floor((index - 2) / 3));
+    return getBotTeamForIndex(index, this._getCurrentTeamSize());
   }
 
   _createBot(index = this.bots.length) {
@@ -409,7 +369,7 @@ export class Game {
 
   applyRuntimeTuning(nextTuning) {
     const prevBotCount = this._getDesiredBotCount();
-    const prevTeamCount = this._getDesiredTeamCount();
+    const prevInitialTeamSize = this._getInitialTeamSize();
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);
@@ -420,9 +380,9 @@ export class Game {
       bot.setSpeedMultiplier?.(this.runtimeTuning.botFlightSpeed ?? 1);
     }
 
-    if (this._running && (prevBotCount !== this._getDesiredBotCount() || prevTeamCount !== this._getDesiredTeamCount())) {
-      this._resetRound({ rebuildBots: true });
-      this.hud.showKillFeed('Arena', `Roster restarted: ${this._getDesiredTeamCount()} teams, ${this._getDesiredBotCount()} bots`);
+    if (this._running && (prevInitialTeamSize !== this._getInitialTeamSize() || prevBotCount !== this._getDesiredBotCount())) {
+      this._resetRound({ rebuildBots: true, resetTeamSize: true });
+      this.hud.showKillFeed('Arena', `Roster restarted: 2 teams, ${this._getInitialTeamSize()} per team`);
     }
   }
 
@@ -604,13 +564,15 @@ export class Game {
     }
     if (cloudState.capturedBotIds?.length) {
       for (const botId of cloudState.capturedBotIds) {
-        this._markObjectiveCapture(botId);
+        this._registerCloudCapture(botId);
       }
     }
     if (!this._roundResetPending && this._didPlayerWinRound()) {
       this._scheduleRoundReset(
         _pick(WIN_TITLES),
         _pick(WIN_SUBTITLES),
+        2200,
+        { advanceRound: true, rebuildBots: true },
       );
     }
     
@@ -723,14 +685,16 @@ export class Game {
     this.perf.setMetric('trailBursts', trailBursts);
     if (this.player && this.player.mesh && !this.player.isDead) {
       const floorY = getArenaFloorY(this.player.radius);
-      _playerDebugBox.setFromObject(this.player.mesh);
-      const meshMinY = _playerDebugBox.min.y;
       this.perf.setMetric('playerY', this.player.position.y.toFixed(3));
       this.perf.setMetric('floorY', floorY.toFixed(3));
       this.perf.setMetric('groundY', '0.020');
-      this.perf.setMetric('meshOffsetY', Number(this.player.mesh.userData.groundOffsetY ?? 0).toFixed(3));
-      this.perf.setMetric('meshMinY', Number.isFinite(meshMinY) ? meshMinY.toFixed(3) : 'n/a');
-      this.perf.setMetric('sinkDelta', Number.isFinite(meshMinY) ? (floorY - meshMinY).toFixed(3) : 'n/a');
+      if (this.perf.wantsDetailedMetrics()) {
+        _playerDebugBox.setFromObject(this.player.mesh);
+        const meshMinY = _playerDebugBox.min.y;
+        this.perf.setMetric('meshOffsetY', Number(this.player.mesh.userData.groundOffsetY ?? 0).toFixed(3));
+        this.perf.setMetric('meshMinY', Number.isFinite(meshMinY) ? meshMinY.toFixed(3) : 'n/a');
+        this.perf.setMetric('sinkDelta', Number.isFinite(meshMinY) ? (floorY - meshMinY).toFixed(3) : 'n/a');
+      }
     }
     this.perf.endFrame();
 
@@ -1017,7 +981,6 @@ export class Game {
     });
 
     if (fairy.type === 'bot') {
-      this._ensureObjectiveCoverage();
     }
   }
 
@@ -1028,17 +991,11 @@ export class Game {
       this.combat.recentExplosions,
       this.arena,
     );
-    if (entity.type === 'bot') {
-      const objectiveIndex = this.teamObjectives.indexOf(entity.teamId);
-      entity.isObjective = objectiveIndex !== -1 && !this.teamCaptured[objectiveIndex];
-    }
+    entity.isObjective = false;
     entity.respawn(spawnPos);
     entity.setSpeedMultiplier?.(entity.type === 'bot' ? (this.runtimeTuning?.botFlightSpeed ?? 1) : (this.runtimeTuning?.playerFlightSpeed ?? 1));
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     this.particles.emit('spawnShimmer', entity.position, { count: 10 });
-    if (entity.type === 'bot' && this.teamObjectives.length === 0) {
-      this._assignFreshObjectiveSet('respawn');
-    }
     if (entity === this.player) {
       this.renderer.setCameraMode('follow');
       this.renderer.startFlyIn(1.2);
@@ -1048,7 +1005,7 @@ export class Game {
   _didPlayerWinRound() {
     if (!this.player || this.player.isDead || this.player.gameState !== 'active') return false;
     for (const bot of this.bots) {
-      if (!bot.isDead && bot.gameState === 'active') return false;
+      if (bot.teamId === 1 && !bot.isDead && bot.gameState === 'active') return false;
     }
     return true;
   }
@@ -1064,14 +1021,18 @@ export class Game {
     this.audio.play('explosion', 0.75);
     this.juice.addScreenShake(0.5);
     if (this.player.mesh) this.player.mesh.visible = false;
+    this.teamCloudCaptures[0] = Math.min(this._getCurrentTeamSize(), (this.teamCloudCaptures[0] ?? 0) + 1);
+    this._updateTeamObjectivesUI();
 
     this._scheduleRoundReset(
       _pick(CLOUD_CATCH_TITLES),
       _pick(CLOUD_CATCH_SUBTITLES),
+      2200,
+      { resetScore: true, resetTeamSize: true, rebuildBots: true },
     );
   }
 
-  _scheduleRoundReset(title, subtitle, delayMs = 2200) {
+  _scheduleRoundReset(title, subtitle, delayMs = 2200, resetOptions = {}) {
     if (this._roundResetPending) return;
 
     this._roundResetPending = true;
@@ -1090,23 +1051,31 @@ export class Game {
     this._showRoundOverlay(title, subtitle + `<br><span style="color:#ffdd44;font-size:16px;margin-top:8px;display:inline-block">${scoreInfo}</span>`);
     setTimeout(() => {
       this._hideRoundOverlay();
-      this._resetRound();
+      this._resetRound(resetOptions);
       this._roundResetPending = false;
     }, delayMs);
   }
 
   _resetRound(options = {}) {
-    const { rebuildBots = false, toSpectator = false, resetScore = false } = options;
+    const { rebuildBots = false, toSpectator = false, resetScore = false, resetTeamSize = false, advanceRound = false } = options;
     this.weapon.cleanup(this.renderer.scene);
     this.combat.recentExplosions.length = 0;
     this._respawnTimers.clear();
     this._capturedBotCount = 0;
     this.cloud.reset(this.bots);
+
+    if (advanceRound) {
+      this._currentTeamSize = Math.min(10, this._getCurrentTeamSize() + 1);
+    } else if (resetTeamSize || rebuildBots || toSpectator) {
+      this._currentTeamSize = this._getInitialTeamSize();
+    }
+
     if (resetScore) {
       this.scoring.resetSession();
     } else {
       this.scoring.resetRound(true);
     }
+    this._resetCloudCatchSummary();
 
     if (rebuildBots || this.bots.length !== this._getDesiredBotCount()) {
       this._rebuildBotRoster();
@@ -1115,8 +1084,6 @@ export class Game {
         this._doRespawn(bot);
       }
     }
-
-    this._assignFreshObjectiveSet('roundReset');
 
     if (toSpectator) {
       this.introFlow.resetToSpectator();

@@ -9,6 +9,9 @@ import { randRange, dist } from '../utils/math.js';
 
 const _tmpDir = new THREE.Vector3();
 const _separationDir = new THREE.Vector3();
+const _desiredAttackPoint = new THREE.Vector3();
+const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
+const _botAimDirection = new THREE.Vector3();
 
 function isAttackableTarget(bot, entity) {
   return !!entity
@@ -233,22 +236,21 @@ export class Bot extends Fairy {
       return;
     }
     const cloud = gameState?.cloud ?? null;
-    const desiredAttackPoint = new THREE.Vector3();
     
     // Position to push the target TOWARD the cloud
     if (cloud && cloud.isActive()) {
       // Get between target and away-from-cloud direction
-      desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
-      if (desiredAttackPoint.lengthSq() > 0.0001) {
-        desiredAttackPoint.normalize().multiplyScalar(8).add(this.targetEntity.position);
+      _desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
+      if (_desiredAttackPoint.lengthSq() > 0.0001) {
+        _desiredAttackPoint.normalize().multiplyScalar(8).add(this.targetEntity.position);
       } else {
-        desiredAttackPoint.copy(this.targetEntity.position);
+        _desiredAttackPoint.copy(this.targetEntity.position);
       }
     } else {
-      desiredAttackPoint.copy(this.targetEntity.position);
+      _desiredAttackPoint.copy(this.targetEntity.position);
     }
 
-    const toTarget = _tmpDir.subVectors(desiredAttackPoint, this.position);
+    const toTarget = _tmpDir.subVectors(_desiredAttackPoint, this.position);
     const distance = toTarget.length();
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
@@ -335,9 +337,9 @@ export class Bot extends Fairy {
 
   getAimDirection(targets) {
     if (!isAttackableTarget(this, this.targetEntity)) {
-      return new THREE.Vector3(0, -0.2, -1).normalize();
+      return _defaultAimDirection;
     }
-    const dir = new THREE.Vector3().subVectors(this.targetEntity.position, this.position).normalize();
+    const dir = _botAimDirection.subVectors(this.targetEntity.position, this.position).normalize();
 
     // add inaccuracy based on difficulty
     const inaccuracy = this.difficulty === 'easy' ? 0.52 : this.difficulty === 'medium' ? 0.32 : 0.18;
