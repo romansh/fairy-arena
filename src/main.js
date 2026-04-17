@@ -16,21 +16,3 @@ async function bootstrap() {
 }
 
 bootstrap();
-
-// Director mode: D key shows best replay
-document.addEventListener('keydown', (e) => {
-  if (!game) return;
-
-  if (e.key === 'd' || e.key === 'D') {
-    if (!game.replayCamera.isActive && game.player && !game.player.isDead) {
-      // fake wow event at player position
-      game.replayCamera.start(game.player.position.clone(), 3000);
-      game.replayOverlay.show('DIRECTOR MODE');
-      setTimeout(() => game.replayOverlay.hide(), 3000);
-    }
-  }
-  // ESC handled by Game.pauseMenu
-  if (e.key === 'Escape') {
-    return;
-  }
-});

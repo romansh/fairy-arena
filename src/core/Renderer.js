@@ -95,6 +95,11 @@ export class Renderer {
     this._tmpCenter = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
+    this._freeSpectator = {
+      position: new THREE.Vector3(0, 12, 20),
+      yaw: Math.PI,
+      pitch: -0.18,
+    };
     this._shakeOffset = new THREE.Vector3();
     this._flyIn = { active: false, progress: 0, duration: 1.2, startOffset: new THREE.Vector3(8, 5, 12) };
 
@@ -110,7 +115,64 @@ export class Renderer {
   }
 
   setCameraMode(mode) {
+    if (mode === 'spectator-free' && this._cameraMode !== 'spectator-free') {
+      this._syncFreeSpectatorFromCamera();
+    }
     this._cameraMode = mode;
+  }
+
+  _syncFreeSpectatorFromCamera() {
+    this._freeSpectator.position.copy(this.camera.position);
+    this.camera.getWorldDirection(this._tmpForward);
+    this._freeSpectator.yaw = Math.atan2(this._tmpForward.x, this._tmpForward.z);
+    this._freeSpectator.pitch = Math.asin(THREE.MathUtils.clamp(this._tmpForward.y, -0.98, 0.98));
+  }
+
+  updateFreeSpectator(dt, controls = {}) {
+    if (this._cameraMode !== 'spectator-free') return;
+
+    const {
+      yawDelta = 0,
+      pitchDelta = 0,
+      forward = 0,
+      strafe = 0,
+      rise = 0,
+      boost = false,
+    } = controls;
+
+    this._freeSpectator.yaw -= yawDelta;
+    this._freeSpectator.pitch = THREE.MathUtils.clamp(this._freeSpectator.pitch - pitchDelta, -1.3, 1.3);
+
+    const cosPitch = Math.cos(this._freeSpectator.pitch);
+    this._tmpForward.set(
+      Math.sin(this._freeSpectator.yaw) * cosPitch,
+      Math.sin(this._freeSpectator.pitch),
+      Math.cos(this._freeSpectator.yaw) * cosPitch,
+    ).normalize();
+    this._tmpSide.crossVectors(this._tmpUp, this._tmpForward).normalize();
+    this._tmpDesired.set(0, 0, 0)
+      .addScaledVector(this._tmpForward, forward)
+      .addScaledVector(this._tmpSide, strafe)
+      .addScaledVector(this._tmpUp, rise);
+
+    if (this._tmpDesired.lengthSq() > 1) {
+      this._tmpDesired.normalize();
+    }
+
+    const moveSpeed = boost ? 24 : 14;
+    this._freeSpectator.position.addScaledVector(this._tmpDesired, dt * moveSpeed);
+  }
+
+  _applyFreeSpectatorPose() {
+    const cosPitch = Math.cos(this._freeSpectator.pitch);
+    this._tmpForward.set(
+      Math.sin(this._freeSpectator.yaw) * cosPitch,
+      Math.sin(this._freeSpectator.pitch),
+      Math.cos(this._freeSpectator.yaw) * cosPitch,
+    ).normalize();
+    this.camera.position.copy(this._freeSpectator.position);
+    this._cameraTarget.copy(this._freeSpectator.position).addScaledVector(this._tmpForward, 8);
+    this.camera.lookAt(this._cameraTarget);
   }
 
   setShake(offset) {
@@ -157,6 +219,8 @@ export class Renderer {
         this._cameraTarget.lerp(this._tmpCenter, dt * 3);
       }
       this.camera.lookAt(this._cameraTarget);
+    } else if (this._cameraMode === 'spectator-free') {
+      this._applyFreeSpectatorPose();
     } else if (this._cameraMode === 'follow' && target) {
       // Dynamic FOV based on speed for extreme game feel
       const speed = target.velocity.length();

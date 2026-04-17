@@ -93,6 +93,7 @@ describe('Game cloud warning', () => {
   it('plays the cloud capture sound when a bot fairy is captured too', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn() };
     game.player = {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
@@ -106,7 +107,27 @@ describe('Game cloud warning', () => {
     game._registerCloudCapture(7);
 
     expect(game.audio.playAtDistance).toHaveBeenCalledWith('capture', 0.72, 5, 34);
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith('Enemy got caught by the cloud', '#4ee46f');
     expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledWith(7);
+  });
+
+  it('uses the teammate color and wording when the cloud catches an ally bot', () => {
+    const game = Object.create(Game.prototype);
+    game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn() };
+    game.player = {
+      isDead: false,
+      position: new THREE.Vector3(0, 0, 0),
+    };
+    game.bots = [{ id: 3, teamId: 0, name: 'Pip', position: new THREE.Vector3(1, 0, 0), color: 0xff5f9f }];
+    game.teamCloudCaptures = { 0: 0, 1: 0 };
+    game._getCurrentTeamSize = () => 3;
+    game.scoring = { onBotCapturedByCloud: vi.fn() };
+    game._updateTeamObjectivesUI = vi.fn();
+
+    game._registerCloudCapture(3);
+
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith('Pip was caught by the cloud', '#ff5f9f');
   });
 
   it('does not warn for distant tail segments across the arena', () => {

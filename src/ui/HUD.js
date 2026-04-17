@@ -263,8 +263,8 @@ export class HUD {
     }
   }
 
-  /** Prominent center-screen alert for cloud captures (item 4) */
-  showCaptureAlert(message) {
+  /** Soft center-screen alert for notable arena events */
+  showCaptureAlert(message, color = '#dbe9ff') {
     if (!this._captureAlertContainer) {
       const c = document.createElement('div');
       c.style.cssText = 'position:absolute;top:28%;left:50%;transform:translateX(-50%);pointer-events:none;z-index:30;text-align:center';
@@ -272,10 +272,18 @@ export class HUD {
       this._captureAlertContainer = c;
     }
     const el = document.createElement('div');
+    const glowColor = `${color}55`;
     el.style.cssText = [
-      'color:#ff6666', 'font-size:28px', 'font-weight:900',
-      'text-shadow:0 0 16px rgba(255,60,60,0.6),0 2px 6px rgba(0,0,0,0.8)',
-      'letter-spacing:1px', 'white-space:nowrap',
+      `color:${color}`,
+      'font-size:24px',
+      'font-weight:800',
+      `text-shadow:0 0 16px ${glowColor},0 2px 6px rgba(0,0,0,0.65)`,
+      'letter-spacing:0.6px',
+      'white-space:nowrap',
+      'padding:10px 16px',
+      'border-radius:999px',
+      'background:rgba(8,12,20,0.32)',
+      `border:1px solid ${glowColor}`,
       'animation:capturePop 2s ease-out forwards',
     ].join(';');
     el.textContent = message;

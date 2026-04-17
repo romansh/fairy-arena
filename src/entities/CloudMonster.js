@@ -20,6 +20,7 @@ const _segmentBEnd = new THREE.Vector3();
 const _segmentDirA = new THREE.Vector3();
 const _segmentDirB = new THREE.Vector3();
 const _segmentBetween = new THREE.Vector3();
+const _projectedDangerPosition = new THREE.Vector3();
 
 // --- Volumetric cloud puff mesh (fluffy cumulus look) ---
 function createCloudPuffMesh(radius, isHead = false) {
@@ -213,6 +214,13 @@ export class CloudMonster {
     return best;
   }
 
+  _getProjectedDangerPosition(entity, dt) {
+    if (!entity?.velocity) return null;
+    const projectedDistanceSq = entity.velocity.lengthSq() * dt * dt;
+    if (projectedDistanceSq < 0.0036) return null;
+    return _projectedDangerPosition.copy(entity.position).addScaledVector(entity.velocity, dt);
+  }
+
   _pullEntityTowardDanger(entity, dt, captureScale = 1) {
     if (!entity?.velocity || entity.isDead || entity.gameState !== 'active') return;
 
@@ -384,13 +392,14 @@ export class CloudMonster {
     const capturedBotNames = [];
     const capturedBotIds = [];
     for (const entity of candidates) {
+      const projectedPosition = this._getProjectedDangerPosition(entity, dt);
       if (entity === player) {
-        if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition)) {
+        if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition, projectedPosition)) {
           consumedPlayer = true;
         }
         continue;
       }
-      if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition)) {
+      if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition, projectedPosition)) {
         capturedBotNames.push(entity.name || `Bot ${entity.id}`);
         capturedBotIds.push(entity.id);
         this.captureBot(entity);
@@ -495,12 +504,13 @@ export class CloudMonster {
     this.mesh.rotation.set(0, 0, 0);
   }
 
-  _touchesDanger(position, radius, captureScale = 1, previousPosition = null) {
+  _touchesDanger(position, radius, captureScale = 1, previousPosition = null, projectedPosition = null) {
     const headRadius = this._headCaptureRadius * captureScale + radius;
     const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);
     if (headDist <= headRadius) return true;
     if (this._distanceToSegmentWeighted(position, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
     if (previousPosition && this._distanceBetweenSegmentsWeighted(previousPosition, position, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
+    if (projectedPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
 
     for (const node of this.tail) {
       const tailRadius = Math.max(this._tailCaptureRadius * captureScale, this.segmentRadius * 0.72) + radius;
@@ -508,6 +518,7 @@ export class CloudMonster {
       if (tailDist <= tailRadius) return true;
       if (node.previousSegmentPosition && this._distanceToSegmentWeighted(position, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
       if (previousPosition && node.previousSegmentPosition && this._distanceBetweenSegmentsWeighted(previousPosition, position, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
+      if (projectedPosition && node.previousSegmentPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
     }
     return false;
   }

@@ -24,7 +24,7 @@ export class PauseMenu {
       '<div style="color:#f4fbff;font-size:42px;font-weight:900;letter-spacing:3px;margin-bottom:28px">PAUSED</div>',
       '<button id="pause-resume" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#44aaff,#6644ff);color:#fff;cursor:pointer;transition:transform 0.1s">RESUME</button>',
       '<button id="pause-restart" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#ff6644,#ff4488);color:#fff;cursor:pointer;transition:transform 0.1s">RESTART</button>',
-      '<button id="pause-exit" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#667788,#334455);color:#fff;cursor:pointer;transition:transform 0.1s">EXIT TO SPECTATOR</button>',
+      '<button id="pause-exit" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#3bd6b0,#1578c9);color:#fff;cursor:pointer;transition:transform 0.1s">FREE-FLY SPECTATOR</button>',
       '<button id="pause-reset-record" style="display:block;width:220px;margin:0 auto;padding:12px 0;font-size:16px;font-weight:800;border:none;border-radius:10px;background:linear-gradient(135deg,#4d5f6f,#21303d);color:#fff;cursor:pointer;transition:transform 0.1s">RESET RECORD</button>',
       '</div>',
     ].join('');
@@ -44,7 +44,7 @@ export class PauseMenu {
     overlay.querySelector('#pause-exit').addEventListener('click', (e) => {
       e.stopPropagation();
       if (this._onExit) this._onExit();
-      this.resume();
+      this.close({ invokeResume: false });
     });
     overlay.querySelector('#pause-reset-record').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -54,9 +54,16 @@ export class PauseMenu {
 
   get isPaused() { return this._paused; }
 
+  close({ invokeResume = false } = {}) {
+    if (!this._paused) return;
+    this._paused = false;
+    this._overlay.style.display = 'none';
+    if (invokeResume && this._onResume) this._onResume();
+  }
+
   toggle(onResume, onRestart, onExit, onResetRecord) {
     if (this._paused) {
-      this.resume();
+      this.close({ invokeResume: true });
     } else {
       this.pause(onResume, onRestart, onExit, onResetRecord);
     }
@@ -74,9 +81,6 @@ export class PauseMenu {
   }
 
   resume() {
-    if (!this._paused) return;
-    this._paused = false;
-    this._overlay.style.display = 'none';
-    if (this._onResume) this._onResume();
+    this.close({ invokeResume: true });
   }
 }

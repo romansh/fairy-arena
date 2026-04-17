@@ -183,6 +183,10 @@ export class Game {
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
     this._runtimeTuningReloadPromise = null;
     this._currentTeamSize = this._getInitialTeamSize();
+    this._freeSpectatorState = {
+      active: false,
+      savedPlayerState: null,
+    };
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -195,6 +199,9 @@ export class Game {
     this._update = this._update.bind(this);
 
     this._openPauseMenu = this._openPauseMenu.bind(this);
+    this._enterFreeSpectatorMode = this._enterFreeSpectatorMode.bind(this);
+    this._restorePlayerFromFreeSpectator = this._restorePlayerFromFreeSpectator.bind(this);
+    this._updateFreeSpectator = this._updateFreeSpectator.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
 
     // Esc → pause menu (item 24)
@@ -208,9 +215,13 @@ export class Game {
   }
 
   _openPauseMenu({ toggle = false } = {}) {
-    const onResume = () => { /* resume — game loop continues automatically */ };
+    const onResume = () => {
+      if (this._freeSpectatorState.active) {
+        this._restorePlayerFromFreeSpectator();
+      }
+    };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
-    const onExit = () => { this._resetRound({ rebuildBots: true, toSpectator: true, resetScore: true, resetTeamSize: true }); };
+    const onExit = () => { this._enterFreeSpectatorMode(); };
     const onResetRecord = () => {
       if (!window.confirm('Reset the saved best score?')) return;
       this.scoring.clearRecords();
@@ -233,6 +244,63 @@ export class Game {
     if (this.tuningPanel?._isOpen) return;
     if (!this._running || this._roundResetPending) return;
     this._openPauseMenu();
+  }
+
+  _enterFreeSpectatorMode() {
+    if (!this.player || this._freeSpectatorState.active) return;
+
+    this._freeSpectatorState.active = true;
+    this._freeSpectatorState.savedPlayerState = {
+      position: this.player.position.clone(),
+      velocity: this.player.velocity.clone(),
+      facingYaw: this.player.facingYaw,
+      lookPitch: this.player.lookPitch,
+      isDead: this.player.isDead,
+      gameState: this.player.gameState,
+      meshVisible: this.player.mesh?.visible ?? false,
+    };
+
+    this.player.gameState = 'inactive';
+    this.player.intentToFire = false;
+    this.player.velocity.set(0, 0, 0);
+    if (this.player.mesh) this.player.mesh.visible = false;
+    this.renderer.setCameraMode('spectator-free');
+  }
+
+  _restorePlayerFromFreeSpectator() {
+    if (!this._freeSpectatorState.active || !this.player || !this._freeSpectatorState.savedPlayerState) return;
+
+    const saved = this._freeSpectatorState.savedPlayerState;
+    this.player.position.copy(saved.position);
+    this.player.velocity.copy(saved.velocity);
+    this.player.facingYaw = saved.facingYaw;
+    this.player.lookPitch = saved.lookPitch;
+    this.player.isDead = saved.isDead;
+    this.player.gameState = saved.gameState;
+    if (this.player.mesh) this.player.mesh.visible = saved.meshVisible;
+
+    this._freeSpectatorState.active = false;
+    this._freeSpectatorState.savedPlayerState = null;
+    this.renderer.setCameraMode('follow');
+  }
+
+  _updateFreeSpectator(dt) {
+    if (!this._freeSpectatorState.active) return;
+
+    const lookDelta = this.input.consumeLookDelta();
+    const forward = (this.input.isKeyPressed('KeyW') ? 1 : 0) - (this.input.isKeyPressed('KeyS') ? 1 : 0);
+    const strafe = (this.input.isKeyPressed('KeyD') ? 1 : 0) - (this.input.isKeyPressed('KeyA') ? 1 : 0);
+    const rise = (this.input.isKeyPressed('Space') ? 1 : 0) - ((this.input.isKeyPressed('ShiftLeft') || this.input.isKeyPressed('ControlLeft')) ? 1 : 0);
+    const boost = this.input.isKeyPressed('ShiftLeft');
+
+    this.renderer.updateFreeSpectator(dt, {
+      yawDelta: lookDelta.x * this._lookSensitivity,
+      pitchDelta: lookDelta.y * this._lookSensitivity,
+      forward,
+      strafe,
+      rise,
+      boost,
+    });
   }
 
   start() {
@@ -332,6 +400,12 @@ export class Game {
     );
   }
 
+  _shouldPlayStallWarning(now = performance.now()) {
+    if (!this.player || this.player.isDead || !this.player.isStalling) return false;
+    if (this._stallBeepCooldown > 0) return false;
+    return now - (this.player._lastStaticCollisionTime ?? -Infinity) >= 650;
+  }
+
   _getActiveBotCount() {
     let count = 0;
     for (const bot of this.bots) {
@@ -377,6 +451,16 @@ export class Game {
     return '#ffd978';
   }
 
+  _showCloudCaptureAlert(bot) {
+    if (!bot || !this.hud) return;
+    const isPlayerTeam = bot.teamId === 0;
+    const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
+    const message = isPlayerTeam
+      ? `${label} was caught by the cloud`
+      : `${label} got caught by the cloud`;
+    this.hud.showCaptureAlert(message, this._getTeamColorHex(bot));
+  }
+
   _applyPlayerHitScore(target, worldPos = null) {
     if (!target || target.type !== 'bot') return 0;
     const delta = this.scoring.onPlayerHitBot(target, 0);
@@ -418,6 +502,7 @@ export class Game {
     } else {
       this.audio.play('capture', 0.45);
     }
+    this._showCloudCaptureAlert(bot);
     this.scoring.onBotCapturedByCloud(botId);
     this._updateTeamObjectivesUI();
   }
@@ -529,12 +614,12 @@ export class Game {
     this.introFlow.update(rawDt, this.input);
 
     // scoring timer
-    if (this.introFlow.isPlaying() && this.player && !this.player.isDead) {
+    if (this.introFlow.isPlaying() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
     }
 
     // handle player spawn on first click
-    if (this.introFlow.isPlaying() && this.player.isDead && !this._respawnTimers.has(this.player.id)) {
+    if (this.introFlow.isPlaying() && this.player.isDead && !this._respawnTimers.has(this.player.id) && !this._freeSpectatorState.active) {
       this._spawnPlayer();
     }
 
@@ -544,12 +629,18 @@ export class Game {
     }
 
     // handle player input
-    if (this.introFlow.isPlaying() && !this.player.isDead && !this.player.isFrozen) {
+    if (this.introFlow.isPlaying() && !this.player.isDead && !this.player.isFrozen && !this._freeSpectatorState.active) {
       this._handlePlayerInput(dt);
     }
 
+    if (this._freeSpectatorState.active) {
+      this._updateFreeSpectator(rawDt);
+    }
+
     // update camera mode
-    if (this.introFlow.shouldSpectate()) {
+    if (this._freeSpectatorState.active) {
+      this.renderer.setCameraMode('spectator-free');
+    } else if (this.introFlow.shouldSpectate()) {
       this.renderer.setCameraMode('spectator');
     } else if (!this.replayCamera.isActive) {
       this.renderer.setCameraMode('follow');
@@ -584,7 +675,7 @@ export class Game {
 
     // momentum weapons
     t0 = performance.now();
-    if (!this.player.isDead) {
+    if (!this.player.isDead && !this._freeSpectatorState.active) {
       this.player.intentToFire = this.input.wasClicked;
     }
     const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, this.renderer.camera);
@@ -702,7 +793,7 @@ export class Game {
 
     // stall warning for player
     this._stallBeepCooldown -= dt * 1000;
-    if (this.player && !this.player.isDead && this.player.isStalling && this._stallBeepCooldown <= 0) {
+    if (this._shouldPlayStallWarning()) {
       this.audio.play('stall', 0.3);
       this._stallBeepCooldown = 800;
     }
@@ -775,7 +866,7 @@ export class Game {
     this.screenEffects.update();
 
     // update HUD
-    if (this.introFlow.isPlaying()) {
+    if (this.introFlow.isPlaying() && !this._freeSpectatorState.active) {
       this.hud.show();
       this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
     } else {

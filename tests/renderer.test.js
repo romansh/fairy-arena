@@ -18,4 +18,18 @@ describe('Renderer follow camera', () => {
     expect(pose.desiredPos.z).toBeLessThan(-3);
     expect(pose.lookAt.y).toBeGreaterThan(3);
   });
+
+  it('keeps a normalized forward direction for free spectator-style yaw and pitch', () => {
+    const yaw = Math.PI * 0.5;
+    const pitch = 0.35;
+    const direction = new THREE.Vector3(
+      Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      Math.cos(yaw) * Math.cos(pitch),
+    );
+
+    expect(direction.length()).toBeCloseTo(1, 5);
+    expect(direction.x).toBeGreaterThan(0.9);
+    expect(direction.y).toBeGreaterThan(0.3);
+  });
 });

@@ -216,4 +216,24 @@ describe('CloudMonster targeting', () => {
 
     expect(cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1, fairy.previousPosition)).toBe(true);
   });
+
+  it('captures a fairy that will cross the cloud sideways on the knockback trajectory this frame', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+    cloud._previousPosition.copy(cloud.position);
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+
+    const fairy = new Fairy();
+    fairy.position.set(-2.55, 10, 0);
+    fairy.previousPosition = fairy.position.clone();
+    fairy.velocity.set(18, 0, 0);
+
+    const projectedPosition = fairy.position.clone().addScaledVector(fairy.velocity, 0.16);
+
+    expect(
+      cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1, fairy.previousPosition, projectedPosition),
+    ).toBe(true);
+  });
 });

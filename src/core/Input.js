@@ -16,6 +16,7 @@ export class Input {
     this._anyClickEver = false;
     this._interactionCallbacks = [];
     this._pointerLockCallbacks = [];
+    this._keysPressed = new Set();
 
     // Touch state
     this._isTouchDevice = false;
@@ -32,6 +33,8 @@ export class Input {
     this._onTouchStart = this._onTouchStart.bind(this);
     this._onTouchMove = this._onTouchMove.bind(this);
     this._onTouchEnd = this._onTouchEnd.bind(this);
+    this._onKeyDown = this._onKeyDown.bind(this);
+    this._onKeyUp = this._onKeyUp.bind(this);
 
     canvas.addEventListener('mousedown', this._onDown);
     canvas.addEventListener('mouseup', this._onUp);
@@ -42,6 +45,16 @@ export class Input {
     canvas.addEventListener('touchend', this._onTouchEnd);
     canvas.addEventListener('touchcancel', this._onTouchEnd);
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+  }
+
+  _onKeyDown(e) {
+    this._keysPressed.add(e.code);
+  }
+
+  _onKeyUp(e) {
+    this._keysPressed.delete(e.code);
   }
 
   _onDown(e) {
@@ -159,6 +172,10 @@ export class Input {
   get isTouchDevice() { return this._isTouchDevice; }
   get mouseNDC() { return { x: this._ndcX, y: this._ndcY }; }
 
+  isKeyPressed(code) {
+    return this._keysPressed.has(code);
+  }
+
   getHoldDuration() {
     return this._pressed ? performance.now() - this._pressTime : 0;
   }
@@ -206,5 +223,7 @@ export class Input {
     this._canvas.removeEventListener('touchend', this._onTouchEnd);
     this._canvas.removeEventListener('touchcancel', this._onTouchEnd);
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
+    window.removeEventListener('keydown', this._onKeyDown);
+    window.removeEventListener('keyup', this._onKeyUp);
   }
 }
