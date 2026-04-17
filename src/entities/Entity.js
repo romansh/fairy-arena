@@ -25,6 +25,9 @@ export class Entity {
     this.gameState = 'active'; // 'active', 'stunned', 'tethered'
     this.knockbackTimer = 0;
     this.freezeTimer = 0; // freeze (stun) on hit
+    this.recoilRedirectTimer = 0;
+    this.recoilRedirectStrength = 0;
+    this.recoilShotDirection = new THREE.Vector3();
     this.leader = null;
     this.tail = [];
     this.colorPulseTime = 0;
@@ -64,6 +67,14 @@ export class Entity {
     if (this.knockbackTimer > 0) {
       this.knockbackTimer -= dt;
     }
+    if (this.recoilRedirectTimer > 0) {
+      this.recoilRedirectTimer -= dt;
+      if (this.recoilRedirectTimer <= 0) {
+        this.recoilRedirectTimer = 0;
+        this.recoilRedirectStrength = 0;
+        this.recoilShotDirection.set(0, 0, 0);
+      }
+    }
     if (this.freezeTimer > 0) {
       this.freezeTimer -= dt;
       this.velocity.set(0, 0, 0);
@@ -97,6 +108,9 @@ export class Entity {
     this.gameState = 'active';
     this.freezeTimer = 0;
     this.knockbackTimer = 0;
+    this.recoilRedirectTimer = 0;
+    this.recoilRedirectStrength = 0;
+    this.recoilShotDirection.set(0, 0, 0);
     this.leader = null;
     this.tail = [];
     this._deathProcessed = false;

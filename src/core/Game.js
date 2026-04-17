@@ -25,12 +25,13 @@ import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import {
-  TEAM_COLORS, COLOR_PLAYER, THRUST_FORCE,
-  RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED
+  TEAM_COLORS, THRUST_FORCE,
+  RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
+import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -228,7 +229,6 @@ export class Game {
       this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
       this.hud.showKillFeed('Arena', 'Best score reset');
     };
-
     if (toggle) {
       this.pauseMenu.toggle(onResume, onRestart, onExit, onResetRecord);
       return;
@@ -309,7 +309,7 @@ export class Game {
     this.arena.setRuntimeTuning(this.runtimeTuning);
 
     // player created but not spawned until first click
-    this.player = new Fairy(COLOR_PLAYER);
+    this.player = new Fairy(TEAM_COLORS[0]);
     this.player.type = 'player';
     this.player.useVelocityFacing = false;
     this.player.position.set(0, -100, 0); // off-screen initially
@@ -451,6 +451,21 @@ export class Game {
     return '#ffd978';
   }
 
+  _applyTeamColors() {
+    if (this.player) {
+      this.player.color = TEAM_COLORS[0];
+      if (this.player.mesh) recolorFairyMesh(this.player.mesh, TEAM_COLORS[0]);
+    }
+
+    for (const bot of this.bots) {
+      if (TEAM_COLORS[bot.teamId] == null) continue;
+      bot.color = TEAM_COLORS[bot.teamId];
+      if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
+    }
+
+    this._updateTeamObjectivesUI();
+  }
+
   _showCloudCaptureAlert(bot) {
     if (!bot || !this.hud) return;
     const isPlayerTeam = bot.teamId === 0;
@@ -536,6 +551,7 @@ export class Game {
       const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== this.player), [], this.arena);
       bot.respawn(spawnPos); // Initial spawn
     }
+    this._applyTeamColors();
     this._syncObjectiveFlags();
   }
 

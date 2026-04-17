@@ -145,14 +145,14 @@ export class PerfMonitor {
       .join('\n');
 
     const placementLines = this._metrics.playerY != null ? [
-      `player y ${this._metrics.playerY} | floor ${this._metrics.floorY} | ground ${this._metrics.groundY}`,
-      `mesh off ${this._metrics.meshOffsetY} | bbox min ${this._metrics.meshMinY} | sink ${this._metrics.sinkDelta}`,
+      `player y ${this._metrics.playerY}  floor ${this._metrics.floorY}  ground ${this._metrics.groundY}`,
+      `mesh off ${this._metrics.meshOffsetY}  bbox min ${this._metrics.meshMinY}  sink ${this._metrics.sinkDelta}`,
     ] : [];
 
     return [
-      `FPS ${fps.toFixed(1)} | frame ${frameMs.toFixed(1)}ms`,
-      `rockets ${this._metrics.rockets ?? 0} | particles ${this._metrics.particles ?? 0}`,
-      `fires ${this._events.rocketFires ?? 0} | explosions ${this._events.explosions ?? 0}`,
+      `FPS ${fps.toFixed(1)}  frame ${frameMs.toFixed(1)}ms`,
+      `rockets ${this._metrics.rockets ?? 0}  particles ${this._metrics.particles ?? 0}`,
+      `fires ${this._events.rocketFires ?? 0}  explosions ${this._events.explosions ?? 0}`,
       `slow frames ${this._slowFrames.length}`,
       ...placementLines,
       sections,

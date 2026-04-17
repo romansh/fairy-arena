@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, ARENA_GROUND_Y, COLOR_PLAYER, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
+import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, ARENA_GROUND_Y, ARENA_HEIGHT, COLOR_PLAYER, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
 import { createModelInstance } from '../assets/ModelLibrary.js';
 
 const _shared = {};
@@ -13,7 +13,7 @@ function getSharedGeo(key, factory) {
 export function createFairyMesh(color = COLOR_PLAYER) {
   const loaded = createModelInstance('fairy');
   if (loaded) {
-    applyFairyColor(loaded, color);
+    recolorFairyMesh(loaded, color);
     return loaded;
   }
 
@@ -257,6 +257,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.launcher = launcher;
   group.userData.launcherBarrel = barrel;
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
+  group.userData.ceilingClearanceY = 1.9;
+  group.userData.domeCollisionRadius = 1.02;
 
   return group;
 }
@@ -409,18 +411,44 @@ export function createFlowerMesh(type, height = 1.8) {
 
 export function createDomeMesh(radius, detail) {
   const group = new THREE.Group();
+  const roofTransitionY = ARENA_HEIGHT - 0.5;
+  const roofApexY = ARENA_HEIGHT;
+  const roofTransitionRadius = radius - 0.5;
+  const visualRoofStartY = ARENA_HEIGHT - 3.0;
+  const roofCenterY = (
+    roofApexY
+    + roofTransitionY
+    - (roofTransitionRadius * roofTransitionRadius) / (roofApexY - roofTransitionY)
+  ) / 2;
+  const roofProfileRadius = roofApexY - roofCenterY;
+  const roofCenter = new THREE.Vector3(0, roofCenterY, 0);
+  const getRoofRadiusAtHeight = (y) => Math.sqrt(
+    Math.max(0, roofProfileRadius * roofProfileRadius - (y - roofCenterY) * (y - roofCenterY))
+  );
+  const getVisualRadiusAtHeight = (y) => {
+    if (y <= roofTransitionY) {
+      return wallRadius;
+    }
+    return Math.min(wallRadius, getRoofRadiusAtHeight(y));
+  };
 
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x8899a6, roughness: 0.5, metalness: 0.35, flatShading: true, emissive: 0x334455, emissiveIntensity: 0.08 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc8f2ff,
-    emissive: 0x224466,
-    emissiveIntensity: 0.2,
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x7f93a6,
+    roughness: 0.72,
+    metalness: 0.28,
+    emissive: 0x1c2733,
+    emissiveIntensity: 0.22,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x1a2330,
+    emissive: 0x0c1620,
+    emissiveIntensity: 0.16,
     transparent: true,
-    opacity: 0.18,
-    roughness: 0.05,
-    metalness: 0.15,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
+    opacity: 0.26,
+    roughness: 0.18,
+    metalness: 0.08,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -451,11 +479,11 @@ export function createDomeMesh(radius, detail) {
   });
   const hexGlassGeo = getSharedGeo('domeHexGlass', () => {
     const shape = new THREE.Shape();
-    const radius = 0.82; // slightly larger than inner 0.78 to overlap frame
+    const glassRadius = 0.82;
     for (let i = 0; i < 6; i++) {
       const angle = Math.PI / 6 + (i / 6) * Math.PI * 2;
-      const x = Math.cos(angle) * radius;
-      const y = Math.sin(angle) * radius;
+      const x = Math.cos(angle) * glassRadius;
+      const y = Math.sin(angle) * glassRadius;
       if (i === 0) shape.moveTo(x, y);
       else shape.lineTo(x, y);
     }
@@ -466,74 +494,60 @@ export function createDomeMesh(radius, detail) {
     const cell = new THREE.Group();
     const frame = new THREE.Mesh(hexRingGeo, frameMat);
     frame.scale.setScalar(scale);
+    frame.renderOrder = 1;
     cell.add(frame);
     const pane = new THREE.Mesh(hexGlassGeo, glassMat);
     pane.position.z = 0.01;
     pane.scale.setScalar(scale);
+    pane.renderOrder = 0;
     cell.add(pane);
     cell.position.copy(position);
     cell.lookAt(position.clone().add(normal));
     return cell;
   };
 
-  const wallRows = 4;
-  const wallCols = 18;
-  const wallRadius = radius - 0.55;
-  const wallStepY = 2.25;
+  const wallBottomY = visualRoofStartY - 0.65;
+  const wallTopY = visualRoofStartY - 0.12;
+  const wallRows = Math.max(1, Math.round((wallTopY - wallBottomY) / 1.4) + 1);
+  const wallCols = 22;
+  const wallRadius = radius - 0.12;
+  const wallStepY = wallRows > 1 ? (wallTopY - wallBottomY) / (wallRows - 1) : 0;
   for (let row = 0; row < wallRows; row++) {
-    const y = 2.0 + row * wallStepY;
+    const y = wallBottomY + row * wallStepY;
     const offset = (row % 2) * (Math.PI / wallCols);
     for (let col = 0; col < wallCols; col++) {
       const angle = (col / wallCols) * Math.PI * 2 + offset;
       const pos = new THREE.Vector3(Math.cos(angle) * wallRadius, y, Math.sin(angle) * wallRadius);
       const normal = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
-      const cell = placeHexCell(pos, normal, 1.08);
-      group.add(cell);
+      group.add(placeHexCell(pos, normal, 1.12));
     }
   }
 
-  const roofCenter = new THREE.Vector3(0, 10, 0);
+  const roofDepth = roofApexY - visualRoofStartY;
   const roofRings = [
-    { y: 10.8, count: 18, scale: 1.0 },
-    { y: 12.5, count: 18, scale: 0.92 },
-    { y: 14.0, count: 12, scale: 0.84 },
-    { y: 15.4, count: 12, scale: 0.74 },
-    { y: 16.7, count: 6, scale: 0.62 },
+    { y: visualRoofStartY + roofDepth * 0.05, count: 26, scale: 1.16, angleOffset: 0.0 },
+    { y: visualRoofStartY + roofDepth * 0.16, count: 22, scale: 1.02, angleOffset: Math.PI / 22 },
+    { y: visualRoofStartY + roofDepth * 0.3, count: 18, scale: 0.9, angleOffset: Math.PI / 18 },
+    { y: visualRoofStartY + roofDepth * 0.48, count: 14, scale: 0.76, angleOffset: Math.PI / 14 },
+    { y: visualRoofStartY + roofDepth * 0.66, count: 10, scale: 0.62, angleOffset: Math.PI / 10 },
+    { y: visualRoofStartY + roofDepth * 0.82, count: 8, scale: 0.48, angleOffset: Math.PI / 8 },
+    { y: visualRoofStartY + roofDepth * 0.93, count: 6, scale: 0.36, angleOffset: Math.PI / 12 },
   ];
   for (const ring of roofRings) {
-    const ringRadius = Math.sqrt(Math.max(0, (radius - 1.8) ** 2 - (ring.y - roofCenter.y) ** 2));
+    const ringRadius = getVisualRadiusAtHeight(ring.y);
     for (let i = 0; i < ring.count; i++) {
-      const angle = (i / ring.count) * Math.PI * 2;
+      const angle = (i / ring.count) * Math.PI * 2 + (ring.angleOffset ?? 0);
       const pos = new THREE.Vector3(Math.cos(angle) * ringRadius, ring.y, Math.sin(angle) * ringRadius);
-      const normal = pos.clone().sub(roofCenter).normalize();
-      const cell = placeHexCell(pos, normal, ring.scale);
-      group.add(cell);
+      const normal = ring.y <= roofTransitionY
+        ? new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle))
+        : pos.clone().sub(roofCenter).normalize();
+      group.add(placeHexCell(pos, normal, ring.scale));
     }
   }
 
-  const apex = placeHexCell(new THREE.Vector3(0, 18.0, 0), new THREE.Vector3(0, 1, 0), 0.72);
-  apex.rotation.x = -Math.PI / 2;
-  group.add(apex);
-
-  // Add an inner unbroken glass shell to guarantee no gaps are naked
-  const innerGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xb0e0f0,
-    emissive: 0x1a3344,
-    emissiveIntensity: 0.18,
-    transparent: true,
-    opacity: 0.12,
-    roughness: 0.05,
-    metalness: 0.12,
-    clearcoat: 0.8,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const innerGlassBase = new THREE.Mesh(new THREE.CylinderGeometry(wallRadius - 0.1, wallRadius - 0.1, 10.5, 24, 1, true), innerGlassMat);
-  innerGlassBase.position.y = 10.5 / 2 + 0.5;
-  group.add(innerGlassBase);
-  const innerGlassRoof = new THREE.Mesh(new THREE.SphereGeometry(radius - 1.9, 24, 12, 0, Math.PI*2, 0, Math.PI / 2), innerGlassMat);
-  innerGlassRoof.position.y = 10;
-  group.add(innerGlassRoof);
+  group.add(placeHexCell(new THREE.Vector3(0, roofApexY - 0.06, 0), new THREE.Vector3(0, -1, 0), 0.34));
+  group.add(placeHexCell(new THREE.Vector3(0.9, roofApexY - 0.14, 0), new THREE.Vector3(0, -1, 0), 0.26));
+  group.add(placeHexCell(new THREE.Vector3(-0.9, roofApexY - 0.14, 0), new THREE.Vector3(0, -1, 0), 0.26));
 
   const baseGeo = new THREE.CylinderGeometry(radius + 0.1, radius + 0.1, 1.5, 18, 1, true);
   const brickMat = new THREE.MeshStandardMaterial({ color: 0x6d5b52, roughness: 0.9, flatShading: true });
@@ -551,14 +565,6 @@ export function createDomeMesh(radius, detail) {
   baseTrim.position.y = 1.48;
   group.add(baseTrim);
 
-  const baseRing = new THREE.Mesh(
-    new THREE.TorusGeometry(radius, 0.4, 8, 32),
-    frameMat
-  );
-  baseRing.rotation.x = Math.PI / 2;
-  baseRing.position.y = 9.7;
-  group.add(baseRing);
-  
   return group;
 }
 
@@ -579,12 +585,58 @@ export function createGroundMesh(radius) {
 
   const top = new THREE.Mesh(
     new THREE.CircleGeometry(radius * 0.98, 48),
-    new THREE.MeshStandardMaterial({ color: 0x577b48, roughness: 1, flatShading: true })
+    new THREE.MeshStandardMaterial({ color: 0x638d51, roughness: 1, flatShading: true })
   );
+  top.name = 'groundTop';
   top.rotation.x = -Math.PI / 2;
   top.position.y = ARENA_GROUND_Y;
   top.receiveShadow = true;
   group.add(top);
+
+  const mossRing = new THREE.Mesh(
+    new THREE.RingGeometry(radius * 0.28, radius * 0.66, 48),
+    new THREE.MeshStandardMaterial({ color: 0x486d3e, roughness: 1, emissive: 0x162312, emissiveIntensity: 0.08, side: THREE.DoubleSide, flatShading: true })
+  );
+  mossRing.name = 'groundMossRing';
+  mossRing.rotation.x = -Math.PI / 2;
+  mossRing.position.y = ARENA_GROUND_Y + 0.005;
+  group.add(mossRing);
+
+  const stoneRing = new THREE.Mesh(
+    new THREE.RingGeometry(radius * 0.08, radius * 0.22, 24),
+    new THREE.MeshStandardMaterial({ color: 0x8d8a74, roughness: 0.96, emissive: 0x1d1b14, emissiveIntensity: 0.04, side: THREE.DoubleSide, flatShading: true })
+  );
+  stoneRing.name = 'groundStoneRing';
+  stoneRing.rotation.x = -Math.PI / 2;
+  stoneRing.position.y = ARENA_GROUND_Y + 0.01;
+  group.add(stoneRing);
+
+  const pathMat = new THREE.MeshStandardMaterial({ color: 0x7f7964, roughness: 0.98, flatShading: true });
+  for (let i = 0; i < 6; i++) {
+    const path = new THREE.Mesh(new THREE.BoxGeometry(radius * 0.16, 0.035, radius * 0.92), pathMat);
+    path.name = 'groundPathSegment';
+    path.position.y = ARENA_GROUND_Y + 0.018;
+    path.rotation.y = (i / 6) * Math.PI * 2;
+    group.add(path);
+  }
+
+  const tuftMat = new THREE.MeshStandardMaterial({ color: 0x7ea95a, roughness: 0.98, flatShading: true });
+  for (let i = 0; i < 18; i++) {
+    const tuft = new THREE.Group();
+    tuft.name = 'groundGrassTuft';
+    const angle = (i / 18) * Math.PI * 2;
+    const ringRadius = radius * (0.42 + (i % 3) * 0.11);
+    tuft.position.set(Math.cos(angle) * ringRadius, ARENA_GROUND_Y + 0.02, Math.sin(angle) * ringRadius);
+    tuft.rotation.y = angle;
+    for (let bladeIndex = 0; bladeIndex < 3; bladeIndex++) {
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.58 + bladeIndex * 0.08, 5), tuftMat);
+      blade.position.y = 0.18;
+      blade.position.x = (bladeIndex - 1) * 0.08;
+      blade.rotation.z = (bladeIndex - 1) * 0.18;
+      tuft.add(blade);
+    }
+    group.add(tuft);
+  }
 
   return group;
 }
@@ -639,31 +691,36 @@ export function createDewMesh() {
 export function createMushroomMesh() {
   const loaded = createModelInstance('mushroom');
   if (loaded) {
+    recolorMushroomMesh(loaded);
     return loaded;
   }
 
   const group = new THREE.Group();
   const stemGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.3, 6);
-  const stemMat = new THREE.MeshStandardMaterial({ color: 0xeeeecc });
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0xe5d5b8, roughness: 0.92, flatShading: true });
   const stem = new THREE.Mesh(stemGeo, stemMat);
+  stem.name = 'mushroomStem';
   stem.position.y = 0.15;
   group.add(stem);
 
   const capGeo = new THREE.SphereGeometry(0.15, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  const capMat = new THREE.MeshStandardMaterial({ color: 0xcc3322, emissive: 0x661111, emissiveIntensity: 0.1 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xb49667, emissive: 0x483621, emissiveIntensity: 0.08, roughness: 0.88, flatShading: true });
   const cap = new THREE.Mesh(capGeo, capMat);
+  cap.name = 'mushroomCap';
   cap.position.y = 0.28;
   group.add(cap);
 
   // white dots
   const dotGeo = new THREE.SphereGeometry(0.025, 4, 3);
-  const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const dotMat = new THREE.MeshBasicMaterial({ color: 0xf7efd9 });
   for (let i = 0; i < 5; i++) {
     const dot = new THREE.Mesh(dotGeo, dotMat);
     const angle = (i / 5) * Math.PI * 2;
     dot.position.set(Math.cos(angle) * 0.1, 0.32, Math.sin(angle) * 0.1);
     group.add(dot);
   }
+
+  group.userData.decorPalette = 'earthy-mushroom';
 
   return group;
 }
@@ -726,7 +783,7 @@ export function createGrassPatch() {
   return mesh;
 }
 
-function applyFairyColor(group, color) {
+export function recolorFairyMesh(group, color) {
   const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
   const torso = group.getObjectByName('fairyTorso');
   const skirt = group.getObjectByName('fairySkirt');
@@ -795,4 +852,24 @@ function applyFairyColor(group, color) {
   group.userData.glow = glow ?? null;
   group.userData.launcher = launcher ?? null;
   group.userData.launcherBarrel = launcherBarrel ?? null;
+}
+
+export function recolorMushroomMesh(group) {
+  group.userData.decorPalette = 'earthy-mushroom';
+  group.traverse((node) => {
+    if (!node?.isMesh || !node.material?.color) return;
+    const { color } = node.material;
+    const looksRedCap = color.r > color.g * 1.15 && color.r > color.b * 1.3;
+    const looksBrightSpot = color.r > 0.8 && color.g > 0.8 && color.b > 0.8;
+
+    if (looksRedCap) {
+      color.setHex(0xb49667);
+      if (node.material.emissive) node.material.emissive.setHex(0x483621);
+    } else if (looksBrightSpot) {
+      color.setHex(0xf7efd9);
+    } else {
+      color.setHex(0xe5d5b8);
+      if (node.material.emissive) node.material.emissive.setHex(0x2a2116);
+    }
+  });
 }

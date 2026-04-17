@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { WindSystem } from '../src/systems/WindSystem.js';
+import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 
 describe('WindSystem fan placement', () => {
   it('anchors floor fans to the floor surface instead of floating above it', () => {
@@ -36,5 +37,19 @@ describe('WindSystem fan placement', () => {
     expect(fairy.velocity.y).toBeGreaterThan(20);
     expect(Math.abs(fairy.velocity.x)).toBeLessThan(4);
     expect(Math.abs(fairy.velocity.z)).toBeLessThan(3);
+  });
+
+  it('keeps ceiling fans inside the dome clearance instead of spawning into the roof', () => {
+    const scene = new THREE.Group();
+    const wind = new WindSystem(scene);
+
+    wind.create(0, 12);
+
+    const ceilingFans = wind.fans.filter((fan) => !fan.isFloor);
+    expect(ceilingFans.length).toBe(12);
+    for (const fan of ceilingFans) {
+      const radialDistance = Math.hypot(fan.position.x, fan.position.z);
+      expect(radialDistance).toBeLessThanOrEqual(getArenaMaxRadiusAtHeight(fan.position.y, 3.05) + 0.01);
+    }
   });
 });

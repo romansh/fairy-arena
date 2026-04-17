@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { Game } from '../src/core/Game.js';
+import { DEFAULT_TEAM_COLORS } from '../src/constants.js';
 
 function createGameWarningHarness() {
   const game = Object.create(Game.prototype);
@@ -107,7 +108,10 @@ describe('Game cloud warning', () => {
     game._registerCloudCapture(7);
 
     expect(game.audio.playAtDistance).toHaveBeenCalledWith('capture', 0.72, 5, 34);
-    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith('Enemy got caught by the cloud', '#4ee46f');
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Enemy got caught by the cloud',
+      `#${DEFAULT_TEAM_COLORS[1].toString(16).padStart(6, '0')}`,
+    );
     expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledWith(7);
   });
 
@@ -119,7 +123,7 @@ describe('Game cloud warning', () => {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
     };
-    game.bots = [{ id: 3, teamId: 0, name: 'Pip', position: new THREE.Vector3(1, 0, 0), color: 0xff5f9f }];
+    game.bots = [{ id: 3, teamId: 0, name: 'Pip', position: new THREE.Vector3(1, 0, 0), color: DEFAULT_TEAM_COLORS[0] }];
     game.teamCloudCaptures = { 0: 0, 1: 0 };
     game._getCurrentTeamSize = () => 3;
     game.scoring = { onBotCapturedByCloud: vi.fn() };
@@ -127,7 +131,10 @@ describe('Game cloud warning', () => {
 
     game._registerCloudCapture(3);
 
-    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith('Pip was caught by the cloud', '#ff5f9f');
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Pip was caught by the cloud',
+      `#${DEFAULT_TEAM_COLORS[0].toString(16).padStart(6, '0')}`,
+    );
   });
 
   it('does not warn for distant tail segments across the arena', () => {

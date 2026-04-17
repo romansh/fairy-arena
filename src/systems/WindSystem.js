@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
+import { getArenaMaxRadiusAtHeight } from '../core/Physics.js';
 
 const _tmpForce = new THREE.Vector3();
 const _tmpDiff = new THREE.Vector3();
@@ -105,15 +106,32 @@ export class WindSystem {
     }
 
     // Ceiling fans
+    const maxCeilingFanRadius = Math.max(6, getArenaMaxRadiusAtHeight(12.4, 3.05) - 0.35);
     for (let i = 0; i < ceilingFanCount; i++) {
       const angle = (i / ceilingFanCount) * Math.PI * 2 + Math.random() * 0.8;
-      const r = 4 + Math.random() * (ARENA_RADIUS - 8);
+      const r = 4 + Math.random() * Math.max(0.1, maxCeilingFanRadius - 4);
       const x = Math.cos(angle) * r;
       const z = Math.sin(angle) * r;
-      // Height depends on the dome shape at this radius
-      const y = Math.min(ARENA_HEIGHT - 1, 16 + (1 - r / ARENA_RADIUS) * 3);
+      const targetY = Math.min(ARENA_HEIGHT - 1, 16 + (1 - r / ARENA_RADIUS) * 3);
+      const y = this._getMaxCeilingFanY(r, 2.6, targetY);
       this._createFan(x, y, z, -1, 6 + Math.random() * 3); // direction down
     }
+  }
+
+  _getMaxCeilingFanY(radialDistance, collisionRadius, preferredY) {
+    let low = 12;
+    let high = Math.min(ARENA_HEIGHT - 1, preferredY);
+    const neededRadius = radialDistance;
+    for (let i = 0; i < 18; i++) {
+      const mid = (low + high) * 0.5;
+      const allowedRadius = getArenaMaxRadiusAtHeight(mid, collisionRadius + 0.45);
+      if (allowedRadius >= neededRadius) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return Math.max(12.4, low - 0.35);
   }
 
   _createFan(x, y, z, directionY, strength) {

@@ -42,6 +42,12 @@ export function computeFairyGroundOffset(root, fallback = FAIRY_VISUAL_GROUND_OF
   return Math.max(fallback, calibratedOffset);
 }
 
+export function computeFairyCeilingClearance(root, groundOffset = FAIRY_VISUAL_GROUND_OFFSET, fallback = 1.58) {
+  const box = new Box3().setFromObject(root);
+  if (!Number.isFinite(box.max.y)) return fallback;
+  return Math.max(fallback, box.max.y + groundOffset + 0.52);
+}
+
 function cloneMaterials(root) {
   root.traverse((node) => {
     if (!node.isMesh) return;
@@ -86,6 +92,8 @@ function attachRuntimeHandles(key, root) {
     root.userData.launcher = root.getObjectByName('fairyLauncher') ?? null;
     root.userData.launcherBarrel = root.getObjectByName('fairyLauncherBarrel') ?? null;
     root.userData.groundOffsetY = root.userData.groundOffsetY ?? computeFairyGroundOffset(root);
+    root.userData.ceilingClearanceY = root.userData.ceilingClearanceY ?? computeFairyCeilingClearance(root, root.userData.groundOffsetY);
+    root.userData.domeCollisionRadius = root.userData.domeCollisionRadius ?? 1.02;
   }
 
   if (key === 'rocket') {

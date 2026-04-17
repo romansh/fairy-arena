@@ -91,9 +91,9 @@ export const BLOOM_INTENSITY_BASE = 0.3;
 export const BLOOM_INTENSITY_CHAOS = 1.5;
 
 // === ARENA ===
-export const ARENA_RADIUS = 25;
-export const ARENA_HEIGHT = 20;
-export const FLOWER_COUNT = 12;
+export const ARENA_RADIUS = 31.25;
+export const ARENA_HEIGHT = 25;
+export const FLOWER_COUNT = 8;
 export const WATER_PUDDLE_COUNT = 4;
 export const DEW_DROP_COUNT = 15;
 export const DOME_SEGMENTS = 3;
@@ -127,12 +127,15 @@ export const COLOR_DAMAGE_SPLASH = '#ffaa00';
 export const COLOR_DAMAGE_DIRECT = '#ffffff';
 export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)
+export const DEFAULT_TEAM_COLORS = [
+  0xff5f9f, // Player team: pink
+  0x4ee46f, // Enemy team: green
+];
 export const TEAM_COLORS = [
-  0xff5f9f, // Team 0 (player team, pink)
-  0x4ee46f, // Team 1 (enemy team, green)
-  0x33ff66, // Green (Team 2)
-  0xffcc33, // Yellow (Team 3)
-  0xff9933, // Orange (Team 4)
-  0xcc33ff, // Purple (Team 5)
-  0x33ffff  // Cyan (Team 6)
+  ...DEFAULT_TEAM_COLORS,
+  0x6dd3ce,
+  0xc77dff,
+  0x95d55b,
+  0xff5d8f,
+  0xffd166,
 ];

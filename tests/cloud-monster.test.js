@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CloudMonster } from '../src/entities/CloudMonster.js';
 import { Fairy } from '../src/entities/Fairy.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
+import { ARENA_HEIGHT } from '../src/constants.js';
 
 describe('CloudMonster targeting', () => {
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {
@@ -93,12 +94,20 @@ describe('CloudMonster targeting', () => {
   it('keeps patrol movement below the top lane of the arena', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
-    cloud.position.set(0, 17.5, 0);
+    cloud.position.set(0, ARENA_HEIGHT - 1.5, 0);
     cloud.velocity.set(0, 0, 0);
 
     cloud.update(0.5, null, []);
 
-    expect(cloud.position.y).toBeLessThanOrEqual(15.5);
+    expect(cloud.position.y).toBeLessThanOrEqual(Math.max(15.5, ARENA_HEIGHT - 4.2));
+  });
+
+  it('scales patrol altitude upward with taller arenas so the cloud contests upper lanes', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+
+    expect(cloud._patrolAltitude).toBeGreaterThanOrEqual(ARENA_HEIGHT * 0.48);
+    expect(cloud._maxAltitude).toBeGreaterThanOrEqual(ARENA_HEIGHT - 4.2);
   });
 
   it('shrinks capture reach when tuning lowers the cloud capture diameter', () => {

@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection, getPlayerVisualOrigin } from '../src/systems/MomentumWeapon.js';
 import { Rocket } from '../src/entities/Rocket.js';
+import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 
 describe('MomentumWeapon ricochets', () => {
   it('bounces a rocket off the arena wall and arms the fuse instead of exploding immediately', () => {
     const weapon = new MomentumWeapon();
-    const rocket = new Rocket(null, new THREE.Vector3(23.4, 5, 0), new THREE.Vector3(1, 0, 0), 1);
+    const wallX = getArenaMaxRadiusAtHeight(5, 0.12) - 0.05;
+    const rocket = new Rocket(null, new THREE.Vector3(wallX, 5, 0), new THREE.Vector3(1, 0, 0), 1);
     const scene = { add() {}, remove() {} };
     const arena = {
       group: { children: [] },
@@ -24,7 +26,8 @@ describe('MomentumWeapon ricochets', () => {
 
   it('damps tangential speed after a wall ricochet to avoid water-skip sliding', () => {
     const weapon = new MomentumWeapon();
-    const rocket = new Rocket(null, new THREE.Vector3(23.4, 5, 0), new THREE.Vector3(1, 0, 0.7), 1);
+    const wallX = getArenaMaxRadiusAtHeight(5, 0.12) - 0.05;
+    const rocket = new Rocket(null, new THREE.Vector3(wallX, 5, 0), new THREE.Vector3(1, 0, 0.7), 1);
     const scene = { add() {}, remove() {} };
     const arena = {
       group: { children: [] },

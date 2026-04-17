@@ -94,4 +94,13 @@ describe('Greenhouse runtime hazards', () => {
       expect(distFromCenter + radius + corridor * 0.55).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
     }
   });
+
+  it('updates safely when fireflies are disabled', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene);
+
+    greenhouse.create();
+
+    expect(() => greenhouse.update(0.016)).not.toThrow();
+  });
 });

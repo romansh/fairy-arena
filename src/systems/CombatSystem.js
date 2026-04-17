@@ -123,6 +123,9 @@ export class CombatSystem {
   applyRecoil(entity, shotDirection, power) {
     _recoilDir.copy(shotDirection).negate().multiplyScalar(power * RECOIL_FORCE_MULTIPLIER);
     entity.velocity.add(_recoilDir);
+    entity.recoilRedirectTimer = Math.max(entity.recoilRedirectTimer || 0, 0.22);
+    entity.recoilRedirectStrength = Math.max(entity.recoilRedirectStrength || 0, _recoilDir.length());
+    entity.recoilShotDirection.copy(shotDirection);
   }
 
   processLaserHit(shot, entities, cloud = null) {

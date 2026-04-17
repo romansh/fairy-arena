@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Physics } from '../src/core/Physics.js';
+import { Physics, getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 import { Fairy } from '../src/entities/Fairy.js';
 
 describe('Fairy collisions', () => {
@@ -227,12 +227,13 @@ describe('Fairy collisions', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
     fairy.isDead = false;
-    fairy.position.set(24.8, 4, 0);
+    const wallX = getArenaMaxRadiusAtHeight(4, fairy.mesh?.userData?.domeCollisionRadius ?? fairy.radius);
+    fairy.position.set(wallX + 0.9, 4, 0);
     fairy.velocity.set(6, 0, 2);
 
     physics.enforceBounds(fairy);
 
-    expect(fairy.position.x).toBeLessThan(23);
+    expect(fairy.position.x).toBeLessThan(wallX + 0.01);
     expect(fairy.velocity.x).toBeLessThan(6);
   });
 
@@ -329,6 +330,37 @@ describe('Fairy collisions', () => {
     expect(fairy.velocity.z).toBeGreaterThan(3.2);
     expect(Math.abs(fairy.velocity.x)).toBeGreaterThan(0.3);
     expect(fairy.velocity.y).toBeGreaterThan(-0.35);
+  });
+
+  it('does not let wing-only contact rise through the underside of a ceiling fan', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.position.set(2.72, 15.42, 0.04);
+    fairy.velocity.set(-0.05, 2.6, 0.3);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      wind: {
+        fans: [
+          {
+            isFloor: false,
+            position: new THREE.Vector3(0, 16, 0),
+            collisionRadius: 2.15,
+            collisionHeight: 1.55,
+            topCoreRadius: 1.12,
+            bottomCoreY: 15.02,
+          },
+        ],
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.y).toBeLessThan(15.45);
+    expect(fairy.velocity.y).toBeLessThanOrEqual(0.5);
+    expect(fairy.position.x).toBeGreaterThan(2.72);
   });
 
   it('keeps fairies above a ceiling fan when they descend across its top edge', () => {

@@ -7,11 +7,19 @@ const _tmpRelVel = new THREE.Vector3();
 const _tmpTangent = new THREE.Vector3();
 const _tmpSweep = new THREE.Vector3();
 const _tmpSweepVel = new THREE.Vector3();
+const _tmpCeilingLateral = new THREE.Vector3();
 
-const ARENA_WALL_MARGIN = 1.55;
-const DOME_CENTER_Y = 10;
-const DOME_INNER_RADIUS = ARENA_RADIUS - 1.8;
-const CYLINDER_TOP_Y = 9.2;
+const ARENA_WALL_MARGIN = 1.0;
+const DOME_ROUNDING_DEPTH = 0.5;
+const CYLINDER_TOP_Y = ARENA_HEIGHT - DOME_ROUNDING_DEPTH;
+const DOME_APEX_Y = ARENA_HEIGHT;
+const DOME_TRANSITION_RADIUS = ARENA_RADIUS - 0.5;
+const DOME_PROFILE_CENTER_Y = (
+  DOME_APEX_Y
+  + CYLINDER_TOP_Y
+  - (DOME_TRANSITION_RADIUS * DOME_TRANSITION_RADIUS) / (DOME_APEX_Y - CYLINDER_TOP_Y)
+) / 2;
+const DOME_PROFILE_RADIUS = DOME_APEX_Y - DOME_PROFILE_CENTER_Y;
 
 export function getArenaFloorY(entityRadius) {
   return entityRadius + ARENA_GROUND_Y;
@@ -23,8 +31,9 @@ export function getArenaMaxRadiusAtHeight(y, entityRadius = 0) {
     return Math.max(0, ARENA_RADIUS - clearance);
   }
 
-  const verticalOffset = Math.max(0, y - DOME_CENTER_Y);
-  const roofRadius = Math.sqrt(Math.max(0, DOME_INNER_RADIUS * DOME_INNER_RADIUS - verticalOffset * verticalOffset));
+  const roofRadius = Math.sqrt(
+    Math.max(0, DOME_PROFILE_RADIUS * DOME_PROFILE_RADIUS - (y - DOME_PROFILE_CENTER_Y) * (y - DOME_PROFILE_CENTER_Y))
+  );
   return Math.max(0, roofRadius - entityRadius - 0.2);
 }
 
@@ -148,7 +157,7 @@ export class Physics {
         const dz = e.position.z - fan.position.z;
         const distSq = dx * dx + dz * dz;
         const bodyCollisionRadius = Math.min(horizontalRadius, e.radius ?? horizontalRadius);
-        const wingCollisionRadius = horizontalRadius;
+        const wingCollisionRadius = Math.max(horizontalRadius, (e.radius ?? horizontalRadius) * 2.4);
         const bodyMinDist = bodyCollisionRadius + (fan.collisionRadius ?? 2.45);
         const wingMinDist = wingCollisionRadius + (fan.collisionRadius ?? 2.45);
         const verticalBand = fan.isFloor
@@ -216,6 +225,10 @@ export class Physics {
           const ceilingCoreRadius = fan.topCoreRadius ?? 1.12;
           const bottomCoreY = fan.bottomCoreY ?? (fan.position.y - 0.98);
           const undersideCoreHit = dist < ceilingCoreRadius && e.position.y > bottomCoreY - e.radius * 0.15;
+          const undersideWingHit = shellOnlyContact
+            && incomingVelocityY > 0.15
+            && e.position.y > bottomCoreY - e.radius * 0.35
+            && e.position.y < fan.position.y + e.radius * 0.28;
 
           if (e.position.y > fan.position.y - e.radius && topVertOverlap > -e.radius * 0.7 && topVertOverlap < overlap + e.radius * 0.25) {
             skipHorizontal = true;
@@ -246,13 +259,15 @@ export class Physics {
             e.velocity.z += nz * (1.05 + overlap * 1.05);
           }
 
-          if (bottomHit || (undersideCoreHit && incomingVelocityY >= -0.1)) {
+          if (bottomHit || (undersideCoreHit && incomingVelocityY >= -0.1) || undersideWingHit) {
             e.position.x += nx * Math.max(0.2, overlap * 0.18);
             e.position.z += nz * Math.max(0.2, overlap * 0.18);
-            e.position.y = bottomCoreY - e.radius * 0.92;
+            e.position.y = undersideWingHit
+              ? Math.min(e.position.y, bottomCoreY - e.radius * 0.42)
+              : bottomCoreY - e.radius * 0.92;
             e.velocity.x += nx * (1.2 + overlap * 0.5);
             e.velocity.z += nz * (1.2 + overlap * 0.5);
-            e.velocity.y = Math.min(e.velocity.y, -2.9);
+            e.velocity.y = Math.min(e.velocity.y, undersideWingHit ? -1.2 : -2.9);
           } else if (!hitCeilingTop && !skipHorizontal && !shellOnlyContact) {
             e.velocity.y = Math.min(e.velocity.y, -0.9);
           }
@@ -330,6 +345,9 @@ export class Physics {
   applyRecoil(entity, shotDirection, power) {
     _tmpV.copy(shotDirection).negate().multiplyScalar(power);
     entity.velocity.add(_tmpV);
+    entity.recoilRedirectTimer = Math.max(entity.recoilRedirectTimer || 0, 0.22);
+    entity.recoilRedirectStrength = Math.max(entity.recoilRedirectStrength || 0, _tmpV.length());
+    entity.recoilShotDirection.copy(shotDirection);
   }
 
   enforceBounds(entity, horizontalRadius = this._getHorizontalCollisionRadius(entity)) {
@@ -341,16 +359,52 @@ export class Physics {
     }
 
     // ceiling
-    if (entity.position.y > ARENA_HEIGHT) {
-      entity.position.y = ARENA_HEIGHT;
-      entity.velocity.y = -Math.abs(entity.velocity.y) * (entity.knockbackTimer > 0 ? 0.92 : BOUNCE_FACTOR);
+    const ceilingClearanceY = entity.mesh?.userData?.ceilingClearanceY ?? Math.max(0.35, entity.radius * 1.1);
+    const ceilingY = ARENA_HEIGHT - ceilingClearanceY;
+    if (entity.position.y > ceilingY) {
+      const hadRecentRecoil = (entity.recoilRedirectTimer ?? 0) > 0;
+      const impactSpeed = Math.max(0, entity.velocity.y);
+      entity.position.y = ceilingY;
+      entity.velocity.y = hadRecentRecoil
+        ? -Math.max(0.45, impactSpeed * 0.18)
+        : -Math.abs(entity.velocity.y) * 0.12;
+
+      if (hadRecentRecoil) {
+        _tmpCeilingLateral.copy(entity.recoilShotDirection ?? _tmpV).setY(0);
+        const lateralLengthSq = _tmpCeilingLateral.lengthSq();
+        if (lateralLengthSq > 0.0001) {
+          _tmpCeilingLateral.multiplyScalar(1 / Math.sqrt(lateralLengthSq));
+          const lateralImpulse = Math.max(
+            impactSpeed * 0.9,
+            (entity.recoilRedirectStrength ?? 0) * 0.55,
+          );
+          entity.velocity.addScaledVector(_tmpCeilingLateral, lateralImpulse);
+        }
+        entity.recoilRedirectTimer = 0;
+        entity.recoilRedirectStrength = 0;
+        entity.recoilShotDirection.set(0, 0, 0);
+      }
     }
 
     // greenhouse boundary: cylindrical lower wall plus narrowing dome roof
     const distFromCenter = Math.sqrt(entity.position.x * entity.position.x + entity.position.z * entity.position.z);
-    const maxRadius = getArenaMaxRadiusAtHeight(entity.position.y, horizontalRadius);
-    if (distFromCenter > maxRadius && distFromCenter > 0) {
-      const pushBack = maxRadius / distFromCenter;
+    const domeCollisionRadius = entity.mesh?.userData?.domeCollisionRadius ?? horizontalRadius;
+    const boundsRadius = Math.max(horizontalRadius, domeCollisionRadius);
+    const domeWallRadius = Math.max(0.001, ARENA_RADIUS - ARENA_WALL_MARGIN - boundsRadius);
+    const rawRadialRatio = Math.min(1, Math.max(0, distFromCenter / domeWallRadius));
+    const radialBlend = Math.min(1, Math.max(0, (rawRadialRatio - 0.78) / 0.18));
+    const lowRoofSampleOffset = Math.max(entity.radius * 0.4, Math.min(ceilingClearanceY * 0.28, 0.7));
+    const sideRoofSampleOffset = Math.max(lowRoofSampleOffset, Math.min(ceilingClearanceY * 0.94, ceilingClearanceY - entity.radius * 0.03));
+    const edgeBias = radialBlend * radialBlend * (1.15 - 0.15 * radialBlend);
+    const roofSampleOffset = lowRoofSampleOffset + (sideRoofSampleOffset - lowRoofSampleOffset) * edgeBias;
+    const roofSampleY = Math.min(ARENA_HEIGHT, entity.position.y + roofSampleOffset);
+    const maxRadius = getArenaMaxRadiusAtHeight(roofSampleY, boundsRadius);
+    const roofHeightBlend = Math.min(1, Math.max(0, (roofSampleY - CYLINDER_TOP_Y) / Math.max(0.001, DOME_ROUNDING_DEPTH)));
+    const roofEdgeBlend = radialBlend * roofHeightBlend;
+    const visualInset = (0.45 + domeCollisionRadius * 0.18) * roofEdgeBlend;
+    const constrainedRadius = Math.max(0, maxRadius - visualInset);
+    if (distFromCenter > constrainedRadius && distFromCenter > 0) {
+      const pushBack = constrainedRadius / distFromCenter;
       entity.position.x *= pushBack;
       entity.position.z *= pushBack;
 
@@ -358,15 +412,17 @@ export class Physics {
       const normal = _tmpNormal.set(entity.position.x, 0, entity.position.z).normalize();
       const dot = entity.velocity.dot(normal);
       if (dot > 0) {
-        entity.velocity.addScaledVector(normal, -dot * (entity.knockbackTimer > 0 ? 1.96 : 1.38));
+        const reflectScale = entity.knockbackTimer > 0 ? 1.96 : (1.34 - roofEdgeBlend * 0.24);
+        entity.velocity.addScaledVector(normal, -dot * reflectScale);
         const tangentX = -normal.z;
         const tangentZ = normal.x;
         const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
-        const tangentRetention = entity.knockbackTimer > 0 ? 1.01 : 0.96;
+        const tangentRetention = entity.knockbackTimer > 0 ? 1.01 : (0.96 + roofEdgeBlend * 0.05);
         const reflectedNormal = entity.velocity.dot(normal);
         entity.velocity.x = normal.x * reflectedNormal + tangentX * tangentSpeed * tangentRetention;
         entity.velocity.z = normal.z * reflectedNormal + tangentZ * tangentSpeed * tangentRetention;
-        entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * (entity.knockbackTimer > 0 ? 0.32 : 0.1));
+        const liftScale = entity.knockbackTimer > 0 ? 0.32 : (0.1 - roofEdgeBlend * 0.05);
+        entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * liftScale);
       }
     }
   }

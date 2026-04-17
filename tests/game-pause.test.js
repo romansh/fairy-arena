@@ -2,6 +2,39 @@ import { describe, it, expect, vi } from 'vitest';
 import { Game } from '../src/core/Game.js';
 import * as THREE from 'three';
 import { PauseMenu } from '../src/ui/PauseMenu.js';
+import { TEAM_COLORS, DEFAULT_TEAM_COLORS } from '../src/constants.js';
+
+function createFakeFairyMesh() {
+  const nodes = new Map();
+  const makeNode = (name, color = 0xff5f9f) => {
+    const material = {
+      color: new THREE.Color(color),
+      emissive: new THREE.Color(color),
+    };
+    const node = { name, material, isMesh: true };
+    nodes.set(name, node);
+    return node;
+  };
+
+  const torso = makeNode('fairyTorso');
+  const skirt = makeNode('fairySkirt');
+  makeNode('fairyHair');
+  makeNode('fairyWingLMesh', 0xffffff);
+  makeNode('fairyWingRMesh', 0xffffff);
+  makeNode('fairyGlow');
+  makeNode('fairyStar', 0xffcc55);
+
+  return {
+    userData: {},
+    getObjectByName(name) {
+      return nodes.get(name) ?? null;
+    },
+    traverse(callback) {
+      callback(torso);
+      callback(skirt);
+    },
+  };
+}
 
 describe('Game pause on pointer unlock', () => {
   it('opens pause menu when pointer lock is lost during active play', () => {
@@ -105,5 +138,39 @@ describe('Game pause on pointer unlock', () => {
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(onResume).not.toHaveBeenCalled();
     expect(pauseMenu._overlay.style.display).toBe('none');
+  });
+
+  it('applies the fixed default team colors to actors', () => {
+    const originalColors = [...TEAM_COLORS];
+    const playerMesh = createFakeFairyMesh();
+    const allyMesh = createFakeFairyMesh();
+    const enemyMesh = createFakeFairyMesh();
+    const game = Object.create(Game.prototype);
+    game.player = { teamId: 0, color: originalColors[0], mesh: playerMesh };
+    game.bots = [
+      { teamId: 0, color: originalColors[0], mesh: allyMesh },
+      { teamId: 1, color: originalColors[1], mesh: enemyMesh },
+    ];
+    game.teamCloudCaptures = { 0: 0, 1: 0 };
+    game._getCurrentTeamSize = () => 3;
+    game.hud = { updateCloudCatchSummary: vi.fn() };
+
+    try {
+      TEAM_COLORS[0] = DEFAULT_TEAM_COLORS[0];
+      TEAM_COLORS[1] = DEFAULT_TEAM_COLORS[1];
+      game._applyTeamColors();
+
+      expect(TEAM_COLORS.slice(0, 2)).toEqual(DEFAULT_TEAM_COLORS);
+      expect(game.player.color).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(playerMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(game.bots[0].color).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(allyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(game.bots[1].color).toBe(DEFAULT_TEAM_COLORS[1]);
+      expect(enemyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[1]);
+      expect(game.hud.updateCloudCatchSummary).toHaveBeenCalled();
+    } finally {
+      TEAM_COLORS[0] = originalColors[0];
+      TEAM_COLORS[1] = originalColors[1];
+    }
   });
 });

@@ -24,6 +24,9 @@ export class Greenhouse {
     this._staticObstacles = [];
     this._floorDecorCircles = [];
     this._fireflies = [];
+    this._fireflyData = [];
+    this._fireflyMesh = null;
+    this._fireflyDummy = null;
     this._time = 0;
   }
 
@@ -40,9 +43,6 @@ export class Greenhouse {
     dome.position.y = 0;
     this.group.add(dome);
 
-    // light shafts (sprites through broken dome panels)
-    this._createLightShafts();
-
     // wind system (fans + bubbles)
     this.wind.create(5, 3);
 
@@ -53,16 +53,13 @@ export class Greenhouse {
     });
 
     // fewer, larger plants so the floor still reads well without dense clutter
-    this._createGrass(3);
+    this._createGrass(2);
 
     // hazards
     this.hazards.createPuddles(WATER_PUDDLE_COUNT);
 
     // mushroom clusters (decoration)
-    this._createMushrooms(8);
-
-    // fireflies (ambient particles)
-    this._createFireflies(30);
+    this._createMushrooms(5);
 
     // spawn points
     this.spawnSystem.init(this._generateSpawnPoints());
@@ -88,24 +85,6 @@ export class Greenhouse {
 
   setRuntimeTuning(tuning) {
     this.wind.setRuntimeTuning(tuning);
-  }
-
-  _createLightShafts() {
-    const shaftMat = new THREE.SpriteMaterial({
-      color: 0xfff5dd,
-      transparent: true,
-      opacity: 0.1,
-      blending: THREE.AdditiveBlending,
-    });
-
-    for (let i = 0; i < 6; i++) {
-      const sprite = new THREE.Sprite(shaftMat.clone());
-      const angle = randRange(0, Math.PI * 2);
-      const r = randRange(4, ARENA_RADIUS - 4);
-      sprite.position.set(Math.cos(angle) * r, ARENA_HEIGHT * 0.55, Math.sin(angle) * r);
-      sprite.scale.set(3.5, ARENA_HEIGHT * 0.85, 1);
-      this.group.add(sprite);
-    }
   }
 
   _createMushrooms(count) {
@@ -269,6 +248,8 @@ export class Greenhouse {
   }
 
   _updateFireflies(dt) {
+    if (!this._fireflyMesh || !this._fireflyDummy || this._fireflyData.length === 0) return;
+
     for (let i = 0; i < this._fireflyData.length; i++) {
       const ff = this._fireflyData[i];
       ff.phase += dt * ff.speed;

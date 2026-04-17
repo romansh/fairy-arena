@@ -223,34 +223,97 @@ export class Audio {
   _makeMusic() {
     const dur = 8;
     return this._createBuffer(dur, (d, sr, len) => {
-      const bpm = 128;
+      const bpm = 166;
       const beatLen = sr * 60 / bpm;
-      // simple 4-bar loop
-      const bassNotes = [110, 110, 146.8, 130.8, 110, 110, 146.8, 130.8,
-                         110, 110, 146.8, 130.8, 110, 110, 146.8, 130.8];
+      const sixteenth = beatLen / 4;
+      const halfBeat = beatLen / 2;
+      const kickPattern =  [1,0,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,0];
+      const snarePattern = [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0];
+      const hatPattern =   [0,1,1,0, 0,1,1,0, 0,1,1,0, 0,1,1,1];
+      const ghostPattern = [0,0,0,1, 0,0,1,0, 0,0,0,1, 0,1,0,0];
+      const bassNotes = [55, 55, 58.27, 55, 46.25, 46.25, 49, 49,
+                         55, 55, 58.27, 55, 61.74, 61.74, 49, 49,
+                         55, 55, 58.27, 58.27, 46.25, 46.25, 49, 49,
+                         55, 55, 61.74, 61.74, 65.41, 58.27, 55, 49];
+      const stabNotes = [261.63, 311.13, 392.0, 466.16];
+      const stabPattern = [0,0,0,0, 0,0,1,0, 0,0,0,0, 0,0,1,0,
+                           0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,1];
 
       for (let i = 0; i < len; i++) {
         const t = i / sr;
-        const beatIdx = Math.floor(i / (beatLen / 2)) % bassNotes.length;
-        const beatPhase = (i % (beatLen / 2)) / (beatLen / 2);
+        const sampleInBar = i % (beatLen * 4);
+        const stepIdx = Math.floor(sampleInBar / sixteenth) % 16;
+        const stepPhase = (sampleInBar % sixteenth) / sixteenth;
+        const barIdx = Math.floor(i / (beatLen * 4)) % 4;
+        const globalStep = barIdx * 16 + stepIdx;
+        const bassIdx = globalStep % bassNotes.length;
+        const localStepTime = sampleInBar % sixteenth;
 
-        // bass
-        const bass = Math.sin(2 * Math.PI * bassNotes[beatIdx] * i / sr) * 0.15 * Math.exp(-beatPhase * 3);
+        let sample = 0;
 
-        // kick every beat
-        const kickPhase = (i % beatLen) / beatLen;
-        const kick = Math.sin(2 * Math.PI * (200 - 160 * kickPhase) * i / sr) * 0.2 * Math.exp(-kickPhase * 15);
+        if (kickPattern[stepIdx]) {
+          const kickT = stepPhase;
+          const kickFreq = 138 - 92 * kickT;
+          const kickEnv = Math.exp(-kickT * 15);
+          sample += Math.sin(2 * Math.PI * kickFreq * localStepTime / sr) * 0.23 * kickEnv;
+          sample += Math.sin(2 * Math.PI * 48 * localStepTime / sr) * 0.14 * Math.exp(-kickT * 7.2);
+        }
 
-        // hi-hat on offbeats
-        const halfBeat = beatLen / 2;
-        const hhPhase = ((i + halfBeat / 2) % halfBeat) / halfBeat;
-        const hh = (Math.random() * 2 - 1) * 0.06 * Math.exp(-hhPhase * 20);
+        if (snarePattern[stepIdx]) {
+          const snareT = stepPhase;
+          const snareEnv = Math.exp(-snareT * 10.5);
+          const noise = (Math.random() * 2 - 1) * 0.13 * snareEnv;
+          const snareBody = Math.sin(2 * Math.PI * 198 * localStepTime / sr) * 0.11 * snareEnv;
+          const snap = Math.sin(2 * Math.PI * 1420 * localStepTime / sr) * 0.035 * Math.exp(-snareT * 24);
+          sample += noise + snareBody + snap;
+        }
 
-        // pad
-        const pad = (Math.sin(2 * Math.PI * 220 * i / sr) +
-                     Math.sin(2 * Math.PI * 330 * i / sr) * 0.5) * 0.03;
+        if (ghostPattern[stepIdx]) {
+          const gT = stepPhase;
+          const gEnv = Math.exp(-gT * 18);
+          sample += (Math.random() * 2 - 1) * 0.045 * gEnv;
+          sample += Math.sin(2 * Math.PI * 200 * localStepTime / sr) * 0.03 * gEnv;
+        }
 
-        d[i] = bass + kick + hh + pad;
+        if (hatPattern[stepIdx]) {
+          const hatT = stepPhase;
+          const hatEnv = Math.exp(-hatT * (stepIdx % 4 === 1 ? 22 : 30));
+          sample += (Math.random() * 2 - 1) * 0.055 * hatEnv;
+        }
+
+        if (stepIdx % 2 === 1) {
+          const shuffleT = ((sampleInBar + halfBeat * 0.18) % halfBeat) / halfBeat;
+          sample += (Math.random() * 2 - 1) * 0.018 * Math.exp(-shuffleT * 20);
+        }
+
+        const bassFreq = bassNotes[bassIdx];
+        const bassPhaseVal = (bassFreq * i / sr) % 1;
+        const bassSaw = (bassPhaseVal * 2 - 1);
+        const bassSub = Math.sin(2 * Math.PI * bassFreq * 0.5 * i / sr);
+        const bassEnvStep = 0.72 + 0.28 * Math.exp(-stepPhase * 3.2);
+        sample += (bassSaw * 0.038 + bassSub * 0.085) * bassEnvStep;
+
+        const padFreq1 = 174.61;
+        const padFreq2 = 233.08;
+        const padFreq3 = 261.63;
+        const padSwell = 0.52 + 0.48 * Math.sin(t * Math.PI * 2 / dur);
+        const pad = (
+          Math.sin(2 * Math.PI * padFreq1 * i / sr) * 0.01 +
+          Math.sin(2 * Math.PI * (padFreq2 + Math.sin(t * 1.4) * 1.4) * i / sr) * 0.008 +
+          Math.sin(2 * Math.PI * (padFreq3 - Math.cos(t * 1.1) * 1.2) * i / sr) * 0.006
+        ) * padSwell;
+        sample += pad;
+
+        const stabIdx = globalStep % stabPattern.length;
+        if (stabPattern[stabIdx]) {
+          const stabT = stepPhase;
+          const stabEnv = Math.exp(-stabT * 7.5) * 0.42;
+          for (const freq of stabNotes) {
+            sample += Math.sin(2 * Math.PI * freq * localStepTime / sr + freq * 0.003) * 0.028 * stabEnv;
+          }
+        }
+
+        d[i] = Math.tanh(sample * 1.35) * 0.72;
       }
     });
   }

@@ -9,42 +9,11 @@ export class ArenaAtmosphere {
   constructor(scene) {
     this.scene = scene;
     this._time = 0;
-    this._rings = [];
     this._pollenParticles = [];
     this._auroraPlanes = [];
 
-    this._createEnergyRings();
     this._createPollenSystem();
     this._createAuroraBorealis();
-    this._createFloorGlow();
-  }
-
-  /**
-   * Rotating neon energy rings inside the dome - gives sci-fi greenhouse feel
-   */
-  _createEnergyRings() {
-    const ringColors = [0x00ffaa, 0xff00ff, 0x00ccff, 0xffaa00];
-    const ringHeights = [5, 9, 13, 16];
-
-    for (let i = 0; i < 4; i++) {
-      const r = ARENA_RADIUS - 3 - i * 1.5;
-      const geo = new THREE.TorusGeometry(r, 0.04, 6, 48);
-      const mat = new THREE.MeshBasicMaterial({
-        color: ringColors[i],
-        transparent: true,
-        opacity: 0.2,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const ring = new THREE.Mesh(geo, mat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = ringHeights[i];
-      ring.userData.baseY = ringHeights[i];
-      ring.userData.speed = 0.1 + i * 0.05;
-      ring.userData.phase = i * Math.PI * 0.5;
-      this.scene.add(ring);
-      this._rings.push(ring);
-    }
   }
 
   /**
@@ -106,35 +75,8 @@ export class ArenaAtmosphere {
     }
   }
 
-  /**
-   * Subtle glow on the floor from below
-   */
-  _createFloorGlow() {
-    const floorGlow = new THREE.Mesh(
-      new THREE.CircleGeometry(ARENA_RADIUS * 0.8, 32),
-      new THREE.MeshBasicMaterial({
-        color: 0x115522,
-        transparent: true,
-        opacity: 0.08,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    floorGlow.rotation.x = -Math.PI / 2;
-    floorGlow.position.y = 0.05;
-    this._floorGlow = floorGlow;
-    this.scene.add(floorGlow);
-  }
-
   update(dt, chaosLevel = 0) {
     this._time += dt;
-
-    // Energy rings rotate and breathe
-    for (const ring of this._rings) {
-      ring.rotation.z += dt * ring.userData.speed;
-      ring.position.y = ring.userData.baseY + Math.sin(this._time * 0.5 + ring.userData.phase) * 0.8;
-      ring.material.opacity = 0.12 + Math.sin(this._time * 0.8 + ring.userData.phase) * 0.08 + chaosLevel * 0.1;
-    }
 
     // Pollen drifts
     for (let i = 0; i < this._pollenData.length; i++) {
@@ -167,11 +109,6 @@ export class ArenaAtmosphere {
         positions.setY(i, Math.sin(x * 0.3 + this._time * 0.8 + plane.userData.phase) * 1.2);
       }
       positions.needsUpdate = true;
-    }
-
-    // Floor glow pulses with chaos
-    if (this._floorGlow) {
-      this._floorGlow.material.opacity = 0.05 + chaosLevel * 0.08 + Math.sin(this._time * 0.4) * 0.02;
     }
   }
 }

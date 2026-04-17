@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ARENA_HEIGHT } from '../constants.js';
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
@@ -110,7 +111,7 @@ export class CloudMonster {
     this._steerScale = 2.1;
     this._playerBias = -0.2;
     this._botBias = 0.2;
-    this._lowTargetHeight = 4.8;
+    this._lowTargetHeight = Math.max(4.8, ARENA_HEIGHT * 0.24);
     this._lowTargetBias = 2.9;
     this._topTargetPenalty = 0.75;
     this._captureDiameter = 3.2;
@@ -126,11 +127,11 @@ export class CloudMonster {
     // Snake patrol waypoints - cloud moves in a circuit when not chasing
     this._patrolAngle = 0;
     this._patrolRadius = 14;
-    this._patrolAltitude = 8.4;
-    this._patrolVerticalAmplitude = 3.8;
+    this._patrolAltitude = Math.max(8.4, ARENA_HEIGHT * 0.48);
+    this._patrolVerticalAmplitude = Math.max(3.8, ARENA_HEIGHT * 0.18);
     this._patrolVerticalPhase = 0;
     this._minAltitude = 2.3;
-    this._maxAltitude = 15.5;
+    this._maxAltitude = Math.max(15.5, ARENA_HEIGHT - 4.2);
 
     this.mesh = createCloudPuffMesh(this.radius, true);
     this.mesh.position.copy(this.position);
