@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { Bot } from '../src/entities/Bot.js';
 
@@ -78,11 +78,15 @@ describe('Bot aggression tuning', () => {
     slowBot.setSpeedMultiplier(0.7);
     fastBot.setSpeedMultiplier(1.8);
 
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+
     slowBot._thrustCooldown = 0;
     fastBot._thrustCooldown = 0;
 
     slowBot._doThrust(1 / 60);
     fastBot._doThrust(1 / 60);
+
+    randomSpy.mockRestore();
 
     expect(fastBot.velocity.y).toBeGreaterThan(slowBot.velocity.y * 1.6);
   });

@@ -47,11 +47,11 @@ const CLOUD_CATCH_TITLES = [
   'THE FOG TOOK YOU',
 ];
 const CLOUD_CATCH_SUBTITLES = [
-  'The cloud swallowed you. Resetting the round...',
-  'You flew too close to danger. Try again!',
-  "The storm doesn't forgive carelessness.",
-  'Even the bravest fairies fall. Rise again!',
-  'Dodge faster next time...',
+  'The cloud caught you. New round soon.',
+  'Too close. Try a safer line.',
+  'The storm won this one.',
+  'You got pulled in. Try again.',
+  'Bad angle. New round soon.',
 ];
 const WIN_TITLES = [
   'LAST FAIRY FLYING',
@@ -62,10 +62,10 @@ const WIN_TITLES = [
   'LONE WING STANDING',
 ];
 const WIN_SUBTITLES = [
-  'You are the only fairy still in the greenhouse. Round resets!',
-  'All rivals have fallen. You rule the arena!',
-  'The greenhouse belongs to you — for now.',
-  "No one left to challenge you. Let's go again!",
+  'Your team cleared the arena.',
+  'No rivals left. Nice round.',
+  'You won this round.',
+  'Clean finish. Next round soon.',
 ];
 const BOT_CAPTURE_PHRASES = [
   '{name} was devoured by the cloud!',
@@ -199,6 +199,12 @@ export class Game {
           () => { /* resume — game loop continues automatically */ },
           () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); },
           () => { this._resetRound({ rebuildBots: true, toSpectator: true, resetScore: true, resetTeamSize: true }); },
+          () => {
+            if (!window.confirm('Reset the saved best score?')) return;
+            this.scoring.clearRecords();
+            this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+            this.hud.showKillFeed('Arena', 'Best score reset');
+          },
         );
       }
     };
@@ -283,6 +289,25 @@ export class Game {
 
   _isPlayerTeam(entity) {
     return entity === this.player || entity?.teamId === 0;
+  }
+
+  _getTeamColorHex(entity) {
+    const teamId = entity?.teamId;
+    if (teamId != null && TEAM_COLORS[teamId] != null) {
+      return `#${TEAM_COLORS[teamId].toString(16).padStart(6, '0')}`;
+    }
+    if (typeof entity?.color === 'number') {
+      return `#${entity.color.toString(16).padStart(6, '0')}`;
+    }
+    return '#ffd978';
+  }
+
+  _applyPlayerHitScore(target, worldPos = null) {
+    if (!target || target.type !== 'bot') return 0;
+    const delta = this.scoring.onPlayerHitBot(target, 0);
+    this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+    this.hud.showScoreDelta(target, delta, this._getTeamColorHex(target), this.renderer.camera);
+    return delta;
   }
 
   _addObjectiveScore(points, worldPos, label = null) {
@@ -815,7 +840,7 @@ export class Game {
       }
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
-        this.scoring.onPlayerHitBot(hit.entity);
+        this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
       this._awardObjectiveHitBonus(hit.entity, shot.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -864,6 +889,9 @@ export class Game {
       isBigHit = true;
       this.audio.play('hit', 0.6);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
+      if (rocket.owner === this.player && hit.entity.type === 'bot') {
+        this._applyPlayerHitScore(hit.entity, hit.entity.position);
+      }
       if (hit.entity === this.player) {
         this.juice.onPlayerHit(hit.damage);
         this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.35, 1));
@@ -873,6 +901,9 @@ export class Game {
     }
     for (const hit of results.splashHits) {
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'splash', this.renderer.camera);
+      if (rocket.owner === this.player && hit.entity.type === 'bot') {
+        this._applyPlayerHitScore(hit.entity, hit.entity.position);
+      }
       if (hit.entity === this.player) {
         this.juice.onPlayerHit(hit.damage);
         this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.3, 0.8));
@@ -940,7 +971,7 @@ export class Game {
     // Play hit sound
     if (shooter === this.player) {
       this.audio.play('hit', 0.48);
-      if (entity.type === 'bot') this.scoring.onPlayerHitBot(entity);
+      if (entity.type === 'bot') this._applyPlayerHitScore(entity, entity.position);
     } else {
       const d = (this.player && shooter) ? shooter.position.distanceTo(this.player.position) : 0;
       this.audio.playAtDistance('hit', 0.48, d);
@@ -1046,9 +1077,12 @@ export class Game {
     const isRecord = this.scoring.wouldSetRecord();
     const roundResult = this.scoring.finishRound();
     const bestScore = this.scoring.getBestScore();
-    const scoreInfo = `Score: ${roundResult.score} | Best: ${bestScore} | Time: ${roundResult.time}s${isRecord ? ' \u2605 NEW RECORD!' : ''}`;
-
-    this._showRoundOverlay(title, subtitle + `<br><span style="color:#ffdd44;font-size:16px;margin-top:8px;display:inline-block">${scoreInfo}</span>`);
+    this._showRoundOverlay(title, subtitle, {
+      score: roundResult.score,
+      bestScore,
+      time: roundResult.time,
+      isRecord,
+    });
     setTimeout(() => {
       this._hideRoundOverlay();
       this._resetRound(resetOptions);
@@ -1102,7 +1136,7 @@ export class Game {
     this._hitStopTimer = 0;
   }
 
-  _showRoundOverlay(title, subtitle) {
+  _showRoundOverlay(title, subtitle, stats = null) {
     if (!this._roundOverlay) {
       const overlay = document.createElement('div');
       overlay.style.cssText = [
@@ -1123,10 +1157,20 @@ export class Game {
       this._roundOverlay = overlay;
     }
 
+    const scoreCard = stats ? [
+      '<div style="margin-top:18px;padding:18px 22px;border-radius:18px;background:linear-gradient(180deg, rgba(255,230,150,0.14), rgba(255,255,255,0.04));border:1px solid rgba(255,230,150,0.22)">',
+      `<div style="color:#ffe08a;font-size:18px;font-weight:800;letter-spacing:1.4px">ROUND SCORE</div>`,
+      `<div style="margin-top:4px;color:#fff7d1;font-size:56px;font-weight:900;line-height:1">${stats.score}</div>`,
+      `<div style="margin-top:10px;color:#d7e6f4;font-size:18px;line-height:1.4">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
+      stats.isRecord ? '<div style="margin-top:12px;color:#9ff6a9;font-size:24px;font-weight:900;letter-spacing:1.1px">NEW BEST SCORE</div>' : '',
+      '</div>',
+    ].join('') : '';
+
     this._roundOverlay.innerHTML = [
-      '<div style="padding:24px 32px;border:1px solid rgba(255,255,255,0.18);border-radius:20px;background:rgba(8,12,20,0.74);box-shadow:0 18px 60px rgba(0,0,0,0.35)">',
-      `<div style="color:#f4fbff;font-size:52px;font-weight:900;letter-spacing:3px;text-shadow:0 0 24px rgba(160,220,255,0.32)">${title}</div>`,
-      `<div style="margin-top:14px;color:#c6d6e8;font-size:18px;max-width:720px;line-height:1.45">${subtitle}</div>`,
+      '<div style="padding:28px 34px;border:1px solid rgba(255,255,255,0.18);border-radius:24px;background:rgba(8,12,20,0.78);box-shadow:0 18px 60px rgba(0,0,0,0.35)">',
+      `<div style="color:#f4fbff;font-size:48px;font-weight:900;letter-spacing:2px;text-shadow:0 0 24px rgba(160,220,255,0.32)">${title}</div>`,
+      `<div style="margin-top:10px;color:#c6d6e8;font-size:20px;max-width:720px;line-height:1.35">${subtitle}</div>`,
+      scoreCard,
       '</div>',
     ].join('');
 

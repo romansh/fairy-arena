@@ -14,6 +14,7 @@ export class HUD {
     this._roundTimer = document.getElementById('round-timer');
     this._hud = document.getElementById('hud');
     this._damageNumbers = [];
+    this._tmpPopupWorldPos = new THREE.Vector3();
     this._createTeamObjectives();
   }
 
@@ -217,6 +218,39 @@ export class HUD {
     setTimeout(() => el.remove(), 1000);
   }
 
+  showScoreDelta(anchor, amount, color, camera) {
+    const anchorPos = anchor?.position ?? anchor;
+    const screenPos = this._worldToScreen(anchorPos, camera);
+    if (!screenPos) return;
+
+    const el = document.createElement('div');
+    el.className = 'damage-number';
+    el.textContent = amount >= 0 ? `+${Math.round(amount)}` : `${Math.round(amount)}`;
+    el.style.color = color || '#ffd978';
+    el.style.left = screenPos.x + 'px';
+    el.style.top = (screenPos.y - 54) + 'px';
+    el.style.fontSize = '36px';
+    el.style.fontWeight = '900';
+    el.style.letterSpacing = '0.6px';
+    el.style.textShadow = '0 2px 10px rgba(0,0,0,0.72), 0 0 22px currentColor';
+    el.style.transform = 'translate(-50%, -50%)';
+    el.style.zIndex = '24';
+    el.style.padding = '4px 10px';
+    el.style.borderRadius = '999px';
+    el.style.background = 'rgba(8, 12, 20, 0.62)';
+    el.style.border = `1px solid ${color || '#ffd978'}`;
+    el.style.boxShadow = `0 0 18px ${color || '#ffd978'}44`;
+
+    this._hud.appendChild(el);
+    this._damageNumbers.push({
+      el,
+      anchor,
+      expiresAt: performance.now() + 1000,
+      offsetY: 0,
+      worldOffsetY: 1.35,
+    });
+  }
+
   showKillFeed(killerName, victimName) {
     const el = document.createElement('div');
     el.className = 'kill-entry';
@@ -294,7 +328,30 @@ export class HUD {
     };
   }
 
-  _updateDamageNumbers() {
-    // managed by CSS animations, auto cleanup via setTimeout
+  _updateDamageNumbers(camera) {
+    if (!camera || this._damageNumbers.length === 0) return;
+
+    const now = performance.now();
+    let writeIndex = 0;
+    for (let i = 0; i < this._damageNumbers.length; i++) {
+      const popup = this._damageNumbers[i];
+      if (!popup?.el || now >= popup.expiresAt || !popup.el.isConnected) {
+        popup?.el?.remove();
+        continue;
+      }
+
+      const anchorPos = popup.anchor?.position ?? popup.anchor;
+      const worldPos = popup.anchor?.position
+        ? this._tmpPopupWorldPos.copy(popup.anchor.position).setY(popup.anchor.position.y + (popup.worldOffsetY ?? 0))
+        : anchorPos;
+      const screenPos = this._worldToScreen(worldPos, camera);
+      if (screenPos) {
+        popup.el.style.left = screenPos.x + 'px';
+        popup.el.style.top = (screenPos.y - popup.offsetY) + 'px';
+      }
+
+      this._damageNumbers[writeIndex++] = popup;
+    }
+    this._damageNumbers.length = writeIndex;
   }
 }

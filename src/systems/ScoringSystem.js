@@ -3,7 +3,8 @@
  *
  * Points:
  * - 1 point per second alive (configurable)
- * - 10 points per bot hit
+ * - 3 points per enemy hit
+ * - -5 points per friendly hit
  * - 50 points if a frozen bot is captured by cloud within freeze window
  *
  * Records stored in localStorage.
@@ -16,7 +17,8 @@ export class ScoringSystem {
     this.score = 0;
     this.roundTime = 0; // seconds
     this._pointsPerSec = 1;
-    this._pointsPerHit = 10;
+    this._pointsPerHit = 3;
+    this._friendlyFirePenalty = 5;
     this._pointsFreezeCapture = 50;
     this._frozenBots = new Map(); // botId -> expiryTime
     this.records = this._loadRecords();
@@ -45,12 +47,15 @@ export class ScoringSystem {
     }
   }
 
-  onPlayerHitBot(bot) {
-    this.score += this._pointsPerHit;
+  onPlayerHitBot(bot, playerTeamId = 0) {
+    const isFriendly = bot?.teamId === playerTeamId;
+    const delta = isFriendly ? -this._friendlyFirePenalty : this._pointsPerHit;
+    this.score += delta;
     // Track this frozen bot for cloud-capture bonus
-    if (bot.freezeTimer > 0) {
+    if (!isFriendly && bot.freezeTimer > 0) {
       this._frozenBots.set(bot.id, performance.now() + bot.freezeTimer * 1000);
     }
+    return delta;
   }
 
   onBotCapturedByCloud(botId) {
@@ -86,6 +91,11 @@ export class ScoringSystem {
 
   getBestScore() {
     return this.records.length > 0 ? this.records[0].score : 0;
+  }
+
+  clearRecords() {
+    this.records = [];
+    this._saveRecords();
   }
 
   _loadRecords() {
