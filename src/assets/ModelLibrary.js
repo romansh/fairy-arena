@@ -60,7 +60,7 @@ function cloneMaterials(root) {
 }
 
 function applyShadowProfile(key, root) {
-  const canCastShadow = ['fairy', 'rocket'].includes(key);
+  const canCastShadow = ['rocket'].includes(key);
   const canReceiveShadow = ['ground', 'water'].includes(key);
 
   root.traverse((node) => {
