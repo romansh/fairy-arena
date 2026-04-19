@@ -1,0 +1,137 @@
+const STORAGE_KEY = 'fairy-arena-editor-map';
+
+export const ARENA_SHAPES = Object.freeze(['spherical', 'cylindrical', 'rectangular']);
+export const ARENA_TEXTURE_PRESETS = Object.freeze(['sky-panels', 'ion-mesh', 'neon-grid', 'glass-grid', 'hex-grid', 'concrete', 'warning-stripes', 'brick', 'cement', 'tiles']);
+
+export const DEFAULT_ARENA_CONFIG = Object.freeze({
+  version: 2,
+  name: 'arena',
+  shape: 'spherical',
+  width: 62.5,
+  depth: 62.5,
+  height: 25,
+  roundingStartHeight: 24.5,
+  wallTexture: 'sky-panels',
+  ceilingTexture: 'ion-mesh',
+  visualOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
+  collisionOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
+  staticObjects: Object.freeze([]),
+});
+
+function clampValue(value, min, max, fallback) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function slugifyName(value) {
+  const normalized = String(value ?? '').trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || DEFAULT_ARENA_CONFIG.name;
+}
+
+function normalizeOffset(value, fallback) {
+  return {
+    x: clampValue(value?.x, -80, 80, fallback.x),
+    y: clampValue(value?.y, -40, 40, fallback.y),
+    z: clampValue(value?.z, -80, 80, fallback.z),
+  };
+}
+
+function cloneOffset(value) {
+  return {
+    x: value.x,
+    y: value.y,
+    z: value.z,
+  };
+}
+
+function pickLegacyGeometryFields(value = {}) {
+  return {
+    shape: value.shape,
+    width: value.width,
+    depth: value.depth,
+    height: value.height,
+    roundingStartHeight: value.roundingStartHeight,
+  };
+}
+
+export function normalizeArenaConfig(value = {}) {
+  const width = clampValue(value.width, 12, 220, DEFAULT_ARENA_CONFIG.width);
+  const depth = clampValue(value.depth, 12, 220, DEFAULT_ARENA_CONFIG.depth);
+  const height = clampValue(value.height, 8, 120, DEFAULT_ARENA_CONFIG.height);
+  const roundingStartHeight = clampValue(
+    value.roundingStartHeight,
+    1,
+    height,
+    Math.min(DEFAULT_ARENA_CONFIG.roundingStartHeight, height),
+  );
+  const sharedOffset = value.visualOffset != null
+    ? normalizeOffset(value.visualOffset, DEFAULT_ARENA_CONFIG.visualOffset)
+    : normalizeOffset(value.collisionOffset, DEFAULT_ARENA_CONFIG.collisionOffset);
+
+  return {
+    version: DEFAULT_ARENA_CONFIG.version,
+    name: slugifyName(value.name),
+    shape: ARENA_SHAPES.includes(value.shape) ? value.shape : DEFAULT_ARENA_CONFIG.shape,
+    width,
+    depth,
+    height,
+    roundingStartHeight,
+    wallTexture: ARENA_TEXTURE_PRESETS.includes(value.wallTexture) ? value.wallTexture : DEFAULT_ARENA_CONFIG.wallTexture,
+    ceilingTexture: ARENA_TEXTURE_PRESETS.includes(value.ceilingTexture) ? value.ceilingTexture : DEFAULT_ARENA_CONFIG.ceilingTexture,
+    visualOffset: cloneOffset(sharedOffset),
+    collisionOffset: cloneOffset(sharedOffset),
+    staticObjects: [],
+  };
+}
+
+export function createArenaMapPayload(value = {}) {
+  const normalized = normalizeArenaConfig(value);
+  return {
+    savedAt: new Date().toISOString(),
+    ...normalized,
+  };
+}
+
+export function formatArenaMapTimestamp(date = new Date()) {
+  const year = `${date.getUTCFullYear()}`;
+  const month = `${date.getUTCMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getUTCDate()}`.padStart(2, '0');
+  const hours = `${date.getUTCHours()}`.padStart(2, '0');
+  const minutes = `${date.getUTCMinutes()}`.padStart(2, '0');
+  const seconds = `${date.getUTCSeconds()}`.padStart(2, '0');
+  return `${year}${month}${day}-${hours}${minutes}${seconds}`;
+}
+
+export function getArenaMapFilename(value = {}, date = new Date()) {
+  const normalized = normalizeArenaConfig(value);
+  return `${normalized.name}-${formatArenaMapTimestamp(date)}.json`;
+}
+
+function safeParse(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+export function loadArenaConfigFromStorage(storage = globalThis?.localStorage) {
+  if (!storage?.getItem) return normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+  const value = safeParse(storage.getItem(STORAGE_KEY) || 'null');
+  if (!value) return normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+  if (value.version !== DEFAULT_ARENA_CONFIG.version) {
+    return normalizeArenaConfig({
+      ...DEFAULT_ARENA_CONFIG,
+      ...pickLegacyGeometryFields(value),
+    });
+  }
+  return normalizeArenaConfig(value);
+}
+
+export function saveArenaConfigToStorage(value, storage = globalThis?.localStorage) {
+  const normalized = normalizeArenaConfig(value);
+  storage?.setItem?.(STORAGE_KEY, JSON.stringify(normalized));
+  return normalized;
+}
