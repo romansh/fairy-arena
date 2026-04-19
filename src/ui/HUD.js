@@ -16,6 +16,7 @@ export class HUD {
     this._damageNumbers = [];
     this._tmpPopupWorldPos = new THREE.Vector3();
     this._createTeamObjectives();
+    this._createPointerLockHint();
   }
 
   _createTeamObjectives() {
@@ -100,6 +101,32 @@ export class HUD {
     }
     this._teamObjectives.appendChild(diamondsCol);
     this._hud.appendChild(this._teamObjectives);
+  }
+
+  _createPointerLockHint() {
+    this._pointerLockHint = document.createElement('div');
+    this._pointerLockHint.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'bottom:92px',
+      'transform:translateX(-50%)',
+      'z-index:120',
+      'padding:10px 14px',
+      'border-radius:999px',
+      'background:rgba(7,12,22,0.82)',
+      'border:1px solid rgba(154,220,255,0.34)',
+      'box-shadow:0 10px 26px rgba(0,0,0,0.28)',
+      'backdrop-filter:blur(6px)',
+      'color:#ecf8ff',
+      'font-size:13px',
+      'font-weight:800',
+      'letter-spacing:0.35px',
+      'opacity:0',
+      'transition:opacity 120ms ease',
+      'pointer-events:none',
+    ].join(';');
+    this._pointerLockHint.textContent = 'Click to continue flying';
+    this._hud.appendChild(this._pointerLockHint);
   }
 
   updateCloudCatchSummary(summary) {
@@ -289,6 +316,17 @@ export class HUD {
     el.textContent = message;
     this._captureAlertContainer.appendChild(el);
     setTimeout(() => el.remove(), 2200);
+  }
+
+  showPointerLockHint(message = 'Click to continue flying') {
+    if (!this._pointerLockHint) return;
+    this._pointerLockHint.textContent = message;
+    this._pointerLockHint.style.opacity = '1';
+  }
+
+  hidePointerLockHint() {
+    if (!this._pointerLockHint) return;
+    this._pointerLockHint.style.opacity = '0';
   }
 
   updateObjectiveScore(score, bestScore = 0, emphasize = false) {

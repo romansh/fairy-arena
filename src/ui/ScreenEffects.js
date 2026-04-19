@@ -3,10 +3,11 @@ export class ScreenEffects {
     this._overlay = document.createElement('div');
     this._overlay.style.cssText = [
       'position:fixed', 'inset:0', 'pointer-events:none', 'z-index:15',
-      'transition:box-shadow 0.15s ease',
+      'transition:box-shadow 0.15s ease, opacity 0.2s ease',
     ].join(';');
     document.body.appendChild(this._overlay);
     this._damageAlpha = 0;
+    this._pulse = 0;
   }
 
   triggerDamage(intensity = 1) {
@@ -16,11 +17,14 @@ export class ScreenEffects {
 
   update() {
     this._damageAlpha = Math.max(0, this._damageAlpha - 0.045);
+    this._pulse += 0.012;
     this._apply();
   }
 
   _apply() {
     const shadows = [];
+    this._overlay.style.opacity = this._damageAlpha > 0.01 ? '1' : '0';
+    this._overlay.style.background = 'none';
     if (this._damageAlpha > 0.01) {
       const a = this._damageAlpha.toFixed(2);
       shadows.push(`inset 0 0 96px 36px rgba(255,72,72,${a})`);
@@ -31,5 +35,6 @@ export class ScreenEffects {
   _clear() {
     this._damageAlpha = 0;
     this._overlay.style.boxShadow = 'none';
+    this._overlay.style.background = 'none';
   }
 }

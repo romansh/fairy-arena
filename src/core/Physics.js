@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, ARENA_RADIUS, ARENA_HEIGHT, BOUNCE_FACTOR, ARENA_GROUND_Y } from '../constants.js';
+import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, BOUNCE_FACTOR, ARENA_GROUND_Y } from '../constants.js';
+import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 
 const _tmpV = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
@@ -10,34 +11,102 @@ const _tmpSweepVel = new THREE.Vector3();
 const _tmpCeilingLateral = new THREE.Vector3();
 
 const ARENA_WALL_MARGIN = 1.0;
-const DOME_ROUNDING_DEPTH = 0.5;
-const CYLINDER_TOP_Y = ARENA_HEIGHT - DOME_ROUNDING_DEPTH;
-const DOME_APEX_Y = ARENA_HEIGHT;
-const DOME_TRANSITION_RADIUS = ARENA_RADIUS - 0.5;
-const DOME_PROFILE_CENTER_Y = (
-  DOME_APEX_Y
-  + CYLINDER_TOP_Y
-  - (DOME_TRANSITION_RADIUS * DOME_TRANSITION_RADIUS) / (DOME_APEX_Y - CYLINDER_TOP_Y)
-) / 2;
-const DOME_PROFILE_RADIUS = DOME_APEX_Y - DOME_PROFILE_CENTER_Y;
+let _arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+
+function getConfig(config = _arenaConfig) {
+  return normalizeArenaConfig(config);
+}
+
+function getCapBlend(localY, config = _arenaConfig) {
+  if (config.shape === 'cylindrical' || config.shape === 'rectangular') return 1;
+  if (localY <= config.roundingStartHeight) return 1;
+  const capHeight = Math.max(0.001, config.height - config.roundingStartHeight);
+  const t = THREE.MathUtils.clamp((localY - config.roundingStartHeight) / capHeight, 0, 1);
+  return Math.sqrt(Math.max(0, 1 - t * t));
+}
+
+function getArenaLocalHalfExtentsAtHeight(localY, entityRadius = 0, config = _arenaConfig) {
+  const normalized = getConfig(config);
+  const clearance = ARENA_WALL_MARGIN + entityRadius;
+  const blend = getCapBlend(localY, normalized);
+  return {
+    halfWidth: Math.max(0.001, (normalized.width * 0.5 - clearance) * blend),
+    halfDepth: Math.max(0.001, (normalized.depth * 0.5 - clearance) * blend),
+  };
+}
+
+export function setArenaConfig(nextConfig) {
+  _arenaConfig = getConfig(nextConfig);
+  return _arenaConfig;
+}
+
+export function getArenaConfig() {
+  return _arenaConfig;
+}
 
 export function getArenaFloorY(entityRadius) {
   return entityRadius + ARENA_GROUND_Y;
 }
 
-export function getArenaMaxRadiusAtHeight(y, entityRadius = 0) {
-  const clearance = ARENA_WALL_MARGIN + entityRadius;
-  if (y <= CYLINDER_TOP_Y) {
-    return Math.max(0, ARENA_RADIUS - clearance);
+export function getArenaMaxRadiusAtHeight(y, entityRadius = 0, config = _arenaConfig) {
+  const normalized = getConfig(config);
+  const localY = y - normalized.collisionOffset.y;
+  const { halfWidth, halfDepth } = getArenaLocalHalfExtentsAtHeight(localY, entityRadius, normalized);
+  return Math.max(0, Math.min(halfWidth, halfDepth) - 0.2);
+}
+
+export function getArenaHalfExtentsAtHeight(y, entityRadius = 0, config = _arenaConfig) {
+  const normalized = getConfig(config);
+  const localY = y - normalized.collisionOffset.y;
+  return getArenaLocalHalfExtentsAtHeight(localY, entityRadius, normalized);
+}
+
+export function getArenaNormalizedDistance(x, y, z, entityRadius = 0, config = _arenaConfig) {
+  const normalized = getConfig(config);
+  const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(y, entityRadius, normalized);
+  const localX = x - normalized.collisionOffset.x;
+  const localZ = z - normalized.collisionOffset.z;
+  if (normalized.shape === 'rectangular') {
+    return Math.max(Math.abs(localX) / Math.max(0.001, halfWidth), Math.abs(localZ) / Math.max(0.001, halfDepth));
+  }
+  return Math.sqrt(
+    (localX * localX) / Math.max(0.001, halfWidth * halfWidth)
+    + (localZ * localZ) / Math.max(0.001, halfDepth * halfDepth)
+  );
+}
+
+export function isArenaPointInsideBounds(x, y, z, entityRadius = 0, config = _arenaConfig) {
+  return getArenaNormalizedDistance(x, y, z, entityRadius, config) <= 1;
+}
+
+export function sampleArenaPointAtHeight(y, entityRadius = 0, config = _arenaConfig, random = Math.random) {
+  const normalized = getConfig(config);
+  const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(y, entityRadius, normalized);
+  if (normalized.shape === 'rectangular') {
+    return {
+      x: normalized.collisionOffset.x + (random() * 2 - 1) * halfWidth,
+      z: normalized.collisionOffset.z + (random() * 2 - 1) * halfDepth,
+    };
   }
 
-  const roofRadius = Math.sqrt(
-    Math.max(0, DOME_PROFILE_RADIUS * DOME_PROFILE_RADIUS - (y - DOME_PROFILE_CENTER_Y) * (y - DOME_PROFILE_CENTER_Y))
-  );
-  return Math.max(0, roofRadius - entityRadius - 0.2);
+  const angle = random() * Math.PI * 2;
+  const radius = Math.sqrt(random());
+  return {
+    x: normalized.collisionOffset.x + Math.cos(angle) * halfWidth * radius,
+    z: normalized.collisionOffset.z + Math.sin(angle) * halfDepth * radius,
+  };
 }
 
 export class Physics {
+  constructor(config = _arenaConfig) {
+    this._arenaConfig = setArenaConfig(config);
+  }
+
+  setArenaConfig(nextConfig) {
+    this._arenaConfig = setArenaConfig(nextConfig);
+    return this._arenaConfig;
+  }
+
   update(entities, dt) {
     for (const e of entities) {
       if (e.isDead) continue;
@@ -127,26 +196,21 @@ export class Physics {
         }
       }
       
-      // Other obstacles (trees)
+      // Other obstacles (trees / decor clusters)
       for (const p of obstacles) {
-        const dx = e.position.x - p.position.x;
-        const dz = e.position.z - p.position.z;
-        const distSq = dx * dx + dz * dz;
-        const trunkRadius = p.userData.radius || 1.0;
-        const minDist = horizontalRadius + trunkRadius;
-        
-        if (distSq < minDist * minDist) {
+        const obstacleHit = this._getGenericObstacleHit(e, p, horizontalRadius);
+        if (obstacleHit) {
           this._markStaticContact(e);
-          const dist = Math.sqrt(distSq);
+          const dist = Math.sqrt(obstacleHit.distSq);
           if (dist > 0) {
-            const overlap = minDist - dist;
-            const nx = dx / dist;
-            const nz = dz / dist;
+            const overlap = obstacleHit.minDist - dist;
+            const nx = obstacleHit.dx / dist;
+            const nz = obstacleHit.dz / dist;
             e.position.x += nx * (overlap + 0.02);
             e.position.z += nz * (overlap + 0.02);
             this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
           } else {
-            e.position.x += minDist;
+            e.position.x += obstacleHit.minDist;
             this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
           }
         }
@@ -351,8 +415,11 @@ export class Physics {
   }
 
   enforceBounds(entity, horizontalRadius = this._getHorizontalCollisionRadius(entity)) {
+    const config = this._arenaConfig ?? _arenaConfig;
+    const collisionOffset = config.collisionOffset ?? { x: 0, y: 0, z: 0 };
+
     // ground
-    const MIN_Y = getArenaFloorY(entity.radius);
+    const MIN_Y = getArenaFloorY(entity.radius) + collisionOffset.y;
     if (entity.position.y < MIN_Y) {
       entity.position.y = MIN_Y;
       entity.velocity.y = 0;
@@ -360,7 +427,7 @@ export class Physics {
 
     // ceiling
     const ceilingClearanceY = entity.mesh?.userData?.ceilingClearanceY ?? Math.max(0.35, entity.radius * 1.1);
-    const ceilingY = ARENA_HEIGHT - ceilingClearanceY;
+    const ceilingY = collisionOffset.y + config.height - ceilingClearanceY;
     if (entity.position.y > ceilingY) {
       const hadRecentRecoil = (entity.recoilRedirectTimer ?? 0) > 0;
       const impactSpeed = Math.max(0, entity.velocity.y);
@@ -386,30 +453,66 @@ export class Physics {
       }
     }
 
-    // greenhouse boundary: cylindrical lower wall plus narrowing dome roof
-    const distFromCenter = Math.sqrt(entity.position.x * entity.position.x + entity.position.z * entity.position.z);
+    const localX = entity.position.x - collisionOffset.x;
+    const localY = entity.position.y - collisionOffset.y;
+    const localZ = entity.position.z - collisionOffset.z;
     const domeCollisionRadius = entity.mesh?.userData?.domeCollisionRadius ?? horizontalRadius;
     const boundsRadius = Math.max(horizontalRadius, domeCollisionRadius);
-    const domeWallRadius = Math.max(0.001, ARENA_RADIUS - ARENA_WALL_MARGIN - boundsRadius);
-    const rawRadialRatio = Math.min(1, Math.max(0, distFromCenter / domeWallRadius));
+    const { halfWidth: wallHalfWidth, halfDepth: wallHalfDepth } = getArenaLocalHalfExtentsAtHeight(localY, boundsRadius, config);
+    const normalizedWidth = Math.max(0.001, Math.abs(localX) / wallHalfWidth);
+    const normalizedDepth = Math.max(0.001, Math.abs(localZ) / wallHalfDepth);
+    const distFromCenter = Math.hypot(localX, localZ);
+    const wallRadius = Math.max(0.001, Math.min(wallHalfWidth, wallHalfDepth));
+    const rawRadialRatio = Math.min(1, Math.max(0, distFromCenter / wallRadius));
     const radialBlend = Math.min(1, Math.max(0, (rawRadialRatio - 0.78) / 0.18));
     const lowRoofSampleOffset = Math.max(entity.radius * 0.4, Math.min(ceilingClearanceY * 0.28, 0.7));
     const sideRoofSampleOffset = Math.max(lowRoofSampleOffset, Math.min(ceilingClearanceY * 0.94, ceilingClearanceY - entity.radius * 0.03));
     const edgeBias = radialBlend * radialBlend * (1.15 - 0.15 * radialBlend);
     const roofSampleOffset = lowRoofSampleOffset + (sideRoofSampleOffset - lowRoofSampleOffset) * edgeBias;
-    const roofSampleY = Math.min(ARENA_HEIGHT, entity.position.y + roofSampleOffset);
-    const maxRadius = getArenaMaxRadiusAtHeight(roofSampleY, boundsRadius);
-    const roofHeightBlend = Math.min(1, Math.max(0, (roofSampleY - CYLINDER_TOP_Y) / Math.max(0.001, DOME_ROUNDING_DEPTH)));
+    const roofSampleLocalY = Math.min(config.height, localY + roofSampleOffset);
+    const maxRadius = getArenaMaxRadiusAtHeight(roofSampleLocalY + collisionOffset.y, boundsRadius, config);
+    const capHeight = Math.max(0.001, config.height - config.roundingStartHeight);
+    const roofHeightBlend = Math.min(1, Math.max(0, (roofSampleLocalY - config.roundingStartHeight) / capHeight));
     const roofEdgeBlend = radialBlend * roofHeightBlend;
     const visualInset = (0.45 + domeCollisionRadius * 0.18) * roofEdgeBlend;
-    const constrainedRadius = Math.max(0, maxRadius - visualInset);
-    if (distFromCenter > constrainedRadius && distFromCenter > 0) {
-      const pushBack = constrainedRadius / distFromCenter;
-      entity.position.x *= pushBack;
-      entity.position.z *= pushBack;
+    const constrainedRadius = Math.max(0.001, maxRadius - visualInset);
 
-      // reflect velocity inward
-      const normal = _tmpNormal.set(entity.position.x, 0, entity.position.z).normalize();
+    if (config.shape === 'rectangular') {
+      const constrainedHalfWidth = Math.max(0.001, wallHalfWidth - 0.2 - visualInset * (0.45 + normalizedDepth * 0.15));
+      const constrainedHalfDepth = Math.max(0.001, wallHalfDepth - 0.2 - visualInset * (0.45 + normalizedWidth * 0.15));
+      const clampedX = THREE.MathUtils.clamp(localX, -constrainedHalfWidth, constrainedHalfWidth);
+      const clampedZ = THREE.MathUtils.clamp(localZ, -constrainedHalfDepth, constrainedHalfDepth);
+      if (clampedX !== localX || clampedZ !== localZ) {
+        const hitX = clampedX !== localX;
+        const hitZ = clampedZ !== localZ;
+        entity.position.x = collisionOffset.x + clampedX;
+        entity.position.z = collisionOffset.z + clampedZ;
+        const normal = _tmpNormal.set(hitX ? Math.sign(localX) : 0, 0, hitZ ? Math.sign(localZ) : 0);
+        if (normal.lengthSq() < 0.0001) normal.set(1, 0, 0);
+        normal.normalize();
+        const dot = entity.velocity.dot(normal);
+        if (dot > 0) {
+          entity.velocity.addScaledVector(normal, -dot * (entity.knockbackTimer > 0 ? 1.94 : 1.28));
+          entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * (entity.knockbackTimer > 0 ? 0.32 : 0.08));
+        }
+      }
+      return;
+    }
+
+    const constrainedHalfWidth = Math.max(0.001, wallHalfWidth - 0.2 - visualInset * (0.45 + normalizedDepth * 0.15));
+    const constrainedHalfDepth = Math.max(0.001, wallHalfDepth - 0.2 - visualInset * (0.45 + normalizedWidth * 0.15));
+    const ellipseMetric = (localX * localX) / Math.max(0.001, constrainedHalfWidth * constrainedHalfWidth)
+      + (localZ * localZ) / Math.max(0.001, constrainedHalfDepth * constrainedHalfDepth);
+    if (ellipseMetric > 1 && distFromCenter > 0.0001) {
+      const pushBack = 1 / Math.sqrt(ellipseMetric);
+      entity.position.x = collisionOffset.x + localX * pushBack;
+      entity.position.z = collisionOffset.z + localZ * pushBack;
+
+      const normal = _tmpNormal.set(
+        localX / Math.max(0.001, constrainedHalfWidth * constrainedHalfWidth),
+        0,
+        localZ / Math.max(0.001, constrainedHalfDepth * constrainedHalfDepth),
+      ).normalize();
       const dot = entity.velocity.dot(normal);
       if (dot > 0) {
         const reflectScale = entity.knockbackTimer > 0 ? 1.96 : (1.34 - roofEdgeBlend * 0.24);
@@ -524,6 +627,51 @@ export class Physics {
 
   _getHorizontalCollisionRadius(entity) {
     return entity.getStaticCollisionRadius?.() ?? entity.staticCollisionRadius ?? entity.radius;
+  }
+
+  _getGenericObstacleHit(entity, obstacle, horizontalRadius) {
+    if (!obstacle?.position || !obstacle?.userData) return null;
+
+    const peakY = Math.max(entity.position.y, entity.previousPosition?.y ?? entity.position.y);
+    let bestHit = null;
+    const rotationY = obstacle.rotation?.y ?? 0;
+    const cosY = Math.cos(rotationY);
+    const sinY = Math.sin(rotationY);
+
+    const considerHit = (centerX, centerZ, radius, top) => {
+      if (!Number.isFinite(radius) || radius <= 0) return;
+      if (peakY > top + entity.radius * 0.35) return;
+      const minDist = horizontalRadius + radius;
+      const dx = entity.position.x - centerX;
+      const dz = entity.position.z - centerZ;
+      const distSq = dx * dx + dz * dz;
+      const sweepHit = this._getHorizontalSweepHit(entity.previousPosition, entity.position, centerX, centerZ);
+      const hitsNow = distSq < minDist * minDist;
+      const hitsSweep = !!(sweepHit && sweepHit.distSq < minDist * minDist);
+      if (!hitsNow && !hitsSweep) return;
+
+      const candidate = hitsNow
+        ? { dx, dz, distSq, minDist }
+        : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist };
+      if (!bestHit || candidate.distSq < bestHit.distSq) {
+        bestHit = candidate;
+      }
+    };
+
+    const baseRadius = obstacle.userData.radius || 1.0;
+    const obstacleBaseY = obstacle.position.y ?? 0;
+    const top = obstacleBaseY + (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity);
+    considerHit(obstacle.position.x, obstacle.position.z, baseRadius, top);
+
+    for (const node of obstacle.userData.collisionNodes ?? []) {
+      const offsetX = node.offsetX ?? 0;
+      const offsetZ = node.offsetZ ?? 0;
+      const nodeX = obstacle.position.x + offsetX * cosY - offsetZ * sinY;
+      const nodeZ = obstacle.position.z + offsetX * sinY + offsetZ * cosY;
+      considerHit(nodeX, nodeZ, node.radius ?? baseRadius, obstacleBaseY + (node.top ?? (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity)));
+    }
+
+    return bestHit;
   }
 
   _markStaticContact(entity) {
