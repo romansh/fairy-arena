@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { ARENA_HEIGHT } from '../constants.js';
+import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
+import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
@@ -28,12 +30,12 @@ function createCloudPuffMesh(radius, isHead = false) {
   const group = new THREE.Group();
   const puffCount = isHead ? 11 : 6;
   const puffMat = new THREE.MeshStandardMaterial({
-    color: 0xf3f8ff,
-    emissive: 0x0f1c24,
-    emissiveIntensity: 0.04,
+    color: 0xe7f1ff,
+    emissive: 0x21384a,
+    emissiveIntensity: 0.16,
     transparent: true,
-    opacity: 0.82,
-    roughness: 1,
+    opacity: 0.92,
+    roughness: 0.9,
     depthWrite: false,
   });
 
@@ -72,9 +74,9 @@ function createCloudPuffMesh(radius, isHead = false) {
   // Lightning glow core for head
   if (isHead) {
     const lightningMat = new THREE.MeshBasicMaterial({
-      color: 0x99ddff,
+      color: 0x75d9ff,
       transparent: true,
-      opacity: 0.08,
+      opacity: 0.18,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -96,6 +98,8 @@ export class CloudMonster {
   constructor(scene) {
     this.type = 'cloud';
     this.scene = scene;
+    this._arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+    this._arenaCenter = new THREE.Vector3();
     this.position = new THREE.Vector3(0, 10, 0);
     this.velocity = new THREE.Vector3(4.6, 0.2, 3.2);
     this.radius = 1.8;
@@ -134,12 +138,32 @@ export class CloudMonster {
     this._maxAltitude = Math.max(15.5, ARENA_HEIGHT - 4.2);
 
     this.mesh = createCloudPuffMesh(this.radius, true);
+    this.setArenaConfig(this._arenaConfig);
     this.mesh.position.copy(this.position);
     this.scene.add(this.mesh);
     this._lightningMesh = this.mesh.getObjectByName('lightning'); // cache for perf
 
     this.tail = [];
     this._applyCaptureDiameter(this._captureDiameter);
+  }
+
+  setArenaConfig(nextConfig = DEFAULT_ARENA_CONFIG) {
+    this._arenaConfig = normalizeArenaConfig(nextConfig);
+    this._arenaCenter.set(
+      this._arenaConfig.collisionOffset.x,
+      this._arenaConfig.collisionOffset.y,
+      this._arenaConfig.collisionOffset.z,
+    );
+    this._patrolRadius = Math.max(9, Math.min(this._arenaConfig.width, this._arenaConfig.depth) * 0.22);
+    this._patrolAltitude = this._arenaConfig.collisionOffset.y + Math.max(8.4, this._arenaConfig.height * 0.48);
+    this._patrolVerticalAmplitude = Math.max(3.2, this._arenaConfig.height * 0.18);
+    this._lowTargetHeight = this._arenaConfig.collisionOffset.y + Math.max(4.8, this._arenaConfig.height * 0.24);
+    this._minAltitude = this._arenaConfig.collisionOffset.y + 2.3;
+    this._maxAltitude = this._arenaConfig.collisionOffset.y + Math.max(15.5, this._arenaConfig.height - 4.2);
+
+    if (!Number.isFinite(this.position.x) || !Number.isFinite(this.position.y) || !Number.isFinite(this.position.z)) {
+      this.position.set(this._arenaCenter.x, this._arenaConfig.collisionOffset.y + 10, this._arenaCenter.z);
+    }
   }
 
   _applyCaptureDiameter(captureDiameter) {
@@ -229,7 +253,7 @@ export class CloudMonster {
     const nearest = this._getNearestDangerInfo(entity.position, radius, captureScale);
     if (!nearest) return;
 
-    const pullShell = nearest.isHead ? 1.15 : 0.72;
+    const pullShell = nearest.isHead ? 1.38 : 0.88;
     if (nearest.gap <= 0 || nearest.gap > pullShell) return;
 
     _dangerPull.subVectors(nearest.position, entity.position);
@@ -237,9 +261,10 @@ export class CloudMonster {
 
     _dangerPull.normalize();
     const urgency = THREE.MathUtils.clamp(1 - nearest.gap / pullShell, 0, 1);
-    const pullStrength = (nearest.isHead ? 5.5 : 4.1) + urgency * 5.4;
+    const verticalUrgency = THREE.MathUtils.clamp(Math.abs(nearest.position.y - entity.position.y) / 4.5, 0, 1);
+    const pullStrength = (nearest.isHead ? 5.9 : 4.4) + urgency * 5.8 + verticalUrgency * 1.8;
     entity.velocity.addScaledVector(_dangerPull, pullStrength * dt);
-    entity.position.addScaledVector(_dangerPull, dt * (0.18 + urgency * 0.24));
+    entity.position.addScaledVector(_dangerPull, dt * (0.2 + urgency * 0.28 + verticalUrgency * 0.08));
   }
 
   takeHit(amount, explosionPosition = null) {
@@ -311,7 +336,8 @@ export class CloudMonster {
         this._minAltitude + 0.4,
         this._maxAltitude - 0.4,
       );
-      _toTarget.y = chaseAltitude - this.position.y;
+      const verticalGap = chaseAltitude - this.position.y;
+      _toTarget.y = verticalGap * (verticalGap >= 0 ? 1.42 : 1.18);
 
       if (_toTarget.lengthSq() > 0.01) {
         _toTarget.normalize();
@@ -324,7 +350,8 @@ export class CloudMonster {
           _toTarget.x * Math.sin(swirlPhase) * swirlStrength,
         );
 
-        const chaseSpeed = this.speed * (1.08 + aggression * 0.14);
+        const verticalCommit = THREE.MathUtils.clamp(Math.abs(verticalGap) / 6.5, 0, 1);
+        const chaseSpeed = this.speed * (1.08 + aggression * 0.14 + verticalCommit * 0.18);
         desiredVelocity = _toTarget.multiplyScalar(chaseSpeed).add(_swirl);
       }
     }
@@ -333,8 +360,8 @@ export class CloudMonster {
       // Patrol mode: figure-8 sweeping the arena - never stationary
       this._patrolAngle += dt * (0.6 + aggression * 0.3);
       this._patrolVerticalPhase += dt * 0.8;
-      const px = Math.cos(this._patrolAngle) * this._patrolRadius;
-      const pz = Math.sin(this._patrolAngle * 2) * this._patrolRadius * 0.6; // figure-8
+      const px = this._arenaCenter.x + Math.cos(this._patrolAngle) * this._patrolRadius;
+      const pz = this._arenaCenter.z + Math.sin(this._patrolAngle * 2) * this._patrolRadius * 0.6; // figure-8
       const py = this._patrolAltitude
         + Math.sin(this._patrolVerticalPhase) * this._patrolVerticalAmplitude
         + Math.sin(this._patrolVerticalPhase * 0.53) * 1.1;
@@ -365,19 +392,32 @@ export class CloudMonster {
 
     // Clamp to arena - full 3D range
     this.position.y = THREE.MathUtils.clamp(this.position.y, this._minAltitude, this._maxAltitude);
-    const radial = Math.hypot(this.position.x, this.position.z);
-    const maxRadius = 21;
-    if (radial > maxRadius) {
-      const scale = maxRadius / radial;
-      this.position.x *= scale;
-      this.position.z *= scale;
-      // Reflect inward instead of just slowing
-      const nx = this.position.x / maxRadius;
-      const nz = this.position.z / maxRadius;
-      const dot = this.velocity.x * nx + this.velocity.z * nz;
-      if (dot > 0) {
-        this.velocity.x -= 2 * dot * nx;
-        this.velocity.z -= 2 * dot * nz;
+    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(this.position.y, this.radius, this._arenaConfig);
+    const localX = this.position.x - this._arenaCenter.x;
+    const localZ = this.position.z - this._arenaCenter.z;
+    if (this._arenaConfig.shape === 'rectangular') {
+      const clampedX = THREE.MathUtils.clamp(localX, -halfWidth, halfWidth);
+      const clampedZ = THREE.MathUtils.clamp(localZ, -halfDepth, halfDepth);
+      if (clampedX !== localX) this.velocity.x *= -0.35;
+      if (clampedZ !== localZ) this.velocity.z *= -0.35;
+      this.position.x = this._arenaCenter.x + clampedX;
+      this.position.z = this._arenaCenter.z + clampedZ;
+    } else {
+      const normalizedDistance = Math.sqrt(
+        (localX * localX) / Math.max(0.001, halfWidth * halfWidth)
+        + (localZ * localZ) / Math.max(0.001, halfDepth * halfDepth)
+      );
+      if (normalizedDistance > 1) {
+        const pushBack = 1 / normalizedDistance;
+        this.position.x = this._arenaCenter.x + localX * pushBack;
+        this.position.z = this._arenaCenter.z + localZ * pushBack;
+        const nx = localX / Math.max(0.001, Math.hypot(localX, localZ));
+        const nz = localZ / Math.max(0.001, Math.hypot(localX, localZ));
+        const dot = this.velocity.x * nx + this.velocity.z * nz;
+        if (dot > 0) {
+          this.velocity.x -= 2 * dot * nx;
+          this.velocity.z -= 2 * dot * nz;
+        }
       }
     }
     this._updateTail(dt);
@@ -490,7 +530,7 @@ export class CloudMonster {
 
     this.tail.length = 0;
     this.health = this.maxHealth;
-    this.position.set(0, 10, 0);
+    this.position.set(this._arenaCenter.x, this._arenaConfig.collisionOffset.y + 10, this._arenaCenter.z);
     this.velocity.set(4.6, 0.2, 3.2);
     this.radius = 1.8;
     this.speed = this.baseSpeed;

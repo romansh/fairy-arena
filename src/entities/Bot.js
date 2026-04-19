@@ -12,6 +12,7 @@ const _separationDir = new THREE.Vector3();
 const _desiredAttackPoint = new THREE.Vector3();
 const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
 const _botAimDirection = new THREE.Vector3();
+const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
 
 function isAttackableTarget(bot, entity) {
   return !!entity
@@ -54,6 +55,8 @@ export class Bot extends Fairy {
     this._botFireCooldown = difficulty === 'hard' ? 2000 : difficulty === 'medium' ? 2800 : 3500;
     this._engageRange = difficulty === 'hard' ? 13.5 : difficulty === 'medium' ? 12 : 10.5;
     this._speedMultiplier = 1;
+    this._altitudeBias = ALTITUDE_LANES[this.id % ALTITUDE_LANES.length] + randRange(-0.45, 0.45);
+    this._preferredAltitude = THREE.MathUtils.clamp(8.4 + this._altitudeBias, 2.4, 16.4);
   }
 
   setSpeedMultiplier(multiplier = 1) {
@@ -94,6 +97,8 @@ export class Bot extends Fairy {
     this.targetEntity = null;
     this.nextDecisionTime = 0;
     this._thrustCooldown = 0;
+    this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
+    this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
   }
 
   _decide(gameState) {
@@ -274,9 +279,9 @@ export class Bot extends Fairy {
     this.velocity.z += (sz / sl) * strafeMul;
 
     // Wide altitude variation - bots should fight at many different heights
-    const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 4.0;
-    const baseAlt = this.targetEntity.position.y + verticalWave;
-    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 17);
+    const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 2.8;
+    const baseAlt = this.targetEntity.position.y * 0.42 + this._preferredAltitude * 0.58 + verticalWave;
+    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 16.8);
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
 
@@ -289,7 +294,7 @@ export class Bot extends Fairy {
     const toTarget = _tmpDir.subVectors(this._roamTarget, this.position);
     if (toTarget.length() < 3) {
       // Spread roam targets across the entire arena volume
-      this._roamTarget.set(randRange(-20, 20), randRange(2, 17), randRange(-20, 20));
+      this._roamTarget.set(randRange(-20, 20), THREE.MathUtils.clamp(this._preferredAltitude + randRange(-2.8, 2.8), 2, 16.8), randRange(-20, 20));
       // Clamp to arena radius
       const r = Math.hypot(this._roamTarget.x, this._roamTarget.z);
       if (r > 20) {
@@ -302,7 +307,7 @@ export class Bot extends Fairy {
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
     toTarget.normalize();
     this.velocity.addScaledVector(toTarget, this._scaledThrust(0.8 * kbFactor) * dt);
-    const roamAltitude = this._roamTarget.y + Math.sin(performance.now() * 0.0016 + this.id) * 3.0;
+    const roamAltitude = this._roamTarget.y + Math.sin(performance.now() * 0.0016 + this.id) * 1.8;
     const roamAltitudeError = roamAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -this._scaledThrust(0.55) * dt, this._scaledThrust(0.7) * dt);
     this.momentum += 8.0 * dt;
