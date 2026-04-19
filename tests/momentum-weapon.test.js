@@ -160,4 +160,94 @@ describe('MomentumWeapon ricochets', () => {
     expect(exploded).toContain(rocket);
     expect(rocket.hasExploded).toBe(true);
   });
+
+  it('stops a plasma shot on static decor before it reaches a target behind it', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const shooter = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      intentToFire: true,
+      position: new THREE.Vector3(0, 1, 0),
+      mesh: { userData: {} },
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(1, 0, 0); },
+    };
+    const target = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      intentToFire: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(8, 1, 0),
+      previousPosition: new THREE.Vector3(8, 1, 0),
+      canFire() { return false; },
+    };
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [{
+          position: new THREE.Vector3(3.2, 1, 0),
+          userData: { isObstacle: true, radius: 0.8, top: 3 },
+        }];
+      },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, null);
+
+    const shots = weapon.collectHitscanShots();
+    expect(shots).toHaveLength(0);
+  });
+
+  it('stops a plasma shot on a raised cluster lobe above the obstacle trunk', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const shooter = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      intentToFire: true,
+      position: new THREE.Vector3(0, 4.2, 0),
+      mesh: { userData: {} },
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(1, 0, 0); },
+    };
+    const target = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      intentToFire: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(8, 4.2, 0),
+      previousPosition: new THREE.Vector3(8, 4.2, 0),
+      canFire() { return false; },
+    };
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [{
+          position: new THREE.Vector3(3.2, 0, 0),
+          rotation: { y: 0 },
+          userData: {
+            isObstacle: true,
+            radius: 0.32,
+            collisionTop: 2.2,
+            collisionNodes: [{ offsetX: 0.15, offsetZ: 0, radius: 0.95, top: 5.0 }],
+          },
+        }];
+      },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, null);
+
+    const shots = weapon.collectHitscanShots();
+    expect(shots).toHaveLength(0);
+  });
 });

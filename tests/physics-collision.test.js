@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { Physics, getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 import { Fairy } from '../src/entities/Fairy.js';
+import { createStaticObjectMesh } from '../src/arena/ArenaShell.js';
 
 describe('Fairy collisions', () => {
   it('separates overlapping fairies and applies collision impulse', () => {
@@ -91,6 +92,37 @@ describe('Fairy collisions', () => {
     expect(fairy.velocity.z).toBeGreaterThan(4.6);
   });
 
+  it('slides around a raised cluster lobe even when the trunk radius would miss', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(2.1, 4.1, 0);
+    fairy.position.set(1.22, 4.1, 0);
+    fairy.velocity.set(-4.8, 0, 0.12);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [{
+          position: new THREE.Vector3(0, 0, 0),
+          rotation: { y: 0 },
+          userData: {
+            isObstacle: true,
+            radius: 0.28,
+            collisionTop: 2.2,
+            collisionNodes: [{ offsetX: 0.82, offsetZ: 0, radius: 0.64, top: 5.0 }],
+          },
+        }];
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(1.55);
+    expect(fairy.velocity.x).toBeGreaterThan(-2.8);
+  });
+
   it('blocks side entries through flower petals', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
@@ -118,6 +150,71 @@ describe('Fairy collisions', () => {
 
     expect(fairy.position.x).toBeGreaterThan(1.2);
     expect(fairy.velocity.x).toBeGreaterThan(-2.5);
+  });
+
+  it('treats elevated obstacle tops as relative to the obstacle position', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(1.8, 2.2, 0);
+    fairy.position.set(0.22, 2.2, 0);
+    fairy.velocity.set(-6.2, 0, 0.1);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [{
+          position: new THREE.Vector3(0, 1.6, 0),
+          rotation: { y: 0 },
+          userData: {
+            isObstacle: true,
+            radius: 0.9,
+            collisionTop: 1.0,
+            collisionNodes: [],
+          },
+        }];
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(1.0);
+    expect(fairy.velocity.x).toBeGreaterThan(-4.8);
+  });
+
+  it('keeps scaled static arena props solid after reshaping', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(4.2, 0.8, 0);
+    fairy.position.set(0.4, 0.8, 0);
+    fairy.velocity.set(-7.4, 0, 0.08);
+
+    const obstacle = createStaticObjectMesh({
+      id: 'crate-1',
+      type: 'crate',
+      x: 0,
+      y: 0,
+      z: 0,
+      rotationY: 0,
+      scaleX: 2.2,
+      scaleY: 1.1,
+      scaleZ: 2.2,
+    });
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [obstacle];
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(2.2);
+    expect(fairy.velocity.x).toBeGreaterThan(-4.6);
   });
 
   it('uses wing span when sliding around flower petals from the side', () => {

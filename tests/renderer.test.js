@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { buildFollowCameraPose } from '../src/core/Renderer.js';
+import { buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
 
 describe('Renderer follow camera', () => {
   it('uses an over-the-shoulder follow pose instead of a centered chase pose', () => {
@@ -31,5 +31,45 @@ describe('Renderer follow camera', () => {
     expect(direction.length()).toBeCloseTo(1, 5);
     expect(direction.x).toBeGreaterThan(0.9);
     expect(direction.y).toBeGreaterThan(0.3);
+  });
+
+  it('falls back to the arena center when there are no active spectator targets', () => {
+    const focus = getSpectatorFocusPoint([], {
+      width: 60,
+      depth: 60,
+      height: 24,
+      visualOffset: { x: 14, y: 2, z: -9 },
+      collisionOffset: { x: 14, y: 2, z: -9 },
+    });
+
+    const arenaCenter = getArenaCenterPoint({
+      width: 60,
+      depth: 60,
+      height: 24,
+      visualOffset: { x: 14, y: 2, z: -9 },
+      collisionOffset: { x: 14, y: 2, z: -9 },
+    });
+
+    expect(focus.x).toBeCloseTo(arenaCenter.x);
+    expect(focus.y).toBeCloseTo(arenaCenter.y);
+    expect(focus.z).toBeCloseTo(arenaCenter.z);
+  });
+
+  it('ignores dead or inactive entities when computing spectator focus', () => {
+    const focus = getSpectatorFocusPoint([
+      { position: new THREE.Vector3(20, 6, 10), isDead: false, gameState: 'active' },
+      { position: new THREE.Vector3(999, -100, 999), isDead: true, gameState: 'active' },
+      { position: new THREE.Vector3(-999, 50, -999), isDead: false, gameState: 'inactive' },
+    ], {
+      width: 60,
+      depth: 60,
+      height: 24,
+      visualOffset: { x: 0, y: 0, z: 0 },
+      collisionOffset: { x: 0, y: 0, z: 0 },
+    });
+
+    expect(focus.x).toBeCloseTo(20);
+    expect(focus.z).toBeCloseTo(10);
+    expect(focus.y).toBeGreaterThanOrEqual(6);
   });
 });

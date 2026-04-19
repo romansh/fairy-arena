@@ -52,4 +52,21 @@ describe('WindSystem fan placement', () => {
       expect(radialDistance).toBeLessThanOrEqual(getArenaMaxRadiusAtHeight(fan.position.y, 3.05) + 0.01);
     }
   });
+
+  it('keeps fan footprints separated using arena-size spacing', () => {
+    const scene = new THREE.Group();
+    const wind = new WindSystem(scene);
+
+    wind.setArenaConfig({ width: 92, depth: 92, height: 30 });
+    wind.create(6, 4);
+
+    const minDistance = Math.min(92, 92) * 0.2;
+    for (let i = 0; i < wind.fans.length; i++) {
+      for (let j = i + 1; j < wind.fans.length; j++) {
+        const dx = wind.fans[i].position.x - wind.fans[j].position.x;
+        const dz = wind.fans[i].position.z - wind.fans[j].position.z;
+        expect(Math.hypot(dx, dz)).toBeGreaterThanOrEqual(minDistance - 1.25);
+      }
+    }
+  });
 });

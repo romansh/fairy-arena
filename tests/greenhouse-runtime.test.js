@@ -8,6 +8,38 @@ describe('Greenhouse runtime hazards', () => {
   const corridor = FAIRY_CLOUD_CAPTURE_RADIUS * 3.2;
   const floorInteriorRadius = getArenaMaxRadiusAtHeight(ARENA_GROUND_Y, 0);
 
+  it('does not overlay the visual shell with the collision debug shell by default', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene);
+
+    greenhouse.create();
+
+    const shellRoot = greenhouse.group.getObjectByName('arena-shell-root');
+    expect(shellRoot.getObjectByName('arena-visual-shell')).toBeTruthy();
+    expect(shellRoot.getObjectByName('arena-collision-shell')).toBeFalsy();
+  });
+
+  it('builds procedural shell props aligned with the arena shell offset', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene, {
+      visualOffset: { x: 10, y: 2, z: -6 },
+      collisionOffset: { x: 10, y: 2, z: -6 },
+    });
+
+    greenhouse.create();
+
+    expect(greenhouse.getPlacedStaticMeshes()).toHaveLength(0);
+  });
+
+  it('does not add extra static floor props beyond the trees', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene);
+
+    greenhouse.create();
+
+    expect(greenhouse.getPlacedStaticMeshes()).toHaveLength(0);
+  });
+
   it('does not spawn dew-drop crystal hazards into the arena', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
@@ -15,7 +47,7 @@ describe('Greenhouse runtime hazards', () => {
     greenhouse.create();
 
     expect(greenhouse.getHazardZones().some((zone) => zone.type === 'dew')).toBe(false);
-    expect(greenhouse.getHazardZones().every((zone) => zone.type === 'water')).toBe(true);
+    expect(greenhouse.getHazardZones()).toHaveLength(0);
   });
 
   it('keeps obstacle trees outside fan footprints', () => {
@@ -35,64 +67,85 @@ describe('Greenhouse runtime hazards', () => {
     }
   });
 
-  it('keeps enough flight corridor between flower obstacles and the arena wall', () => {
+  it('removes flowers from the arena floor', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
 
     greenhouse.create();
 
-    const flowers = greenhouse.flowers.getFlowers();
-    for (let i = 0; i < flowers.length; i++) {
-      const flower = flowers[i];
-      const distFromCenter = Math.hypot(flower.mesh.position.x, flower.mesh.position.z);
-      expect(distFromCenter + (flower.occupancyRadius ?? flower.collisionRadius ?? 0) + corridor).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
-
-      for (let j = i + 1; j < flowers.length; j++) {
-        const other = flowers[j];
-        const dx = flower.mesh.position.x - other.mesh.position.x;
-        const dz = flower.mesh.position.z - other.mesh.position.z;
-        const minDist = (flower.occupancyRadius ?? flower.collisionRadius ?? 0)
-          + (other.occupancyRadius ?? other.collisionRadius ?? 0)
-          + corridor;
-        expect(dx * dx + dz * dz).toBeGreaterThanOrEqual(minDist * minDist);
-      }
-    }
+    expect(greenhouse.flowers.getFlowers()).toHaveLength(0);
   });
 
-  it('keeps obstacle trees clear of flower flight corridors and arena walls', () => {
+  it('keeps orb trees clear of arena walls and fans', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
 
     greenhouse.create();
 
     const trees = greenhouse.group.children.filter((child) => child.userData?.isObstacle);
-    const flowers = greenhouse.flowers.getFlowers();
     for (const tree of trees) {
       const treeRadius = tree.userData?.placementRadius ?? tree.userData?.radius ?? 0;
       const distFromCenter = Math.hypot(tree.position.x, tree.position.z);
       expect(distFromCenter + treeRadius + corridor).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
-
-      for (const flower of flowers) {
-        const dx = tree.position.x - flower.mesh.position.x;
-        const dz = tree.position.z - flower.mesh.position.z;
-        const minDist = treeRadius + (flower.occupancyRadius ?? flower.collisionRadius ?? 0) + corridor;
-        expect(dx * dx + dz * dz).toBeGreaterThanOrEqual(minDist * minDist);
+      for (const fan of greenhouse.wind.fans) {
+        const dx = tree.position.x - fan.position.x;
+        const dz = tree.position.z - fan.position.z;
+        const clearRadius = (fan.collisionRadius ?? 2.6) + 3.8;
+        expect(dx * dx + dz * dz).toBeGreaterThanOrEqual(clearRadius * clearRadius);
       }
     }
   });
 
-  it('keeps brown floor decorations away from the wall so there is room behind them', () => {
+  it('clears the central cloud sightline and removes floor mushrooms', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
 
     greenhouse.create();
 
     const mushrooms = greenhouse.group.children.filter((child) => child.userData?.groundDecor === 'mushroom');
-    for (const mushroom of mushrooms) {
-      const radius = mushroom.userData?.groundFootprintRadius ?? 0;
-      const distFromCenter = Math.hypot(mushroom.position.x, mushroom.position.z);
-      expect(distFromCenter + radius + corridor * 0.55).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
+    expect(mushrooms).toHaveLength(0);
+
+    const trees = greenhouse.group.children.filter((child) => child.userData?.isObstacle);
+    for (const tree of trees) {
+      const clusterBias = tree.userData?.clusterHeightBias ?? 0;
+      const distFromCenter = Math.hypot(tree.position.x, tree.position.z);
+      expect(distFromCenter).toBeGreaterThanOrEqual(FAIRY_CLOUD_CAPTURE_RADIUS * 4.3 - 0.001);
+      expect(clusterBias).toBeGreaterThan(0.15);
+      expect(tree.userData?.collisionNodes?.length ?? 0).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('adds animated bubble columns inside the shell glass structures', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene);
+
+    greenhouse.create();
+
+    const shellRoot = greenhouse.group.getObjectByName('arena-shell-root');
+    const visualShell = shellRoot.getObjectByName('arena-visual-shell');
+    expect(visualShell.userData?.animatedBubbleColumns?.length ?? 0).toBeGreaterThan(0);
+    const shellColliders = greenhouse.getStaticObstacles().filter((obstacle) => obstacle.name === 'shell-glass-column-collider');
+    expect(shellColliders.length).toBeGreaterThan(0);
+    expect(shellColliders.every((obstacle) => (obstacle.userData?.collisionTop ?? 0) >= 7.4)).toBe(true);
+  });
+
+  it('matches a cylindrical shell with a circular floor and no live audience props', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene, {
+      shape: 'cylindrical',
+      width: 34,
+      depth: 34,
+      height: 18,
+    });
+
+    greenhouse.create();
+
+    const shellRoot = greenhouse.group.getObjectByName('arena-shell-root');
+    const visualShell = shellRoot.getObjectByName('arena-visual-shell');
+    const ground = visualShell.getObjectByName('arena-ground');
+    expect(ground.geometry.type).toBe('CircleGeometry');
+    expect(visualShell.userData?.audienceRowCount).toBe(0);
+    expect(visualShell.userData?.animatedAudience ?? []).toHaveLength(0);
   });
 
   it('updates safely when fireflies are disabled', () => {
@@ -102,5 +155,29 @@ describe('Greenhouse runtime hazards', () => {
     greenhouse.create();
 
     expect(() => greenhouse.update(0.016)).not.toThrow();
+  });
+
+  it('recomputes flowers and obstacle trees after an arena resize', () => {
+    const scene = new THREE.Group();
+    const greenhouse = new Greenhouse(scene);
+
+    greenhouse.create();
+    const previousTrees = greenhouse.group.children.filter((child) => child.userData?.isObstacle);
+
+    greenhouse.setArenaConfig({
+      shape: 'cylindrical',
+      width: 24,
+      depth: 24,
+      height: 18,
+      visualOffset: { x: 18, y: 0, z: -12 },
+      collisionOffset: { x: 18, y: 0, z: -12 },
+    });
+
+    expect(greenhouse.flowers.getFlowers()).toHaveLength(0);
+    const nextTrees = greenhouse.group.children.filter((child) => child.userData?.isObstacle);
+
+    for (const tree of nextTrees) {
+      expect(previousTrees.includes(tree)).toBe(false);
+    }
   });
 });

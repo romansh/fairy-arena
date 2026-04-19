@@ -66,6 +66,23 @@ describe('Game pause on pointer unlock', () => {
     expect(game.pauseMenu.pause).not.toHaveBeenCalled();
   });
 
+  it('shows a relock hint instead of pausing during post-respawn unlock grace', () => {
+    const game = Object.create(Game.prototype);
+    game.input = { anyClickEver: true, isTouchDevice: false };
+    game.pauseMenu = { isPaused: false, pause: vi.fn() };
+    game.tuningPanel = { _isOpen: false };
+    game.arenaEditor = { isOpen: false };
+    game.hud = { showPointerLockHint: vi.fn(), hidePointerLockHint: vi.fn() };
+    game._running = true;
+    game._roundResetPending = false;
+    game._pointerUnlockGraceUntil = performance.now() + 1000;
+
+    game._handlePointerLockChange(false);
+
+    expect(game.pauseMenu.pause).not.toHaveBeenCalled();
+    expect(game.hud.showPointerLockHint).toHaveBeenCalled();
+  });
+
   it('enters free spectator mode without resetting the run state', () => {
     const game = Object.create(Game.prototype);
     game.player = {
@@ -138,6 +155,75 @@ describe('Game pause on pointer unlock', () => {
     expect(onExit).toHaveBeenCalledTimes(1);
     expect(onResume).not.toHaveBeenCalled();
     expect(pauseMenu._overlay.style.display).toBe('none');
+  });
+
+  it('passes current round info and a reset-current-round action into the pause menu', () => {
+    const game = Object.create(Game.prototype);
+    game._freeSpectatorState = { active: false };
+    game.pauseMenu = { pause: vi.fn() };
+    game.scoring = { clearRecords: vi.fn(), score: 0, getBestScore: () => 0 };
+    game.hud = { updateObjectiveScore: vi.fn(), showKillFeed: vi.fn() };
+    game._resetRound = vi.fn();
+    game._getRoundNumber = () => 4;
+    game._getCurrentTeamSize = () => 6;
+    game._enterFreeSpectatorMode = vi.fn();
+
+    game._openPauseMenu();
+
+    expect(game.pauseMenu.pause).toHaveBeenCalledTimes(1);
+    const options = game.pauseMenu.pause.mock.calls[0][4];
+    expect(options.roundLabel).toContain('ROUND 4');
+    expect(options.roundLabel).toContain('6 PER TEAM');
+    options.onResetCurrentRound();
+    expect(game._resetRound).toHaveBeenCalledWith({ rebuildBots: true });
+  });
+
+  it('keeps the current round team size when resetting only the current round', () => {
+    const game = Object.create(Game.prototype);
+    game.weapon = { cleanup: vi.fn() };
+    game.renderer = { scene: {}, setCameraMode: vi.fn() };
+    game.combat = { recentExplosions: [] };
+    game._respawnTimers = new Map();
+    game.cloud = { reset: vi.fn() };
+    game.scoring = { resetSession: vi.fn(), resetRound: vi.fn() };
+    game._resetCloudCatchSummary = vi.fn();
+    game._rebuildBotRoster = vi.fn();
+    game._spawnPlayer = vi.fn();
+    game.introFlow = { resetToSpectator: vi.fn() };
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      velocity: new THREE.Vector3(),
+      position: new THREE.Vector3(),
+      mesh: { visible: true },
+    };
+    game.bots = [{}];
+    game._persistRoundProgress = vi.fn();
+    game._getInitialTeamSize = () => 3;
+    game._getDesiredBotCount = () => 1;
+    game._currentTeamSize = 6;
+
+    game._resetRound({ rebuildBots: true });
+
+    expect(game._currentTeamSize).toBe(6);
+    expect(game._persistRoundProgress).toHaveBeenCalled();
+  });
+
+  it('loads the highest reached round team size from storage', () => {
+    const game = Object.create(Game.prototype);
+    game.runtimeTuning = { initialTeamSize: 3 };
+    const originalStorage = globalThis.localStorage;
+    const storage = {
+      getItem() { return JSON.stringify({ highestTeamSize: 7, currentTeamSize: 4 }); },
+      setItem() {},
+    };
+
+    try {
+      globalThis.localStorage = storage;
+      expect(game._loadPersistedCurrentTeamSize()).toBe(7);
+    } finally {
+      globalThis.localStorage = originalStorage;
+    }
   });
 
   it('applies the fixed default team colors to actors', () => {

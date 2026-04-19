@@ -37,4 +37,21 @@ describe('SpawnSystem', () => {
     expect(spawn.x).toBe(12);
     expect(spawn.z).toBe(0);
   });
+
+  it('prefers a different altitude lane when nearby airspace is already crowded', () => {
+    const system = new SpawnSystem();
+    system.init([
+      new THREE.Vector3(0, 12, 0),
+      new THREE.Vector3(0, 4.5, 0),
+    ]);
+
+    const spawn = system.selectSpawn([
+      {
+        isDead: false,
+        position: new THREE.Vector3(2, 11.6, 1),
+      },
+    ], [], null);
+
+    expect(spawn.y).toBeLessThan(6);
+  });
 });

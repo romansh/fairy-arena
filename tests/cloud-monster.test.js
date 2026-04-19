@@ -91,6 +91,27 @@ describe('CloudMonster targeting', () => {
     expect(cloud.velocity.x).toBeGreaterThan(0);
   });
 
+  it('commits upward when the target is well above the cloud', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 5.5, 0);
+    cloud.velocity.set(0, 0, 0);
+
+    const highPlayer = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(0.4, 13.5, 0),
+    };
+
+    cloud.update(0.25, highPlayer, []);
+
+    expect(cloud.velocity.y).toBeGreaterThan(2.5);
+  });
+
   it('keeps patrol movement below the top lane of the arena', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
@@ -108,6 +129,26 @@ describe('CloudMonster targeting', () => {
 
     expect(cloud._patrolAltitude).toBeGreaterThanOrEqual(ARENA_HEIGHT * 0.48);
     expect(cloud._maxAltitude).toBeGreaterThanOrEqual(ARENA_HEIGHT - 4.2);
+  });
+
+  it('recenters cloud patrol and reset positions to the arena offset', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+
+    cloud.setArenaConfig({
+      shape: 'cylindrical',
+      width: 60,
+      depth: 60,
+      height: 28,
+      visualOffset: { x: 12, y: 3, z: -8 },
+      collisionOffset: { x: 12, y: 3, z: -8 },
+    });
+    cloud.reset([]);
+
+    expect(cloud.position.x).toBeCloseTo(12);
+    expect(cloud.position.y).toBeCloseTo(13);
+    expect(cloud.position.z).toBeCloseTo(-8);
+    expect(cloud._patrolAltitude).toBeGreaterThanOrEqual(3 + 28 * 0.48);
   });
 
   it('shrinks capture reach when tuning lowers the cloud capture diameter', () => {
