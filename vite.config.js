@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const tuningFilePath = path.join(rootDir, 'public', 'game-tuning.json');
+const arenaMapsDir = path.join(rootDir, 'public', 'arena-maps');
 
 export default defineConfig({
   root: '.',
@@ -53,6 +54,62 @@ export default defineConfig({
               res.end(JSON.stringify({ ok: false, error: error.message }));
             }
           });
+        });
+
+        server.middlewares.use('/__arena-map', async (req, res) => {
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end('Method Not Allowed');
+            return;
+          }
+
+          let body = '';
+          req.on('data', (chunk) => {
+            body += chunk;
+          });
+
+          req.on('end', async () => {
+            try {
+              const parsed = JSON.parse(body || '{}');
+              const filename = String(parsed.filename || '').replace(/[^a-z0-9._-]/gi, '-').replace(/-+/g, '-');
+              if (!filename.endsWith('.json')) {
+                throw new Error('filename must end with .json');
+              }
+              await fs.mkdir(arenaMapsDir, { recursive: true });
+              const outputPath = path.join(arenaMapsDir, path.basename(filename));
+              await fs.writeFile(outputPath, `${JSON.stringify(parsed.payload ?? {}, null, 2)}\n`, 'utf8');
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: true, file: `/arena-maps/${path.basename(filename)}` }));
+            } catch (error) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: error.message }));
+            }
+          });
+        });
+
+        server.middlewares.use('/__arena-maps', async (_req, res) => {
+          try {
+            await fs.mkdir(arenaMapsDir, { recursive: true });
+            const entries = await fs.readdir(arenaMapsDir, { withFileTypes: true });
+            const maps = await Promise.all(entries
+              .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+              .map(async (entry) => {
+                const stats = await fs.stat(path.join(arenaMapsDir, entry.name));
+                return {
+                  file: entry.name,
+                  label: `${entry.name.replace(/\.json$/i, '')} (${new Date(stats.mtimeMs).toLocaleString('sv-SE').replace(' ', ' ')})`,
+                  updatedAt: new Date(stats.mtimeMs).toISOString(),
+                };
+              }));
+            maps.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, maps }));
+          } catch (error) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: error.message, maps: [] }));
+          }
         });
       },
     },
