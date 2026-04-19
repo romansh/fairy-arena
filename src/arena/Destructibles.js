@@ -8,7 +8,22 @@ export class Destructibles {
     this._respawnQueue = [];
   }
 
+  clear() {
+    for (const petal of this._loosePetals) {
+      this._parent.remove(petal);
+      petal.geometry?.dispose?.();
+      petal.material?.dispose?.();
+    }
+    for (const entry of this._respawnQueue) {
+      if (entry?.petal) entry.petal.visible = true;
+    }
+    this._loosePetals.length = 0;
+    this._respawnQueue.length = 0;
+    this._flowers = [];
+  }
+
   create(flowers) {
+    this.clear();
     // petals are already part of flower meshes, we track them for destruction
     this._flowers = flowers;
   }

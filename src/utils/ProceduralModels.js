@@ -14,6 +14,11 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const loaded = createModelInstance('fairy');
   if (loaded) {
     recolorFairyMesh(loaded, color);
+    loaded.traverse((node) => {
+      if (!node?.isMesh) return;
+      node.castShadow = false;
+      node.receiveShadow = false;
+    });
     return loaded;
   }
 
@@ -22,8 +27,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const dressMat = new THREE.MeshStandardMaterial({
     color,
     emissive: color,
-    emissiveIntensity: 0.14,
-    roughness: 0.62,
+    emissiveIntensity: 0.24,
+    roughness: 0.52,
     flatShading: true,
   });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xffe2d1, roughness: 0.58, flatShading: true });
@@ -149,7 +154,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     transparent: true,
     opacity: 0.84,
     emissive: color,
-    emissiveIntensity: 0.08,
+    emissiveIntensity: 0.2,
     side: THREE.DoubleSide,
     depthWrite: false,
     flatShading: true,
@@ -236,21 +241,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   star.position.set(0, 0, FAIRY_RADIUS * 1.03);
   launcher.add(star);
 
-  const glowGeo = getSharedGeo('fairyGlow', () => new THREE.SphereGeometry(FAIRY_RADIUS * 1.18, 12, 10));
-  const glow = new THREE.Mesh(glowGeo, new THREE.MeshStandardMaterial({
-    color,
-    emissive: color,
-    emissiveIntensity: 0.18,
-    transparent: true,
-    opacity: 0.05,
-    flatShading: true,
-  }));
-  glow.name = 'fairyGlow';
-  glow.position.set(0, FAIRY_RADIUS * 0.78, 0.03);
-  group.add(glow);
-
   group.userData.wings = [wingL, wingR];
-  group.userData.glow = glow;
+  group.userData.glow = null;
   group.userData.bodyMat = dressMat;
   group.userData.wingMat = wingMat;
   group.userData.star = star;
@@ -259,6 +251,12 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
   group.userData.ceilingClearanceY = 1.9;
   group.userData.domeCollisionRadius = 1.02;
+
+  group.traverse((node) => {
+    if (!node?.isMesh) return;
+    node.castShadow = false;
+    node.receiveShadow = false;
+  });
 
   return group;
 }
@@ -692,6 +690,7 @@ export function createMushroomMesh() {
   const loaded = createModelInstance('mushroom');
   if (loaded) {
     recolorMushroomMesh(loaded);
+    enrichMushroomMesh(loaded);
     return loaded;
   }
 
@@ -721,66 +720,146 @@ export function createMushroomMesh() {
   }
 
   group.userData.decorPalette = 'earthy-mushroom';
+  group.userData.radius = 0.42;
 
   return group;
 }
 
 export function createGrassPatch() {
-  const loaded = createModelInstance('grass');
-  if (loaded) return loaded;
+  const group = new THREE.Group();
+  group.name = 'grass';
 
-  const geometries = [];
-  const _m = new THREE.Matrix4();
-  const _q = new THREE.Quaternion();
-  const _v = new THREE.Vector3();
-  const _s = new THREE.Vector3(1, 1, 1);
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: 0x455d72,
+    emissive: 0x172636,
+    emissiveIntensity: 0.16,
+    roughness: 0.42,
+    metalness: 0.48,
+    flatShading: true,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: 0xe5f9ff,
+    emissive: 0x74e6ff,
+    emissiveIntensity: 0.34,
+    transparent: true,
+    opacity: 0.82,
+    roughness: 0.14,
+    metalness: 0.02,
+    depthWrite: false,
+  });
 
-  function addBranch(mat, radius, len, depth) {
-    const isLeaf = depth >= 3;
-    // Tweak to look more like a tree rather than a cactus
-    const geo = isLeaf ? new THREE.ConeGeometry(radius * 5.0, len * 1.5, 8) : new THREE.CylinderGeometry(radius * 0.7, radius, len, 8);
-    geo.translate(0, len / 2, 0);
-    geo.applyMatrix4(mat);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 3.4, 6), trunkMat);
+  trunk.position.y = 1.7;
+  group.add(trunk);
 
-    const color = isLeaf ? [0.2, 0.5, 0.15] : [0.4, 0.25, 0.15]; 
-    const colors = new Float32Array(geo.attributes.position.count * 3);
-    for (let j = 0; j < colors.length; j += 3) {
-      // leaves get varied green, trunk gets slight brown variations
-      colors[j] = color[0] + (Math.random()-0.5)*0.1;
-      colors[j+1] = color[1] + (Math.random()-0.5)*0.1;
-      colors[j+2] = color[2] + (Math.random()-0.5)*0.1;
+  const orbGeo = new THREE.SphereGeometry(0.52, 12, 12);
+  const orbs = [
+    { x: 0, y: 2.7, z: 0, s: 1.04 },
+    { x: -0.38, y: 3.08, z: 0.14, s: 0.76 },
+    { x: 0.42, y: 3.16, z: -0.08, s: 0.8 },
+    { x: 0.12, y: 3.6, z: 0.34, s: 0.58 },
+    { x: -0.08, y: 3.88, z: -0.3, s: 0.5 },
+  ];
+  for (const orb of orbs) {
+    const mesh = new THREE.Mesh(orbGeo, glowMat.clone());
+    mesh.position.set(orb.x, orb.y, orb.z);
+    mesh.scale.setScalar(orb.s);
+    group.add(mesh);
+  }
+
+  group.userData.radius = 0.92;
+  group.userData.collisionTemplate = orbs.map((orb) => ({
+    offsetX: orb.x,
+    offsetZ: orb.z,
+    radius: 0.42 * orb.s,
+    top: orb.y + 0.44 * orb.s,
+  }));
+  return group;
+}
+
+export function recolorGrassPatch(group) {
+  group.userData.decorPalette = 'cyber-grove';
+  group.traverse((node) => {
+    if (!node?.isMesh || !node.material) return;
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) {
+      if (!material?.color) continue;
+      if (material.color.g >= material.color.r && material.color.g >= material.color.b) {
+        material.color.setHex(0xe8fbff);
+        if (material.emissive) material.emissive.setHex(0x4ccfff);
+      } else {
+        material.color.setHex(0x7b8f9f);
+        if (material.emissive) material.emissive.setHex(0x1e2a36);
+      }
+      material.roughness = Math.min(1, (material.roughness ?? 0.8) + 0.08);
     }
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometries.push(geo);
+  });
+}
 
-    if (isLeaf) return;
+function enrichGrassPatch(group) {
+  if (group.userData?.enrichedGrassPatch) return;
+  group.userData.enrichedGrassPatch = true;
 
-    const tipMat = mat.clone().multiply(new THREE.Matrix4().makeTranslation(0, len, 0));
-    const branches = depth === 0 ? 4 : 2;
-    for (let i = 0; i < branches; i++) {
-        const branchMat = tipMat.clone();
-        // Spread branches wider
-        const rx = (Math.random() - 0.5) * 2.2;
-        const ry = Math.random() * Math.PI * 2;
-        const rz = (Math.random() - 0.5) * 2.2;
-        branchMat.multiply(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')));
-        addBranch(branchMat, radius * 0.65, len * 0.85, depth + 1);
+  const leafGeo = new THREE.SphereGeometry(0.28, 10, 8);
+  const glowGeo = new THREE.SphereGeometry(0.12, 10, 8);
+  const leafMat = new THREE.MeshStandardMaterial({
+    color: 0xc9f6ff,
+    emissive: 0x47d9ff,
+    emissiveIntensity: 0.18,
+    roughness: 0.52,
+    metalness: 0.05,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: 0xf7c8ff,
+    emissive: 0xff86ef,
+    emissiveIntensity: 0.42,
+    roughness: 0.22,
+    metalness: 0.03,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+
+  for (let ring = 0; ring < 3; ring++) {
+    const count = 3 + ring * 2;
+    const radius = 0.34 + ring * 0.24;
+    const y = 2.1 + ring * 0.56;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + ring * 0.18;
+      const leaf = new THREE.Mesh(leafGeo, leafMat.clone());
+      leaf.position.set(Math.cos(angle) * radius, y + Math.sin(angle * 2) * 0.18, Math.sin(angle) * radius);
+      leaf.scale.set(0.7, 1.28, 0.42);
+      group.add(leaf);
     }
   }
 
-  const baseMat = new THREE.Matrix4();
-  addBranch(baseMat, 0.5, 4.0, 0);
+  for (let i = 0; i < 4; i++) {
+    const glow = new THREE.Mesh(glowGeo, glowMat.clone());
+    const angle = (i / 4) * Math.PI * 2;
+    glow.position.set(Math.cos(angle) * 0.52, 3.0 + (i % 2) * 0.18, Math.sin(angle) * 0.52);
+    glow.scale.set(0.92, 1.32, 0.92);
+    group.add(glow);
+  }
+}
 
-  const mergedGeo = mergeGeometries(geometries);
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
-  const mesh = new THREE.Mesh(mergedGeo, mat);
-  mesh.name = 'grass';
-  
-  // Make trees look more like actual trees instead of grass clumps
-  // Scale the trunk up slightly and give it more height.
-  mesh.scale.set(0.6, 2.5, 0.6); 
-  
-  return mesh;
+function enrichMushroomMesh(group) {
+  if (group.userData?.enrichedMushroomPatch) return;
+  group.userData.enrichedMushroomPatch = true;
+  const haloMat = new THREE.MeshStandardMaterial({
+    color: 0xfff2b8,
+    emissive: 0xffb14d,
+    emissiveIntensity: 0.36,
+    transparent: true,
+    opacity: 0.7,
+    roughness: 0.22,
+    metalness: 0.02,
+    depthWrite: false,
+  });
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.035, 8, 20), haloMat);
+  halo.rotation.x = Math.PI * 0.5;
+  halo.scale.setScalar(0.8);
+  halo.position.y = 0.28;
+  group.add(halo);
 }
 
 export function recolorFairyMesh(group, color) {

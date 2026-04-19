@@ -10,6 +10,10 @@ function planarDist(a, b) {
   return Math.hypot(dx, dz);
 }
 
+function altitudeGap(a, b) {
+  return Math.abs((a?.y ?? 0) - (b?.y ?? 0));
+}
+
 export class SpawnSystem {
   constructor() {
     this._points = [];
@@ -58,7 +62,14 @@ export class SpawnSystem {
       let score = 0;
       // farther from enemies = better
       for (const e of entities) {
-        if (!e.isDead) score += dist(point, e.position) * 0.5;
+        if (e.isDead) continue;
+        score += dist(point, e.position) * 0.5;
+        const planar = planarDist(point, e.position);
+        const yGap = altitudeGap(point, e.position);
+        if (planar < 8) {
+          score += Math.min(4, yGap * 1.2);
+          if (yGap < 2.4) score -= (2.4 - yGap) * 2.8;
+        }
       }
       // randomness
       score += randRange(-2, 2);

@@ -53,7 +53,15 @@ export class Flowers {
     this._flowers = [];
   }
 
+  clear() {
+    for (const flower of this._flowers) {
+      flower.mesh?.removeFromParent?.();
+    }
+    this._flowers.length = 0;
+  }
+
   create(count, options = {}) {
+    this.clear();
     const canPlace = options.canPlace ?? (() => true);
     const getMaxRadius = options.getMaxRadius ?? ((occupancyRadius) => Math.max(4, ARENA_RADIUS - occupancyRadius - FLOWER_WALL_CLEARANCE));
     for (let i = 0; i < count; i++) {

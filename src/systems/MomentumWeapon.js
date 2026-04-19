@@ -25,6 +25,7 @@ const _movingDirB = new THREE.Vector3();
 const _movingBetween = new THREE.Vector3();
 const _movingClosestA = new THREE.Vector3();
 const _movingClosestB = new THREE.Vector3();
+const _staticHitPoint = new THREE.Vector3();
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
   const launcherBarrel = fairy.mesh?.userData?.launcherBarrel;
@@ -127,10 +128,12 @@ export class MomentumWeapon {
     this._resolvedShots = [];
     this._beamLines = [];
     this._hitscanHits = []; // hitscan beam visuals
+    this._arena = null;
   }
 
   update(fairies, dt, scene, arena, cloud = null, camera = null) {
     const newShots = [];
+    this._arena = arena ?? null;
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
     this._updateBeamLines(dt, scene);
@@ -179,20 +182,26 @@ export class MomentumWeapon {
             }
           }
         }
+
+        const staticHit = this._intersectArenaDecor(origin, dir, this._arena, hitDistance);
+        if (staticHit && staticHit.distance < hitDistance) {
+          hitDistance = staticHit.distance;
+          hit = null;
+        }
         
-          if (hit) {
-            this._hitscanHits.push({
-             type: 'plasma',
-             owner: fairy,
-             direction: dir.clone(),
-             power,
-             position: hit.position.clone(),
-             endPoint: origin.clone().add(dir.clone().multiplyScalar(hitDistance)),
-             hitEntity: hit,
-             hitCloud: false,
-             sideSign: Math.sign((-dir.z) + dir.x) || 1,
-             distance: hitDistance,
-            });
+        if (hit) {
+          this._hitscanHits.push({
+           type: 'plasma',
+           owner: fairy,
+           direction: dir.clone(),
+           power,
+           position: hit.position.clone(),
+           endPoint: origin.clone().add(dir.clone().multiplyScalar(hitDistance)),
+           hitEntity: hit,
+           hitCloud: false,
+           sideSign: Math.sign((-dir.z) + dir.x) || 1,
+           distance: hitDistance,
+          });
         }
         
         // Visual: for the player, move the visible slug close to camera so it reads more like FPS.
@@ -317,6 +326,13 @@ export class MomentumWeapon {
         hitEntity = null;
         hitCloud = true;
       }
+    }
+
+    const staticHit = this._intersectArenaDecor(origin, direction, this._arena, hitDistance);
+    if (staticHit && staticHit.distance < hitDistance) {
+      hitDistance = staticHit.distance;
+      hitEntity = null;
+      hitCloud = false;
     }
 
     const endPoint = origin.clone().addScaledVector(direction, hitDistance);
@@ -483,6 +499,13 @@ export class MomentumWeapon {
         }
       }
 
+      const staticHit = this._intersectArenaDecorSegment(bolt.previousPosition, bolt.position, this._arena, hitDistance);
+      if (staticHit && staticHit.distance < hitDistance) {
+        hitDistance = staticHit.distance;
+        hitEntity = null;
+        hitCloud = false;
+      }
+
       if (hitEntity || hitCloud) {
         const hitPoint = bolt.previousPosition.clone().addScaledVector(bolt.direction, Math.min(step, hitDistance));
         this._resolvedShots.push({
@@ -578,6 +601,72 @@ export class MomentumWeapon {
     return _movingClosestA.distanceTo(_movingClosestB);
   }
 
+  _intersectArenaDecor(origin, direction, arena, maxDist) {
+    if (!arena?.getStaticObstacles) return null;
+
+    let bestHit = null;
+    let bestDistance = maxDist;
+    for (const obstacle of arena.getStaticObstacles()) {
+      for (const candidate of this._getArenaDecorCollisionCandidates(obstacle, origin.y)) {
+        if (origin.y > candidate.top) continue;
+        const center = _staticHitPoint.set(candidate.x, origin.y, candidate.z);
+        const distance = this._intersectSphere(origin, direction, center, candidate.radius, bestDistance);
+        if (distance !== null && distance < bestDistance) {
+          bestDistance = distance;
+          bestHit = { distance, obstacle };
+        }
+      }
+    }
+
+    return bestHit;
+  }
+
+  _intersectArenaDecorSegment(start, end, arena, maxDist) {
+    if (!arena?.getStaticObstacles) return null;
+
+    let bestHit = null;
+    let bestDistance = maxDist;
+    for (const obstacle of arena.getStaticObstacles()) {
+      for (const candidate of this._getArenaDecorCollisionCandidates(obstacle, (start.y + end.y) * 0.5)) {
+        if (Math.min(start.y, end.y) > candidate.top) continue;
+        const center = _staticHitPoint.set(candidate.x, (start.y + end.y) * 0.5, candidate.z);
+        const distance = this._intersectSegmentSphere(start, end, center, candidate.radius);
+        if (distance !== null && distance < bestDistance) {
+          bestDistance = distance;
+          bestHit = { distance, obstacle };
+        }
+      }
+    }
+
+    return bestHit;
+  }
+
+  _getArenaDecorCollisionCandidates(obstacle, sampleY) {
+    const candidates = [];
+    const radius = obstacle?.userData?.radius;
+    if (!Number.isFinite(radius) || radius <= 0 || !obstacle?.position) return candidates;
+
+    const obstacleBaseY = obstacle.position.y ?? 0;
+    const baseTop = obstacleBaseY + (obstacle.userData?.collisionTop ?? obstacle.userData?.top ?? Infinity);
+    candidates.push({ x: obstacle.position.x, z: obstacle.position.z, radius, top: baseTop });
+
+    const rotationY = obstacle.rotation?.y ?? 0;
+    const cosY = Math.cos(rotationY);
+    const sinY = Math.sin(rotationY);
+    for (const node of obstacle.userData?.collisionNodes ?? []) {
+      const offsetX = node.offsetX ?? 0;
+      const offsetZ = node.offsetZ ?? 0;
+      candidates.push({
+        x: obstacle.position.x + offsetX * cosY - offsetZ * sinY,
+        z: obstacle.position.z + offsetX * sinY + offsetZ * cosY,
+        radius: node.radius ?? radius,
+        top: obstacleBaseY + (node.top ?? (obstacle.userData?.collisionTop ?? obstacle.userData?.top ?? Infinity)),
+      });
+    }
+
+    return candidates;
+  }
+
   collectResolvedShots() {
     const resolved = this._resolvedShots;
     this._resolvedShots = [];
@@ -609,18 +698,25 @@ export class MomentumWeapon {
 
     if (!arena?.group) return;
 
-    const obstacles = arena.group.children.filter(c => c.userData.isObstacle);
+    const obstacles = arena.getStaticObstacles?.() ?? arena.group.children.filter(c => c.userData.isObstacle);
     for (const obstacle of obstacles) {
       if (rocket.hasExploded) return;
-      const dx = rocket.position.x - obstacle.position.x;
-      const dz = rocket.position.z - obstacle.position.z;
-      const minDist = rocket.radius + (obstacle.userData.radius || 1);
-      const distSq = dx * dx + dz * dz;
-      if (distSq < minDist * minDist) {
-        const dist = Math.max(0.0001, Math.sqrt(distSq));
-        _bounceNormal.set(dx / dist, 0, dz / dist);
-        rocket.position.x = obstacle.position.x + _bounceNormal.x * minDist;
-        rocket.position.z = obstacle.position.z + _bounceNormal.z * minDist;
+      let bestCollision = null;
+      for (const candidate of this._getArenaDecorCollisionCandidates(obstacle, rocket.position.y)) {
+        const dx = rocket.position.x - candidate.x;
+        const dz = rocket.position.z - candidate.z;
+        const minDist = rocket.radius + candidate.radius;
+        const distSq = dx * dx + dz * dz;
+        if (rocket.position.y > candidate.top || distSq >= minDist * minDist) continue;
+        if (!bestCollision || distSq < bestCollision.distSq) {
+          bestCollision = { dx, dz, minDist, distSq, x: candidate.x, z: candidate.z };
+        }
+      }
+      if (bestCollision) {
+        const dist = Math.max(0.0001, Math.sqrt(bestCollision.distSq));
+        _bounceNormal.set(bestCollision.dx / dist, 0, bestCollision.dz / dist);
+        rocket.position.x = bestCollision.x + _bounceNormal.x * bestCollision.minDist;
+        rocket.position.z = bestCollision.z + _bounceNormal.z * bestCollision.minDist;
         rocket.position.addScaledVector(_bounceNormal, 0.04);
         if (rocket.bounceGrace <= 0) reflectRocket(rocket, _bounceNormal);
       }

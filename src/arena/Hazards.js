@@ -11,6 +11,18 @@ export class Hazards {
     this._hazardZones = [];
   }
 
+  clear() {
+    for (const puddle of this._puddles) {
+      puddle.mesh?.removeFromParent?.();
+    }
+    for (const dew of this._dewDrops) {
+      dew.mesh?.removeFromParent?.();
+    }
+    this._puddles.length = 0;
+    this._dewDrops.length = 0;
+    this._hazardZones.length = 0;
+  }
+
   _applyToMaterials(object3d, callback) {
     if (!object3d) return;
 
@@ -36,6 +48,8 @@ export class Hazards {
   }
 
   createPuddles(count) {
+    this.clear();
+    if (count <= 0) return;
     for (let i = 0; i < count; i++) {
       const radius = randRange(2.4, 4.6);
       const mesh = createWaterMesh(radius);
@@ -101,17 +115,6 @@ export class Hazards {
   checkDamage(entity, dt) {
     let totalDamage = 0;
     let inHazard = false;
-
-    // puddles
-    for (const p of this._puddles) {
-      const dx = entity.position.x - p.position.x;
-      const dz = entity.position.z - p.position.z;
-      const dist2d = Math.sqrt(dx * dx + dz * dz);
-      if (dist2d < p.radius && entity.position.y < 0.5) {
-        totalDamage += p.damagePerSec * dt;
-        inHazard = true;
-      }
-    }
 
     // dew drops
     for (const d of this._dewDrops) {

@@ -137,7 +137,7 @@ const PARTICLE_PRESETS = {
     spread: 0.09, gravity: -0.1, drag: 0.9, upward: 0.08,
   },
   explosion: {
-    count: 28, color: 0xffaa33, speed: 8.8, life: 0.8, size: 0.32,
+    count: 18, color: 0xffaa33, speed: 7.2, life: 0.7, size: 0.28,
     spread: 0.42, gravity: -4.8, drag: 0.92, upward: 2.8,
   },
   wingTrail: {
@@ -181,7 +181,7 @@ const PARTICLE_PRESETS = {
     spread: 0.12, gravity: -3, drag: 0.90, upward: 0,
   },
   laserImpact: {
-    count: 10, color: 0x88eeff, speed: 4.4, life: 0.22, size: 0.14,
+    count: 6, color: 0x88eeff, speed: 3.6, life: 0.18, size: 0.12,
     spread: 0.08, gravity: -0.5, drag: 0.9, upward: 0.2,
   },
   bubblePop: {
@@ -189,7 +189,7 @@ const PARTICLE_PRESETS = {
     spread: 0.15, gravity: -1, drag: 0.94, upward: 1.5,
   },
   laserHitMark: {
-    count: 6, color: 0xff2200, speed: 1.8, life: 0.3, size: 0.2,
+    count: 4, color: 0xff2200, speed: 1.5, life: 0.24, size: 0.16,
     spread: 0.06, gravity: 0, drag: 0.92, upward: 0,
   },
   fanDust: {
