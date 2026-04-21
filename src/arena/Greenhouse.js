@@ -278,9 +278,12 @@ export class Greenhouse {
   }
 
   _createGrass(count) {
+    const stepCount = Math.max(1, Math.round(this._arenaConfig.treeHeightFifths));
     for (let i = 0; i < count; i++) {
       const patch = createGrassPatch();
-      const s = randRange(2.0, 3.35);
+      const treeHeightFifths = 1 + (i % stepCount);
+      const baseHeight = this._arenaConfig.height * (treeHeightFifths / 5);
+      const s = THREE.MathUtils.clamp((baseHeight / 3.35) + randRange(-0.14, 0.18), 1.15, 3.45);
       const baseRadius = patch.userData?.radius ?? 1.16;
       const obstacleRadius = baseRadius * s;
       const placementRadius = obstacleRadius + 0.46;
@@ -306,6 +309,7 @@ export class Greenhouse {
       patch.userData.collisionTop = 4.25 * s + collisionLift;
       patch.userData.collisionNodes = this._buildGrassCollisionNodes(patch, s, collisionLift);
       patch.userData.clusterHeightBias = collisionLift;
+      patch.userData.treeHeightFifths = treeHeightFifths;
       patch.userData.groundDecor = 'sky-cluster';
       
       this.group.add(patch);
@@ -316,7 +320,7 @@ export class Greenhouse {
 
   _tintTreePatch(patch, index) {
     const trunkColor = new THREE.Color(TREE_TRUNK_COLORS[index % TREE_TRUNK_COLORS.length]);
-    const orbColor = new THREE.Color().setHSL((0.52 + index * 0.11) % 1, 0.56, 0.78);
+    const orbColor = new THREE.Color().setHSL(Math.random(), 0.64, 0.72);
     patch.children.forEach((child, childIndex) => {
       if (!child?.isMesh || !child.material?.color) return;
       if (childIndex === 0) {
@@ -326,7 +330,7 @@ export class Greenhouse {
       }
       const tint = orbColor.clone().offsetHSL((childIndex - 1) * 0.03, 0, (childIndex % 2) * 0.04 - 0.02);
       child.material.color.copy(tint);
-      child.material.emissive?.copy(tint).multiplyScalar(0.7);
+      child.material.emissive?.copy(tint).multiplyScalar(0.92);
     });
   }
 

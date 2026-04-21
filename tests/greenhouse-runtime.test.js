@@ -126,7 +126,7 @@ describe('Greenhouse runtime hazards', () => {
     expect(visualShell.userData?.animatedBubbleColumns?.length ?? 0).toBeGreaterThan(0);
     const shellColliders = greenhouse.getStaticObstacles().filter((obstacle) => obstacle.name === 'shell-glass-column-collider');
     expect(shellColliders.length).toBeGreaterThan(0);
-    expect(shellColliders.every((obstacle) => (obstacle.userData?.collisionTop ?? 0) >= 7.4)).toBe(true);
+    expect(shellColliders.every((obstacle) => (obstacle.userData?.collisionTop ?? 0) >= 1.2)).toBe(true);
   });
 
   it('matches a cylindrical shell with a circular floor and no live audience props', () => {

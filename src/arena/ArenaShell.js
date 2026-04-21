@@ -593,6 +593,7 @@ function createAccentMaterial(color, options = {}) {
     opacity: options.opacity ?? 1,
     side: options.side ?? THREE.DoubleSide,
     depthWrite: options.depthWrite ?? true,
+    depthTest: options.depthTest ?? true,
   });
 }
 
@@ -653,10 +654,11 @@ function addCylindricalAccents(root, config) {
   const radius = Math.max(4, Math.min(config.width, config.depth) * 0.5 - 0.65);
   const topRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius, 0.12, 8, 72),
-    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.42, transparent: true, opacity: 0.88, depthWrite: false }),
+    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.42, transparent: true, opacity: 0.88, depthWrite: true }),
   );
   topRing.rotation.x = Math.PI * 0.5;
   topRing.position.y = config.height - 0.42;
+  topRing.renderOrder = -2;
   root.add(topRing);
 
   const bottomRing = new THREE.Mesh(
@@ -689,6 +691,7 @@ function addRectangularAccents(root, config) {
   const halfDepth = config.depth * 0.5;
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1d3950, emissiveIntensity: 0.1, roughness: 0.32 });
   const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: false });
+  const topTrimMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: true });
   const cornerPositions = [
     [-halfWidth + 0.45, halfDepth - 0.45],
     [halfWidth - 0.45, halfDepth - 0.45],
@@ -706,12 +709,14 @@ function addRectangularAccents(root, config) {
     root.add(strip);
   }
 
-  const topX = new THREE.Mesh(new THREE.BoxGeometry(config.width - 1.2, 0.18, 0.12), lightMat);
+  const topX = new THREE.Mesh(new THREE.BoxGeometry(config.width - 1.2, 0.18, 0.12), topTrimMat);
   topX.position.set(0, config.height - 0.35, -halfDepth + 0.22);
+  topX.renderOrder = -2;
   const topX2 = topX.clone();
   topX2.position.z *= -1;
-  const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, config.depth - 1.2), lightMat);
+  const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, config.depth - 1.2), topTrimMat);
   topZ.position.set(-halfWidth + 0.22, config.height - 0.35, 0);
+  topZ.renderOrder = -2;
   const topZ2 = topZ.clone();
   topZ2.position.x *= -1;
   root.add(topX, topX2, topZ, topZ2);
@@ -786,10 +791,12 @@ function addGlassColumns(root, config) {
   const obstacleDefs = [];
   const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: false, roughness: 0.08, metalness: 0.22 });
   const ringMat = createAccentMaterial(0x90efff, { emissiveIntensity: 0.42, transparent: true, opacity: 0.76, depthWrite: false });
+  const stepCount = Math.max(1, Math.round(config.glassColumnHeightFifths));
   for (let i = 0; i < 6; i++) {
     const anchor = getPerimeterAnchor(config, (i / 6) * Math.PI * 2 + Math.PI / 6, 1.85);
     const column = new THREE.Group();
-    const height = 7.4 + (i % 3) * 0.95;
+    const columnHeightFifths = 1 + (i % stepCount);
+    const height = config.height * (columnHeightFifths / 5);
     const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, height, 14, 1, true), glassMat);
     shell.position.y = height * 0.5;
     const ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 8, 20), ringMat);
