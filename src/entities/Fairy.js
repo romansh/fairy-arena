@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Entity } from './Entity.js';
 import {
   MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, MOMENTUM_DECAY,
-  STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, COLOR_PLAYER
+  STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, FAIRY_AIM_COLLISION_RADIUS, COLOR_PLAYER
 } from '../constants.js';
 import { createFairyMesh } from '../utils/ProceduralModels.js';
 
@@ -18,6 +18,7 @@ export class Fairy extends Entity {
     this.color = color;
     this.radius = FAIRY_RADIUS;
     this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
+    this.aimCollisionRadius = FAIRY_AIM_COLLISION_RADIUS;
     this.staticCollisionRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
 
     // momentum weapon system
@@ -159,19 +160,19 @@ export class Fairy extends Entity {
     const downwardDrag = Math.max(0, -this.velocity.y) * 0.12;
     const flapRate = 2.4 + upwardBoost + (this._isStalling ? 0.9 : 0) - downwardDrag;
     this._wingTime += dt * Math.max(1.8, flapRate);
-    const wings = this.mesh?.userData.wings;
-    if (!wings) return;
-    const baseLeftZ = wings[0].userData.baseRotZ ?? wings[0].rotation.z;
-    const baseRightZ = wings[1].userData.baseRotZ ?? wings[1].rotation.z;
-    const baseLeftX = wings[0].userData.baseRotX ?? wings[0].rotation.x;
-    const baseRightX = wings[1].userData.baseRotX ?? wings[1].rotation.x;
+    const [leftWing, rightWing] = this.mesh?.userData.wings ?? [];
+    if (!leftWing || !rightWing) return;
+    const baseLeftZ = leftWing.userData.baseRotZ ?? leftWing.rotation.z;
+    const baseRightZ = rightWing.userData.baseRotZ ?? rightWing.rotation.z;
+    const baseLeftX = leftWing.userData.baseRotX ?? leftWing.rotation.x;
+    const baseRightX = rightWing.userData.baseRotX ?? rightWing.rotation.x;
     const swing = Math.sin(this._wingTime);
     const flutter = swing > 0 ? swing * 0.18 : swing * 0.34;
     const lift = Math.cos(this._wingTime * 0.5) * 0.06;
-    wings[0].rotation.z = baseLeftZ + flutter;
-    wings[1].rotation.z = baseRightZ - flutter;
-    wings[0].rotation.x = baseLeftX + lift;
-    wings[1].rotation.x = baseRightX + lift;
+    leftWing.rotation.z = baseLeftZ + flutter;
+    rightWing.rotation.z = baseRightZ - flutter;
+    leftWing.rotation.x = baseLeftX + lift;
+    rightWing.rotation.x = baseRightX + lift;
   }
 
   _updateVisuals() {
@@ -237,6 +238,10 @@ export class Fairy extends Entity {
 
   getCloudCaptureRadius() {
     return this.cloudCaptureRadius ?? this.radius;
+  }
+
+  getAimCollisionRadius() {
+    return Math.max(this.aimCollisionRadius ?? 0, this.cloudCaptureRadius ?? 0, this.radius);
   }
 
   getStaticCollisionRadius() {
