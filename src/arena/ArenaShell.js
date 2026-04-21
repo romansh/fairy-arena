@@ -546,6 +546,75 @@ function getPerimeterAnchor(config, angle, inset = 0.7) {
   return { x, z, yaw: Math.atan2(x, z) + Math.PI };
 }
 
+function pseudoRandom(index, seed = 0) {
+  const value = Math.sin(index * 127.1 + seed * 311.7) * 43758.5453123;
+  return value - Math.floor(value);
+}
+
+function getDistributedInteriorAnchors(config, count, inset = 2.2) {
+  const anchors = [];
+  if (count <= 0) return anchors;
+
+  const centerClearance = Math.max(2.2, Math.min(config.width, config.depth) * 0.12);
+  if (config.shape === 'rectangular') {
+    const halfWidth = Math.max(2, config.width * 0.5 - inset);
+    const halfDepth = Math.max(2, config.depth * 0.5 - inset);
+    const cols = Math.max(1, Math.ceil(Math.sqrt(count * (halfWidth / Math.max(0.001, halfDepth)))));
+    const rows = Math.max(1, Math.ceil(count / cols));
+
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const u = (col + 0.5) / cols;
+      const v = (row + 0.5) / rows;
+      const jitterX = (pseudoRandom(i, 1) - 0.5) * (halfWidth / Math.max(6, cols * 3));
+      const jitterZ = (pseudoRandom(i, 2) - 0.5) * (halfDepth / Math.max(6, rows * 3));
+      let x = THREE.MathUtils.lerp(-halfWidth, halfWidth, u) + jitterX;
+      let z = THREE.MathUtils.lerp(-halfDepth, halfDepth, v) + jitterZ;
+
+      const centerDist = Math.hypot(x, z);
+      if (centerDist < centerClearance) {
+        if (centerDist < 0.001) {
+          x = centerClearance;
+          z = 0;
+        } else {
+          const scale = centerClearance / centerDist;
+          x *= scale;
+          z *= scale;
+        }
+      }
+
+      anchors.push({ x, z, yaw: Math.atan2(x, z) + Math.PI });
+    }
+    return anchors;
+  }
+
+  const maxX = Math.max(2, config.width * 0.5 - inset);
+  const maxZ = Math.max(2, config.depth * 0.5 - inset);
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) / count;
+    const radius = Math.sqrt(t);
+    const jitter = (pseudoRandom(i, 3) - 0.5) * 0.32;
+    const angle = i * goldenAngle + jitter;
+    let x = Math.cos(angle) * maxX * radius;
+    let z = Math.sin(angle) * maxZ * radius;
+    const centerDist = Math.hypot(x, z);
+    if (centerDist < centerClearance) {
+      if (centerDist < 0.001) {
+        x = centerClearance;
+        z = 0;
+      } else {
+        const scale = centerClearance / centerDist;
+        x *= scale;
+        z *= scale;
+      }
+    }
+    anchors.push({ x, z, yaw: Math.atan2(x, z) + Math.PI });
+  }
+  return anchors;
+}
+
 function createArenaFloorGeometry(config, inset = 0) {
   if (config.shape === 'rectangular') {
     return new THREE.PlaneGeometry(
@@ -658,7 +727,6 @@ function addCylindricalAccents(root, config) {
   );
   topRing.rotation.x = Math.PI * 0.5;
   topRing.position.y = config.height - 0.42;
-  topRing.renderOrder = -2;
   root.add(topRing);
 
   const bottomRing = new THREE.Mesh(
@@ -711,12 +779,10 @@ function addRectangularAccents(root, config) {
 
   const topX = new THREE.Mesh(new THREE.BoxGeometry(config.width - 1.2, 0.18, 0.12), topTrimMat);
   topX.position.set(0, config.height - 0.35, -halfDepth + 0.22);
-  topX.renderOrder = -2;
   const topX2 = topX.clone();
   topX2.position.z *= -1;
   const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, config.depth - 1.2), topTrimMat);
   topZ.position.set(-halfWidth + 0.22, config.height - 0.35, 0);
-  topZ.renderOrder = -2;
   const topZ2 = topZ.clone();
   topZ2.position.x *= -1;
   root.add(topX, topX2, topZ, topZ2);
@@ -791,12 +857,17 @@ function addGlassColumns(root, config) {
   const obstacleDefs = [];
   const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: false, roughness: 0.08, metalness: 0.22 });
   const ringMat = createAccentMaterial(0x90efff, { emissiveIntensity: 0.42, transparent: true, opacity: 0.76, depthWrite: false });
+  const footprint = Math.sqrt(Math.max(1, config.width * config.depth));
+  const columnCount = THREE.MathUtils.clamp(Math.round(4 + footprint / 28), 4, 8);
+  const anchors = getDistributedInteriorAnchors(config, columnCount, 2.8);
+  const columnBaseY = Math.max(0.9, config.height * 0.08);
   const stepCount = Math.max(1, Math.round(config.glassColumnHeightFifths));
-  for (let i = 0; i < 6; i++) {
-    const anchor = getPerimeterAnchor(config, (i / 6) * Math.PI * 2 + Math.PI / 6, 1.85);
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
     const column = new THREE.Group();
     const columnHeightFifths = 1 + (i % stepCount);
-    const height = config.height * (columnHeightFifths / 5);
+    const maxHeight = Math.max(2.2, config.height - columnBaseY - 1.25);
+    const height = Math.min(config.height * (columnHeightFifths / 5), maxHeight);
     const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, height, 14, 1, true), glassMat);
     shell.position.y = height * 0.5;
     const ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 8, 20), ringMat);
@@ -835,7 +906,7 @@ function addGlassColumns(root, config) {
       columnInfo.bubbles.push(bubble);
     }
 
-    column.position.set(anchor.x * 0.76, 0, anchor.z * 0.76);
+    column.position.set(anchor.x, columnBaseY, anchor.z);
     root.add(column);
     columns.push(columnInfo);
     obstacleDefs.push({
@@ -843,7 +914,7 @@ function addGlassColumns(root, config) {
       y: column.position.y,
       z: column.position.z,
       radius: 0.78,
-      collisionTop: height + 0.12,
+      collisionTop: height + 0.16,
     });
   }
 

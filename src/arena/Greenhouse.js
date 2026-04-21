@@ -214,7 +214,7 @@ export class Greenhouse {
         const centerX = this._arenaConfig.collisionOffset.x;
         const centerZ = this._arenaConfig.collisionOffset.z;
         const centerDist = Math.hypot(candidate.x - centerX, candidate.z - centerZ);
-        const score = (nearestGap === Infinity ? 999 : nearestGap) + centerDist * 0.08;
+        const score = (nearestGap === Infinity ? 999 : nearestGap) - centerDist * 0.015;
         if (score > bestScore) {
           bestScore = score;
           bestPoint = candidate;
@@ -283,31 +283,35 @@ export class Greenhouse {
       const patch = createGrassPatch();
       const treeHeightFifths = 1 + (i % stepCount);
       const baseHeight = this._arenaConfig.height * (treeHeightFifths / 5);
-      const s = THREE.MathUtils.clamp((baseHeight / 3.35) + randRange(-0.14, 0.18), 1.15, 3.45);
+      const baseScale = THREE.MathUtils.clamp((baseHeight / 3.15) + randRange(-0.12, 0.2), 1.2, 3.65);
+      const horizontalScale = baseScale * randRange(0.78, 0.9);
+      const verticalScale = baseScale * randRange(1.28, 1.46);
       const baseRadius = patch.userData?.radius ?? 1.16;
-      const obstacleRadius = baseRadius * s;
-      const placementRadius = obstacleRadius + 0.46;
-      const collisionLift = randRange(0.18, 0.92);
-      const p = this._sampleClearFloorPoint({
+      const obstacleRadius = baseRadius * horizontalScale;
+      const placementRadius = obstacleRadius + 0.62;
+      const collisionLift = randRange(0.3, 1.2);
+      const p = this._sampleBalancedFloorPoint({
         radius: placementRadius,
-        wallClearance: this._getFlightCorridorClearance() + 0.8,
-        fanMargin: 3.8,
+        wallClearance: this._getFlightCorridorClearance() + 1.2,
+        fanMargin: 4.6,
         corridor: this._getFlightCorridorClearance(),
         occupied: this._getOccupiedFloorCircles(),
-        centerClearance: this._getCloudSightlineClearance() + placementRadius + 0.9,
+        centerClearance: this._getCloudSightlineClearance() + placementRadius + 1.1,
+        maxAttempts: 14,
+        candidateSamples: 14,
       });
       if (!p) continue;
       patch.position.set(p.x, 0.02, p.z);
       patch.rotation.y = randRange(0, Math.PI * 2);
-      patch.scale.setScalar(s);
+      patch.scale.set(horizontalScale, verticalScale, horizontalScale);
       this._tintTreePatch(patch, i);
       
       // Tag it as an obstacle for physics
       patch.userData.isObstacle = true;
       patch.userData.radius = obstacleRadius;
       patch.userData.placementRadius = placementRadius;
-      patch.userData.collisionTop = 4.25 * s + collisionLift;
-      patch.userData.collisionNodes = this._buildGrassCollisionNodes(patch, s, collisionLift);
+      patch.userData.collisionTop = 4.25 * verticalScale + collisionLift;
+      patch.userData.collisionNodes = this._buildGrassCollisionNodes(patch, horizontalScale, verticalScale, collisionLift);
       patch.userData.clusterHeightBias = collisionLift;
       patch.userData.treeHeightFifths = treeHeightFifths;
       patch.userData.groundDecor = 'sky-cluster';
@@ -335,7 +339,7 @@ export class Greenhouse {
   }
 
   _getFlightCorridorClearance() {
-    return FAIRY_CLOUD_CAPTURE_RADIUS * 3.2;
+    return FAIRY_CLOUD_CAPTURE_RADIUS * 4.0;
   }
 
   _getFloorInteriorRadius(extraRadius = 0) {
@@ -451,19 +455,19 @@ export class Greenhouse {
     return FAIRY_CLOUD_CAPTURE_RADIUS * 4.3;
   }
 
-  _buildGrassCollisionNodes(patch, scale, heightBias) {
+  _buildGrassCollisionNodes(patch, horizontalScale, verticalScale, heightBias) {
     const template = patch?.userData?.collisionTemplate ?? [];
     if (template.length > 0) {
       return template.map((node) => ({
-        offsetX: node.offsetX * scale,
-        offsetZ: node.offsetZ * scale,
-        radius: Math.max(0.42, node.radius * scale),
-        top: node.top * scale + heightBias,
+        offsetX: node.offsetX * horizontalScale,
+        offsetZ: node.offsetZ * horizontalScale,
+        radius: Math.max(0.42, node.radius * horizontalScale),
+        top: node.top * verticalScale + heightBias,
       }));
     }
 
     return [
-      { offsetX: 0, offsetZ: 0, radius: 0.84 * scale, top: 1.8 * scale + heightBias },
+      { offsetX: 0, offsetZ: 0, radius: 0.84 * horizontalScale, top: 1.8 * verticalScale + heightBias },
     ];
   }
 

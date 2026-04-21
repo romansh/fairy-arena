@@ -786,7 +786,7 @@ export class Game {
     if (prevInitialTeamSize !== this._getInitialTeamSize()) {
       this._currentTeamSize = this._getInitialTeamSize();
     } else {
-      this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, 10);
+      this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, this._getProgressMaxTeamSize());
     }
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);

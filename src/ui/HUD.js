@@ -21,29 +21,28 @@ export class HUD {
     this._cloudCounter = document.createElement('div');
     this._cloudCounter.style.cssText = [
       'position:fixed',
-      'top:18px',
-      'left:50%',
-      'transform:translateX(-50%)',
-      'z-index:119',
+      'top:22px',
+      'left:22px',
+      'z-index:131',
       'display:flex',
-      'align-items:center',
-      'gap:12px',
-      'padding:11px 16px',
-      'border-radius:999px',
-      'background:rgba(6,12,22,0.78)',
-      'border:1px solid rgba(160,220,255,0.26)',
-      'box-shadow:0 16px 38px rgba(0,0,0,0.28)',
+      'flex-direction:column',
+      'align-items:flex-start',
+      'gap:8px',
+      'padding:12px 12px',
+      'border-radius:18px',
+      'background:rgba(10,14,24,0.66)',
+      'border:1px solid rgba(170,218,255,0.24)',
+      'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
       'color:#ecf8ff',
-      'font:800 13px/1 system-ui,sans-serif',
-      'letter-spacing:0.35px',
-      'backdrop-filter:blur(6px)',
-      'opacity:0.95',
+      'font:800 12px/1 system-ui,sans-serif',
+      'letter-spacing:0.6px',
+      'backdrop-filter:blur(8px)',
+      'pointer-events:none',
     ].join(';');
     this._cloudCounter.innerHTML = [
-      '<span style="color:#9fe5ff;text-transform:uppercase;font-size:11px;letter-spacing:1.2px">Cloud</span>',
-      '<span data-role="enemy"></span>',
-      '<span style="opacity:0.28">|</span>',
-      '<span data-role="ally"></span>',
+      '<span style="color:#b7e7ff;text-transform:uppercase;font-size:11px;letter-spacing:1.25px">Teams Alive</span>',
+      '<span data-role="enemy" style="min-width:170px"></span>',
+      '<span data-role="ally" style="min-width:170px"></span>',
     ].join('');
     this._cloudEnemy = this._cloudCounter.querySelector('[data-role="enemy"]');
     this._cloudAlly = this._cloudCounter.querySelector('[data-role="ally"]');
@@ -156,9 +155,13 @@ export class HUD {
 
   updateCloudCatchSummary(summary = {}) {
     if (!this._cloudEnemy || !this._cloudAlly) return;
-    this._cloudEnemy.textContent = `Enemy ${summary.enemyCaptured ?? 0}/${summary.enemyTotal ?? 0}`;
+    const enemyTotal = Math.max(0, summary.enemyTotal ?? 0);
+    const allyTotal = Math.max(0, summary.playerTotal ?? 0);
+    const enemyAlive = Math.max(0, enemyTotal - (summary.enemyCaptured ?? 0));
+    const allyAlive = Math.max(0, allyTotal - (summary.playerCaptured ?? 0));
+    this._cloudEnemy.textContent = `Enemies ${enemyAlive}/${enemyTotal}`;
     this._cloudEnemy.style.color = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
-    this._cloudAlly.textContent = `Your team ${summary.playerCaptured ?? 0}/${summary.playerTotal ?? 0}`;
+    this._cloudAlly.textContent = `Allies ${allyAlive}/${allyTotal}`;
     this._cloudAlly.style.color = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
   }
 

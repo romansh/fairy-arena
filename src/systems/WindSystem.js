@@ -4,6 +4,7 @@ import {
   normalizeArenaConfig,
 } from '../core/ArenaConfig.js';
 import {
+  getArenaHalfExtentsAtHeight,
   getArenaMaxRadiusAtHeight,
   getArenaNormalizedDistance,
   isArenaPointInsideBounds,
@@ -32,7 +33,7 @@ export class WindSystem {
     this._floorFanCount = 5;
     this._ceilingFanCount = 3;
 
-    // Shared geometries — larger fans for visibility (item 17)
+    // Shared geometries — broad floor/ceiling fans that still read as flat propellers.
     this._fanGeo = new THREE.CylinderGeometry(2.2, 2.2, 0.5, 16);
     this._fanBladeMat = new THREE.MeshStandardMaterial({
       color: 0xd8f6ff,
@@ -95,28 +96,28 @@ export class WindSystem {
     this._floorFanCount = floorFanCount;
     this._ceilingFanCount = ceilingFanCount;
     const minSpan = Math.min(this._arenaConfig.width, this._arenaConfig.depth);
-    const floorMinDistance = clamp(minSpan * 0.22, 8, 20);
-    const ceilingMinDistance = clamp(minSpan * 0.2, 7.5, 18);
+    const floorMinDistance = clamp(minSpan * 0.27, 10, 24);
+    const ceilingMinDistance = clamp(minSpan * 0.24, 9, 21);
     const occupied = [];
 
     // Floor fans
     for (let i = 0; i < floorFanCount; i++) {
       const point = this._sampleFanPointAtHeight(
         this._arenaConfig.collisionOffset.y,
-        2.5,
+        3.0,
         floorMinDistance,
         occupied,
       );
       const x = point.x;
       const z = point.z;
       this._createFan(x, 0, z, 1, 8 + Math.random() * 4); // direction up, strength
-      occupied.push({ x, z });
+      occupied.push({ x, z, dir: 1 });
     }
 
     // Ceiling fans
     for (let i = 0; i < ceilingFanCount; i++) {
       const seedY = this._arenaConfig.collisionOffset.y + Math.max(8, this._arenaConfig.height * 0.5);
-      const point = this._sampleFanPointAtHeight(seedY, 3.05, ceilingMinDistance, occupied);
+      const point = this._sampleFanPointAtHeight(seedY, 3.35, ceilingMinDistance, occupied);
       let x = point.x;
       let z = point.z;
       const normalizedDistance = getArenaNormalizedDistance(x, seedY, z, 0, this._arenaConfig);
@@ -137,7 +138,7 @@ export class WindSystem {
         }
       }
       this._createFan(x, y, z, -1, 6 + Math.random() * 3); // direction down
-      occupied.push({ x, z });
+      occupied.push({ x, z, dir: -1 });
     }
   }
 
@@ -171,22 +172,57 @@ export class WindSystem {
 
   _sampleFanPointAtHeight(y, clearance, minDistance, occupied) {
     let bestPoint = null;
-    let bestDistance = -Infinity;
+    let bestScore = -Infinity;
     const occupiedPoints = Array.isArray(occupied) ? occupied : [];
+    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(y, clearance, this._arenaConfig);
+    const centerX = this._arenaConfig.collisionOffset.x;
+    const centerZ = this._arenaConfig.collisionOffset.z;
 
-    for (let attempt = 0; attempt < 48; attempt++) {
-      const point = sampleArenaPointAtHeight(y, clearance, this._arenaConfig);
-      let nearest = Infinity;
+    const considerPoint = (point) => {
+      if (!isArenaPointInsideBounds(point.x, y, point.z, clearance, this._arenaConfig)) return;
+      let nearest = occupiedPoints.length === 0 ? 0 : Infinity;
       for (const other of occupiedPoints) {
         const dx = point.x - other.x;
         const dz = point.z - other.z;
         nearest = Math.min(nearest, Math.hypot(dx, dz));
       }
-      if (occupiedPoints.length === 0 || nearest >= minDistance) return point;
-      if (nearest > bestDistance) {
-        bestDistance = nearest;
+
+      const normalized = THREE.MathUtils.clamp(
+        getArenaNormalizedDistance(point.x, y, point.z, clearance, this._arenaConfig),
+        0,
+        1,
+      );
+      const preferredBandScore = Math.max(0, 1 - Math.abs(normalized - 0.55) * 1.9);
+      const score = nearest + preferredBandScore * minDistance * 0.42;
+
+      if (nearest >= minDistance) {
+        return point;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
         bestPoint = point;
       }
+      return null;
+    };
+
+    for (let attempt = 0; attempt < 72; attempt++) {
+      const point = sampleArenaPointAtHeight(y, clearance, this._arenaConfig);
+      const accepted = considerPoint(point);
+      if (accepted) return accepted;
+    }
+
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    for (let sample = 0; sample < 128; sample++) {
+      const t = (sample + 0.5) / 128;
+      const radius = Math.sqrt(t);
+      const angle = sample * goldenAngle + (sample % 3) * 0.07;
+      const point = {
+        x: centerX + Math.cos(angle) * halfWidth * radius,
+        z: centerZ + Math.sin(angle) * halfDepth * radius,
+      };
+      const accepted = considerPoint(point);
+      if (accepted) return accepted;
     }
 
     return bestPoint ?? sampleArenaPointAtHeight(y, clearance, this._arenaConfig);
@@ -252,13 +288,14 @@ export class WindSystem {
     halo.renderOrder = 5;
     group.add(halo);
 
-    // Fan blades (visual spinning) — larger
+    // Fan blades: offset each blade from the hub so the silhouette reads as a propeller, not a thick cross.
     const bladeGroup = new THREE.Group();
-    const bladeGeo = new THREE.BoxGeometry(1.7, 0.06, 0.28);
+    const bladeGeo = new THREE.BoxGeometry(1.3, 0.04, 0.2);
     const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe5fbff, emissive: 0x2f8daa, emissiveIntensity: 0.06, metalness: 0.64, roughness: 0.22, flatShading: true });
     for (let i = 0; i < 4; i++) {
       const blade = new THREE.Mesh(bladeGeo, bladeMat);
       blade.rotation.y = (i / 4) * Math.PI * 2;
+      blade.position.x = 0.78;
       bladeGroup.add(blade);
     }
     bladeGroup.position.y = directionY > 0 ? 0.82 : -0.82;

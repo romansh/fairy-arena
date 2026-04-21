@@ -8,6 +8,7 @@ const _sideDir = new THREE.Vector3();
 // Default freeze duration on hit (seconds) — overridden by runtime tuning
 let _freezeDuration = 1.0;
 let _pointBlankPushRadii = 24;
+let _shotPowerMultiplier = 1;
 
 export class CombatSystem {
   constructor(events) {
@@ -21,6 +22,10 @@ export class CombatSystem {
 
   setLaserPushProfile(pointBlankPushRadii = 24) {
     _pointBlankPushRadii = pointBlankPushRadii;
+  }
+
+  setShotPower(multiplier = 1) {
+    _shotPowerMultiplier = multiplier;
   }
 
   processRocketHit(rocket, entities, cloud = null) {
@@ -94,7 +99,7 @@ export class CombatSystem {
         const proximityFactor = isDirect ? 1.0 : (0.2 + 0.8 * proximity);
         
         // "чувствительное ускорение": impulse guarantees a rapid jolt
-        let pushForce = maxForce * Math.max(0.5, rocket.power) * proximityFactor;
+        let pushForce = maxForce * Math.max(0.5, rocket.power * _shotPowerMultiplier) * proximityFactor;
         pushForce = Math.max(minForce, Math.min(pushForce, maxForce));
         
         e.velocity.addScaledVector(_pushDir, pushForce);
@@ -150,7 +155,7 @@ export class CombatSystem {
       _pointBlankPushRadii,
       closeRangeBlend,
     );
-    const velocityMagnitude = desiredTravelRadii * FAIRY_RADIUS * 2.9 * shot.power;
+    const velocityMagnitude = desiredTravelRadii * FAIRY_RADIUS * 2.9 * shot.power * _shotPowerMultiplier;
 
     const impactPoint = shot.endPoint ?? target.position;
     _pushDir.subVectors(target.position, impactPoint);
@@ -164,10 +169,10 @@ export class CombatSystem {
     _sideDir.set(-shot.direction.z, 0, shot.direction.x);
     if (_sideDir.lengthSq() > 0.0001) {
       const sideBias = THREE.MathUtils.clamp((impactPoint.x - target.position.x) + (impactPoint.z - target.position.z), -1, 1) || shot.sideSign || 1;
-      _sideDir.normalize().multiplyScalar(sideBias * LASER_SIDE_FORCE * shot.power * (1.6 + closeRangeBlend * 2.2));
+      _sideDir.normalize().multiplyScalar(sideBias * LASER_SIDE_FORCE * shot.power * _shotPowerMultiplier * (1.6 + closeRangeBlend * 2.2));
       _pushDir.add(_sideDir);
     }
-    _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power;
+    _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power * _shotPowerMultiplier;
     target.velocity.add(_pushDir);
     target.knockbackTimer = Math.max(target.knockbackTimer || 0, 1.45 + closeRangeBlend * 0.45);
 

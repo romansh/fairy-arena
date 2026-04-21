@@ -129,8 +129,8 @@ export const COLOR_DAMAGE_DIRECT = '#ffffff';
 export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)
 export const DEFAULT_TEAM_COLORS = [
-  0xff5f9f, // Player team: pink
-  0x4ee46f, // Enemy team: green
+  0xb6ff72, // Player team: soft lime
+  0xff7ac8, // Enemy team: soft pink
 ];
 export const TEAM_COLORS = [
   ...DEFAULT_TEAM_COLORS,
