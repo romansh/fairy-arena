@@ -358,28 +358,6 @@ export class Greenhouse {
       roughness: 0.18,
       depthWrite: false,
     });
-    const crownShellMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf7fbff,
-      transparent: true,
-      opacity: 0.22,
-      roughness: 0.06,
-      metalness: 0.08,
-      transmission: 0.78,
-      thickness: 1.05,
-      emissive: glowColor,
-      emissiveIntensity: 0.74,
-      depthWrite: false,
-    });
-    const crownCoreMat = new THREE.MeshStandardMaterial({
-      color: glowColor.clone().offsetHSL(0.06, 0.08, 0.08),
-      emissive: glowColor,
-      emissiveIntensity: 1.1,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
     const trunkShell = new THREE.Mesh(new THREE.CylinderGeometry(trunkRadius * 0.74, trunkRadius * 0.96, trunkHeight, 18, 1, true), trunkGlassMat);
     trunkShell.position.y = trunkHeight * 0.5;
     const trunkCore = new THREE.Mesh(new THREE.CylinderGeometry(trunkRadius * 0.38, trunkRadius * 0.46, trunkHeight * 0.94, 14), trunkCoreMat);
@@ -423,42 +401,38 @@ export class Greenhouse {
 
     const crownPieces = [];
     const crownLayout = [
-      { count: 5, y: -0.18, spread: 0.78, size: 0.72 },
-      { count: 6, y: 0.22, spread: 0.56, size: 0.68 },
-      { count: 3, y: 0.58, spread: 0.34, size: 0.62 },
+      { count: 8, y: -0.14, spread: 0.76, size: 0.28 },
+      { count: 7, y: 0.16, spread: 0.56, size: 0.24 },
+      { count: 5, y: 0.42, spread: 0.34, size: 0.2 },
     ];
     for (const layer of crownLayout) {
       for (let i = 0; i < layer.count; i++) {
-        const angle = (i / layer.count) * Math.PI * 2 + index * 0.19 + layer.y * 0.4;
-        const offsetRadius = crownRadius * layer.spread * randRange(0.82, 1.04);
-        const shell = new THREE.Mesh(new THREE.SphereGeometry(crownRadius * layer.size, 18, 14), crownShellMat.clone());
-        const core = new THREE.Mesh(new THREE.SphereGeometry(crownRadius * layer.size * 0.58, 14, 12), crownCoreMat.clone());
-        const tint = new THREE.Color().setHSL((crownHue + i * 0.06 + layer.y * 0.08 + 1) % 1, 0.78, 0.64);
-        shell.material.emissive.copy(tint);
-        core.material.color.copy(tint.clone().offsetHSL(0.02, 0.06, 0.1));
-        core.material.emissive.copy(tint);
-        shell.position.set(Math.cos(angle) * offsetRadius, crownY + layer.y * crownHeight, Math.sin(angle) * offsetRadius);
-        shell.scale.set(randRange(0.95, 1.18), randRange(0.72, 0.9), randRange(0.95, 1.18));
-        core.position.copy(shell.position);
-        core.scale.copy(shell.scale).multiplyScalar(0.72);
-        group.add(shell, core);
-        crownPieces.push({ shell, core, phase: Math.random() * Math.PI * 2, pulse: randRange(0.8, 1.3) });
+        const angle = (i / layer.count) * Math.PI * 2 + index * 0.23 + layer.y * 0.6;
+        const offsetRadius = crownRadius * layer.spread * randRange(0.82, 1.08);
+        const tint = new THREE.Color().setHSL((crownHue + i * 0.08 + layer.y * 0.1 + 1) % 1, 0.82, 0.64);
+        const orbSize = crownRadius * randRange(layer.size, layer.size + 0.12);
+        const orb = new THREE.Mesh(
+          new THREE.SphereGeometry(orbSize, 16, 14),
+          new THREE.MeshStandardMaterial({
+            color: tint,
+            emissive: tint,
+            emissiveIntensity: 0.92,
+            transparent: true,
+            opacity: 0.82,
+            roughness: 0.16,
+            metalness: 0.04,
+            depthWrite: false,
+          }),
+        );
+        orb.position.set(
+          Math.cos(angle) * offsetRadius,
+          crownY + layer.y * crownHeight + randRange(-0.12, 0.16) * crownHeight,
+          Math.sin(angle) * offsetRadius,
+        );
+        group.add(orb);
+        crownPieces.push({ mesh: orb, phase: Math.random() * Math.PI * 2, pulse: randRange(0.8, 1.3) });
       }
     }
-
-    const crownHalo = new THREE.Mesh(
-      new THREE.SphereGeometry(crownRadius * 1.04, 18, 16),
-      new THREE.MeshBasicMaterial({
-        color: glowColor,
-        transparent: true,
-        opacity: 0.08,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    crownHalo.position.y = crownY + crownHeight * 0.08;
-    crownHalo.scale.set(1.08, 0.84, 1.08);
-    group.add(crownHalo);
 
     const collisionTop = crownY + crownHeight * 1.1;
     const collisionNodes = [
@@ -477,7 +451,6 @@ export class Greenhouse {
       bubbles: bubbleColumn.bubbles,
       bubbleColumn,
       crownPieces,
-      crownHalo,
     };
   }
 
@@ -631,12 +604,9 @@ export class Greenhouse {
 
       for (const piece of tree.crownPieces ?? []) {
         const pulse = 0.88 + Math.sin(this._time * piece.pulse + piece.phase) * 0.12;
-        piece.shell.material.emissiveIntensity = 0.64 * pulse;
-        piece.core.material.emissiveIntensity = 1.02 * pulse;
-      }
-
-      if (tree.crownHalo?.material) {
-        tree.crownHalo.material.opacity = 0.05 + Math.sin(this._time * 1.6 + (tree.crownPieces?.[0]?.phase ?? 0)) * 0.018 + 0.02;
+        piece.mesh.material.emissiveIntensity = 0.86 * pulse;
+        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * 0.03;
+        piece.mesh.scale.setScalar(scale);
       }
     }
   }

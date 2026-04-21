@@ -299,22 +299,17 @@ function createMaterial(preset, color, options = {}) {
   const transparent = options.transparent ?? false;
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
-    const material = new THREE.MeshPhysicalMaterial({
+    return new THREE.MeshStandardMaterial({
       color: color,
-      roughness: 0.12,
-      metalness: 0.08,
-      transmission: 0.56,
-      thickness: 0.85,
-      ior: 1.18,
-      transparent: false,
-      opacity: 1,
+      roughness: 0.22,
+      metalness: 0.02,
+      transparent: true,
+      opacity: 0.34,
       side: THREE.DoubleSide,
       emissive: options.emissive ?? 0x14374a,
-      emissiveIntensity: options.emissiveIntensity ?? 0.08,
-      depthWrite: true,
+      emissiveIntensity: options.emissiveIntensity ?? 0.12,
+      depthWrite: false,
     });
-    if (texture) material.map = texture;
-    return material;
   }
   const material = new THREE.MeshStandardMaterial({
     color: isRealistic && !options.debug ? 0xffffff : color,

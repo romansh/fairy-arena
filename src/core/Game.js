@@ -184,7 +184,8 @@ export class Game {
       active: false,
       savedPlayerState: null,
     };
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS);
+    this._roundClearCounts = this._loadRoundClearCounts();
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -421,14 +422,38 @@ export class Game {
     }
   }
 
+  _loadRoundClearCounts() {
+    const storage = globalThis?.localStorage;
+    if (!storage?.getItem) return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+    try {
+      const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
+      const source = Array.isArray(value?.roundClearCounts) ? value.roundClearCounts : [];
+      return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, (_, index) => {
+        const count = Math.round(source[index] ?? 0);
+        return Number.isFinite(count) && count > 0 ? count : 0;
+      });
+    } catch {
+      return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+    }
+  }
+
+  _recordRoundClear(roundIndex) {
+    if (!Array.isArray(this._roundClearCounts)) {
+      this._roundClearCounts = Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+    }
+    const safeIndex = clamp(roundIndex, 0, ROUND_PROGRESS_MAX_WINS - 1);
+    this._roundClearCounts[safeIndex] = Math.max(0, Math.round(this._roundClearCounts[safeIndex] ?? 0)) + 1;
+  }
+
   _persistRoundProgress() {
     const storage = globalThis?.localStorage;
     if (!storage?.setItem) return;
     storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
       currentTeamSize: this._getCurrentTeamSize(),
       completedRounds: this._getCompletedRoundCount(),
+      roundClearCounts: this._roundClearCounts,
     }));
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS);
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
   }
 
   _resetRoundProgress() {
@@ -647,8 +672,10 @@ export class Game {
       const earnedCoins = this._getCompletedRoundCount() + 1;
       const reachedMastery = earnedCoins >= ROUND_PROGRESS_MAX_WINS;
       const nextRound = this._getRoundNumber() + 1;
+      this._recordRoundClear(earnedCoins - 1);
+      this._persistRoundProgress();
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
-      this.hud?.playCoinAward?.(earnedCoins - 1, ROUND_PROGRESS_MAX_WINS, reachedMastery);
+      this.hud?.playCoinAward?.(earnedCoins - 1, ROUND_PROGRESS_MAX_WINS, reachedMastery, this._roundClearCounts);
       this._scheduleRoundReset(
         reachedMastery ? 'ARENA MASTER!' : 'NO ENEMIES LEFT!',
         reachedMastery

@@ -181,8 +181,8 @@ export class Fairy extends Entity {
     // wing glow based on charge
     const wingMat = this.mesh.userData.wingMat;
     if (wingMat) {
-      wingMat.emissiveIntensity = 0.06 + this.chargeLevel * 0.18 + (this.isObjective ? 0.12 : 0);
-      wingMat.opacity = 0.82;
+      wingMat.emissiveIntensity = 0.16 + this.chargeLevel * 0.26 + (this.isObjective ? 0.18 : 0);
+      wingMat.opacity = 0.9;
     }
 
     // body glow on invulnerability
@@ -190,11 +190,11 @@ export class Fairy extends Entity {
     if (glow?.material) {
       const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
       glow.material.emissiveIntensity = this.isInvulnerable
-        ? 1.3
-        : (0.18 + this.chargeLevel * 0.22 + this._fireVisual * 0.35 + objectivePulse);
+        ? 1.45
+        : (0.34 + this.chargeLevel * 0.34 + this._fireVisual * 0.45 + objectivePulse);
       const scale = this.isInvulnerable
-        ? 1.28
-        : (0.9 + this.chargeLevel * 0.12 + this._fireVisual * 0.08 + (this.isObjective ? 0.2 : 0));
+        ? 1.32
+        : (0.96 + this.chargeLevel * 0.16 + this._fireVisual * 0.1 + (this.isObjective ? 0.24 : 0));
       glow.scale.setScalar(scale);
     }
 
@@ -219,16 +219,16 @@ export class Fairy extends Entity {
       const starScale = 0.8 + this.chargeLevel * 0.8 + this._fireVisual * 1.25;
       star.scale.setScalar(starScale);
       if (star.material) {
-        star.material.emissiveIntensity = 0.5 + this.chargeLevel * 0.6 + this._fireVisual * 1.1 + (this.isObjective ? 1.4 : 0);
+        star.material.emissiveIntensity = 0.7 + this.chargeLevel * 0.72 + this._fireVisual * 1.2 + (this.isObjective ? 1.5 : 0);
       }
     }
 
     // invulnerability shimmer
     const bodyMat = this.mesh.userData.bodyMat;
     if (bodyMat && this.isInvulnerable) {
-      bodyMat.emissiveIntensity = 0.3 + Math.sin(performance.now() * 0.01) * 0.2;
+      bodyMat.emissiveIntensity = 0.46 + Math.sin(performance.now() * 0.01) * 0.22;
     } else if (bodyMat) {
-      bodyMat.emissiveIntensity = 0.15 + this.chargeLevel * 0.15 + (this.isObjective ? 0.28 : 0);
+      bodyMat.emissiveIntensity = 0.26 + this.chargeLevel * 0.24 + (this.isObjective ? 0.34 : 0);
     }
   }
 

@@ -882,6 +882,9 @@ export function recolorFairyMesh(group, color) {
     if (!material?.color) return;
     material.color.setHex(color);
     if (material.emissive) material.emissive.setHex(color);
+    if (typeof material.emissiveIntensity === 'number') {
+      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.3);
+    }
   };
 
   const recolorIfDressLike = (material) => {
@@ -907,10 +910,14 @@ export function recolorFairyMesh(group, color) {
     hair.material.emissive.setHex(color);
   }
   if (wingLMesh?.material) {
+    wingLMesh.material.color?.setHex?.(color);
     wingLMesh.material.emissive.setHex(color);
+    wingLMesh.material.emissiveIntensity = Math.max(wingLMesh.material.emissiveIntensity ?? 0, 0.22);
   }
   if (wingRMesh?.material) {
+    wingRMesh.material.color?.setHex?.(color);
     wingRMesh.material.emissive.setHex(color);
+    wingRMesh.material.emissiveIntensity = Math.max(wingRMesh.material.emissiveIntensity ?? 0, 0.22);
   }
   if (star?.material) {
     star.material.emissive.setHex(0xffcc55);
@@ -918,6 +925,7 @@ export function recolorFairyMesh(group, color) {
   if (glow?.material) {
     glow.material.color.setHex(color);
     glow.material.emissive.setHex(color);
+    glow.material.emissiveIntensity = Math.max(glow.material.emissiveIntensity ?? 0, 0.48);
   }
 
   // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like

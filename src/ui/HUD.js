@@ -43,27 +43,30 @@ export class HUD {
     title.textContent = 'Teams Alive';
     title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px';
     this._cloudCounter.appendChild(title);
-    this._cloudEnemy = this._createTeamCounterRow('Enemies');
+    const teams = document.createElement('div');
+    teams.style.cssText = 'display:flex;align-items:flex-start;gap:12px';
+    this._cloudCounter.appendChild(teams);
     this._cloudAlly = this._createTeamCounterRow('Allies');
+    this._cloudEnemy = this._createTeamCounterRow('Enemies');
+    teams.append(this._cloudAlly.row, this._cloudEnemy.row);
     this._hud.appendChild(this._cloudCounter);
   }
 
   _createTeamCounterRow(label) {
     const row = document.createElement('div');
-    row.style.cssText = 'display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-width:200px';
+    row.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px;min-width:56px';
 
     const name = document.createElement('span');
     name.textContent = label;
-    name.style.cssText = 'font:800 12px/1 system-ui,sans-serif';
+    name.style.cssText = 'font:800 11px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:0.5px';
 
     const chips = document.createElement('div');
-    chips.style.cssText = 'display:flex;align-items:center;gap:5px;min-height:18px';
+    chips.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:5px;min-height:18px';
 
     const count = document.createElement('span');
     count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums';
 
     row.append(name, chips, count);
-    this._cloudCounter.appendChild(row);
     return { row, name, chips, count };
   }
 
@@ -77,10 +80,10 @@ export class HUD {
     while (target.chips.children.length < total) {
       const chip = document.createElement('div');
       chip.style.cssText = [
-        'width:14px',
-        'height:14px',
+        'width:18px',
+        'height:18px',
         'border-radius:999px',
-        'border:1px solid rgba(255,255,255,0.16)',
+        'border:1px solid rgba(255,255,255,0.18)',
         'transition:opacity 180ms ease, transform 180ms ease, background 180ms ease, box-shadow 180ms ease',
       ].join(';');
       target.chips.appendChild(chip);
@@ -92,8 +95,8 @@ export class HUD {
     for (let index = 0; index < target.chips.children.length; index++) {
       const chip = target.chips.children[index];
       const filled = index < captured;
-      chip.style.opacity = filled ? '1' : '0.42';
-      chip.style.transform = filled ? 'scale(1)' : 'scale(0.86)';
+      chip.style.opacity = filled ? '1' : '0.58';
+      chip.style.transform = filled ? 'scale(1)' : 'scale(0.9)';
       chip.style.background = filled
         ? `radial-gradient(circle at 32% 30%, ${color}, rgba(24,18,10,0.96) 88%)`
         : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.08), rgba(34,42,58,0.9) 88%)';
@@ -184,9 +187,11 @@ export class HUD {
     this._roundProgress.appendChild(label);
 
     this._progressSlots = [];
+    this._progressCounts = [];
     for (let index = 0; index < total; index++) {
       const slot = document.createElement('div');
       slot.style.cssText = [
+        'position:relative',
         'width:26px',
         'height:26px',
         'border-radius:999px',
@@ -197,12 +202,32 @@ export class HUD {
         'transform:scale(0.92)',
         'transition:transform 180ms ease, opacity 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease',
       ].join(';');
+      const countBadge = document.createElement('span');
+      countBadge.style.cssText = [
+        'position:absolute',
+        'right:-7px',
+        'bottom:-5px',
+        'min-width:16px',
+        'height:16px',
+        'padding:0 4px',
+        'border-radius:999px',
+        'display:none',
+        'align-items:center',
+        'justify-content:center',
+        'background:rgba(12,18,28,0.92)',
+        'border:1px solid rgba(255,231,140,0.38)',
+        'color:#ffe8a1',
+        'font:900 10px/1 system-ui,sans-serif',
+        'box-shadow:0 0 14px rgba(255,214,84,0.24)',
+      ].join(';');
+      slot.appendChild(countBadge);
       this._roundProgress.appendChild(slot);
       this._progressSlots.push(slot);
+      this._progressCounts.push(countBadge);
     }
 
     document.body.appendChild(this._roundProgress);
-    this.updateRoundProgress(0, total);
+    this.updateRoundProgress(0, total, []);
   }
 
   updateCloudCatchSummary(summary = {}) {
@@ -219,7 +244,7 @@ export class HUD {
     this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
   }
 
-  updateRoundProgress(completed = 0, total = 10) {
+  updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
     if (!this._progressSlots?.length) return;
     for (let index = 0; index < this._progressSlots.length; index++) {
       const active = index < completed && index < total;
@@ -232,6 +257,12 @@ export class HUD {
       this._progressSlots[index].style.boxShadow = active
         ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
         : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
+      const badge = this._progressCounts?.[index] ?? null;
+      if (badge) {
+        const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
+        badge.style.display = count > 0 ? 'flex' : 'none';
+        badge.textContent = count > 0 ? `${count}` : '';
+      }
     }
   }
 
@@ -406,10 +437,10 @@ export class HUD {
     }, style.duration);
   }
 
-  playCoinAward(slotIndex, total = 10, reachedMastery = false) {
+  playCoinAward(slotIndex, total = 10, reachedMastery = false, clearCounts = []) {
     const targetSlot = this._progressSlots?.[slotIndex] ?? null;
     if (!targetSlot) {
-      this.updateRoundProgress(slotIndex + 1, total);
+      this.updateRoundProgress(slotIndex + 1, total, clearCounts);
       return;
     }
 
@@ -446,7 +477,7 @@ export class HUD {
 
     setTimeout(() => {
       coin.remove();
-      this.updateRoundProgress(slotIndex + 1, total);
+      this.updateRoundProgress(slotIndex + 1, total, clearCounts);
       targetSlot.style.transform = 'scale(1.18)';
       setTimeout(() => {
         targetSlot.style.transform = 'scale(1)';
