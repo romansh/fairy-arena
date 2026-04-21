@@ -17,7 +17,7 @@ import { emitFairyDeathEffects } from '../systems/DeathEffects.js';
 import { WowDetector } from '../replay/WowDetector.js';
 import { ReplayCamera } from '../replay/ReplayCamera.js';
 import { HUD } from '../ui/HUD.js';
-import { IntroFlow } from '../ui/IntroFlow.js';
+import { StartFlowController } from '../ui/StartFlowController.js';
 import { ReplayOverlay } from '../ui/ReplayOverlay.js';
 import { TuningPanel } from '../ui/TuningPanel.js';
 import { ArenaEditorPanel } from '../ui/ArenaEditorPanel.js';
@@ -26,9 +26,11 @@ import { ScreenEffects } from '../ui/ScreenEffects.js';
 import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
+import { RespawnController } from '../ui/RespawnController.js';
+import { EnvironmentBuilder } from '../arena/EnvironmentBuilder.js';
 import {
   TEAM_COLORS, THRUST_FORCE,
-  RESPAWN_DELAY, STALL_SPEED, FORWARD_SPEED,
+  STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
 import { loadArenaConfigFromStorage, normalizeArenaConfig } from './ArenaConfig.js';
@@ -40,57 +42,19 @@ const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
 const _playerDebugBox = new THREE.Box3();
 
-// --- Varied round-end phrases ---
-const CLOUD_CATCH_TITLES = [
-  'YOU WERE CAUGHT BY THE CLOUD',
-  'THE CLOUD SWALLOWED YOU',
-  'ENGULFED BY THE STORM',
-  'THE MIST CLAIMED YOU',
-  'SWIRLED INTO THE VOID',
-  'CONSUMED BY DARKNESS',
-  'THE FOG TOOK YOU',
-];
-const CLOUD_CATCH_SUBTITLES = [
-  'The cloud caught you. New round soon.',
-  'Too close. Try a safer line.',
-  'The storm won this one.',
-  'You got pulled in. Try again.',
-  'Bad angle. New round soon.',
-];
-const WIN_TITLES = [
-  'LAST FAIRY FLYING',
-  'SOLE SURVIVOR',
-  'ARENA CHAMPION',
-  'UNMATCHED',
-  'QUEEN OF THE SKIES',
-  'LONE WING STANDING',
-];
-const WIN_SUBTITLES = [
-  'Your team cleared the arena.',
-  'No rivals left. Nice round.',
-  'You won this round.',
-  'Clean finish. Next round soon.',
-];
-const BOT_CAPTURE_PHRASES = [
-  '{name} was devoured by the cloud!',
-  '{name} got swallowed by the mist!',
-  'The storm consumed {name}!',
-  '{name} vanished into the fog!',
-  '{name} was pulled into the cloud!',
-  'The cloud claimed {name}!',
-  '{name} couldn\'t escape the storm!',
-  '{name} was engulfed!',
-];
-const NEW_RIVAL_PHRASES = [
-  'Fresh rivals flutter into the arena!',
-  'New challengers drift in on the wind!',
-  'The greenhouse admits a new wave of contenders!',
-  'More fairies rush in to face the storm!',
-  'New opponents sparkle into the fight!',
-];
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
+const ROUND_PROGRESS_MAX_WINS = 10;
+const ROUND_SPEED_STEP = 0.15;
+const ROUND_RESET_DELAY_MS = 2800;
 
-function _pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function _pick(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function getShotPowerMultiplier(setting = 5) {
+  const normalized = THREE.MathUtils.clamp((setting - 1) / 9, 0, 1);
+  return THREE.MathUtils.lerp(0.5, 10, normalized);
+}
 
 export function getAvailableObjectiveTeams(bots) {
   const teams = new Set();
@@ -141,6 +105,7 @@ export class Game {
     // systems
     this.combat = new CombatSystem();
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
+    this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.weapon = new MomentumWeapon();
     this.cloud = new CloudMonster(this.renderer.scene);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
@@ -148,10 +113,21 @@ export class Game {
     this.juice = new JuiceSystem(this.renderer);
     this.wowDetector = new WowDetector();
     this.replayCamera = new ReplayCamera(this.renderer);
+    this.environmentBuilder = new EnvironmentBuilder({
+      arena: this.arena,
+      physics: this.physics,
+      renderer: this.renderer,
+      cloud: this.cloud,
+      onApplied: (config) => {
+        this.arenaConfig = config;
+        this.arenaEditor?.setValue(config);
+      },
+    });
 
     // ui
     this.hud = new HUD(this.renderer);
-    this.introFlow = new IntroFlow();
+    this.startFlow = new StartFlowController();
+    this.respawnFlow = new RespawnController();
     this.replayOverlay = new ReplayOverlay();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
@@ -196,17 +172,19 @@ export class Game {
     this._musicStarted = false;
     this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._lookSensitivity = 0.0032;
-    this._roundResetPending = false;
-    this._roundOverlay = null;
     this._cloudBeepCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
     this._runtimeTuningReloadPromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
     this._pointerUnlockGraceUntil = 0;
+    this._roundResetTimer = null;
+    this._roundResetPending = false;
+    this._roundCommentary = { shown: new Set() };
     this._freeSpectatorState = {
       active: false,
       savedPlayerState: null,
     };
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS);
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -270,7 +248,7 @@ export class Game {
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
-    if (!this._running || this._roundResetPending) return;
+    if (!this._running || this.respawnFlow?.isDeathBeatActive?.()) return;
     if (performance.now() < this._pointerUnlockGraceUntil) {
       this.hud?.showPointerLockHint?.('Click to continue flying');
       return;
@@ -299,12 +277,7 @@ export class Game {
   }
 
   applyArenaConfig(nextConfig) {
-    this.arenaConfig = normalizeArenaConfig(nextConfig);
-    this.physics.setArenaConfig(this.arenaConfig);
-    this.renderer.setArenaConfig(this.arenaConfig);
-    this.arena.setArenaConfig(this.arenaConfig);
-    this.cloud.setArenaConfig(this.arenaConfig);
-    this.arenaEditor?.setValue(this.arenaConfig);
+    this.environmentBuilder.rebuild(nextConfig);
   }
 
   async refreshArenaMapList() {
@@ -435,13 +408,14 @@ export class Game {
 
   _loadPersistedCurrentTeamSize() {
     const fallback = this._getInitialTeamSize();
+    const maxTeamSize = this._getProgressMaxTeamSize();
     const storage = globalThis?.localStorage;
     if (!storage?.getItem) return fallback;
     try {
       const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
-      const teamSize = Math.round(value?.highestTeamSize ?? value?.currentTeamSize);
+      const teamSize = Math.round(value?.currentTeamSize ?? fallback);
       if (!Number.isFinite(teamSize)) return fallback;
-      return clamp(teamSize, fallback, 10);
+      return clamp(teamSize, 1, maxTeamSize);
     } catch {
       return fallback;
     }
@@ -450,11 +424,21 @@ export class Game {
   _persistRoundProgress() {
     const storage = globalThis?.localStorage;
     if (!storage?.setItem) return;
-    const highestTeamSize = Math.max(this._getInitialTeamSize(), this._getCurrentTeamSize());
     storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
       currentTeamSize: this._getCurrentTeamSize(),
-      highestTeamSize,
+      completedRounds: this._getCompletedRoundCount(),
     }));
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS);
+  }
+
+  _resetRoundProgress() {
+    this._currentTeamSize = this._getInitialTeamSize();
+    this._persistRoundProgress();
+  }
+
+  _advanceRoundProgress() {
+    this._currentTeamSize = Math.min(this._getCurrentTeamSize() + 1, this._getProgressMaxTeamSize());
+    this._persistRoundProgress();
   }
 
   _getDesiredTeamCount() {
@@ -469,12 +453,20 @@ export class Game {
     return Math.max(0, this._getCurrentTeamSize() - this._getInitialTeamSize());
   }
 
+  _getCompletedRoundCount() {
+    return clamp(this._getRoundIndex(), 0, ROUND_PROGRESS_MAX_WINS);
+  }
+
+  _getProgressMaxTeamSize() {
+    return this._getInitialTeamSize() + ROUND_PROGRESS_MAX_WINS - 1;
+  }
+
   _getRoundNumber() {
     return this._getRoundIndex() + 1;
   }
 
   _getRoundFlightSpeedMultiplier() {
-    return Math.min(1.16, 1.08 + this._getRoundIndex() * 0.005);
+    return 1 + this._getRoundIndex() * ROUND_SPEED_STEP;
   }
 
   _getEffectiveFlightSpeed(baseMultiplier = 1) {
@@ -544,11 +536,12 @@ export class Game {
 
   _resetCloudCatchSummary() {
     this.teamCloudCaptures = { 0: 0, 1: 0 };
+    this._roundCommentary = { shown: new Set() };
     this._updateTeamObjectivesUI();
   }
 
   _updateTeamObjectivesUI() {
-    this.hud.updateCloudCatchSummary({
+    this.hud?.updateCloudCatchSummary?.({
       enemyCaptured: this.teamCloudCaptures[1] ?? 0,
       enemyTotal: this._getCurrentTeamSize(),
       playerCaptured: this.teamCloudCaptures[0] ?? 0,
@@ -598,10 +591,91 @@ export class Game {
     if (!bot || !this.hud) return;
     const isPlayerTeam = bot.teamId === 0;
     const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
+    const captured = this.teamCloudCaptures[bot.teamId] ?? 0;
+    const remaining = Math.max(0, this._getCurrentTeamSize() - captured);
+    const remainingLabel = isPlayerTeam
+      ? (remaining === 1 ? 'ally still in' : 'allies still in')
+      : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
     const message = isPlayerTeam
-      ? `${label} was caught by the cloud`
-      : `${label} got caught by the cloud`;
-    this.hud.showCaptureAlert(message, this._getTeamColorHex(bot));
+      ? `${label} got scooped. ${remaining} ${remainingLabel}.`
+      : `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    this.hud.showCaptureAlert(message, this._getTeamColorHex(bot), 'capture');
+  }
+
+  _showRoundCommentary(key, message, color = '#dfe9ff') {
+    this._roundCommentary ??= { shown: new Set() };
+    if (this._roundCommentary.shown.has(key)) return;
+    this._roundCommentary.shown.add(key);
+    this.hud?.showCaptureAlert?.(message, color, 'commentary');
+  }
+
+  _maybeShowRoundCommentary() {
+    if (!this.startFlow?.isGameplayActive?.()) return;
+    if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
+
+    const elapsed = this.scoring?.roundTime ?? 0;
+    const enemyRemaining = Math.max(0, this._getCurrentTeamSize() - (this.teamCloudCaptures[1] ?? 0));
+    const allyRemaining = Math.max(0, this._getCurrentTeamSize() - (this.teamCloudCaptures[0] ?? 0));
+    const halfThreshold = Math.ceil(this._getCurrentTeamSize() * 0.5);
+
+    if (elapsed >= 8) {
+      this._showRoundCommentary('warmup', 'Keep the pressure on. Feed the cloud their side first.', '#bde9ff');
+    }
+    if (enemyRemaining <= halfThreshold) {
+      this._showRoundCommentary('enemy-half', 'Their squad is thinning out. Stay on them.', '#ffd69a');
+    }
+    if (enemyRemaining === 1) {
+      this._showRoundCommentary('enemy-one', 'One rival left. Finish the round.', '#ffe082');
+    }
+    if (allyRemaining === 1) {
+      this._showRoundCommentary('ally-one', 'Last ally standing with you. Hold it together.', '#ffafc0');
+    }
+    if ((this.player.killStreak ?? 0) >= 2) {
+      this._showRoundCommentary('kill-streak', 'You are cooking. Keep the tempo high.', '#b8ffcf');
+    }
+  }
+
+  _isTeamFullyCaptured(teamId) {
+    return (this.teamCloudCaptures[teamId] ?? 0) >= this._getCurrentTeamSize();
+  }
+
+  _handleFullTeamCapture(teamId) {
+    const teamLabel = teamId === 0 ? 'Your team' : 'Enemy team';
+    const teamColor = teamId === 0 ? this._getTeamColorHex({ teamId: 0 }) : this._getTeamColorHex({ teamId: 1 });
+    this.hud?.showKillFeed?.('Arena', `${teamLabel} fully on the cloud`);
+    if (teamId === 1) {
+      const earnedCoins = this._getCompletedRoundCount() + 1;
+      const reachedMastery = earnedCoins >= ROUND_PROGRESS_MAX_WINS;
+      const nextRound = this._getRoundNumber() + 1;
+      this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
+      this.hud?.playCoinAward?.(earnedCoins - 1, ROUND_PROGRESS_MAX_WINS, reachedMastery);
+      this._scheduleRoundReset(
+        reachedMastery ? 'ARENA MASTER!' : 'NO ENEMIES LEFT!',
+        reachedMastery
+          ? 'You cleared the whole climb. Arena mastery unlocked.'
+          : `Round ${nextRound} incoming. +1 teammate each side, speed +15%.`,
+        reachedMastery ? 4200 : ROUND_RESET_DELAY_MS,
+        { rebuildBots: true, resetScore: false, resetTeamSize: reachedMastery },
+        () => {
+          if (reachedMastery) {
+            this.hud?.showCaptureAlert?.('Perfect run. Back to round one for another climb.', '#ffe082', 'mastery');
+            this._resetRoundProgress();
+          } else {
+            this._advanceRoundProgress();
+            this.hud?.showCaptureAlert?.(`Round ${this._getRoundNumber()}: teams +1, speed +15%`, '#ffe082', 'round-up');
+          }
+        },
+      );
+      return;
+    }
+
+    this.hud?.showCaptureAlert?.(`${teamLabel} fully on the cloud. Try again from this round.`, teamColor, 'round-loss');
+    this._scheduleRoundReset(
+      'ROUND LOST',
+      'Your current round progression is saved. Press ESC and Restart to reset to defaults.',
+      2200,
+      { rebuildBots: true, resetScore: true },
+    );
   }
 
   _applyPlayerHitScore(target, worldPos = null) {
@@ -648,6 +722,9 @@ export class Game {
     this._showCloudCaptureAlert(bot);
     this.scoring.onBotCapturedByCloud(botId);
     this._updateTeamObjectivesUI();
+    if (this._isTeamFullyCaptured(bot.teamId)) {
+      this._handleFullTeamCapture(bot.teamId);
+    }
   }
 
   _getBotTeam(index) {
@@ -706,10 +783,15 @@ export class Game {
     const prevBotCount = this._getDesiredBotCount();
     const prevInitialTeamSize = this._getInitialTeamSize();
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
-    this._currentTeamSize = clamp(this._getCurrentTeamSize(), this._getInitialTeamSize(), 10);
+    if (prevInitialTeamSize !== this._getInitialTeamSize()) {
+      this._currentTeamSize = this._getInitialTeamSize();
+    } else {
+      this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, 10);
+    }
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.arena.setRuntimeTuning(this.runtimeTuning);
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
+    this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.tuningPanel?.setValue(this.runtimeTuning);
     this.player?.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning.playerFlightSpeed ?? 1));
     for (const bot of this.bots) {
@@ -718,7 +800,7 @@ export class Game {
     this._persistRoundProgress();
 
     if (this._running && (prevInitialTeamSize !== this._getInitialTeamSize() || prevBotCount !== this._getDesiredBotCount())) {
-      this._resetRound({ rebuildBots: true, resetTeamSize: true });
+      this._resetCombatLoop({ rebuildBots: true, resetTeamSize: true });
       this.hud.showKillFeed('Arena', `Roster restarted: 2 teams, ${this._getInitialTeamSize()} per team`);
     }
   }
@@ -741,7 +823,11 @@ export class Game {
     requestAnimationFrame(this._update);
 
     // Skip game logic when paused
-    if (this.pauseMenu.isPaused) return;
+    if (this.pauseMenu.isPaused) {
+      this.input.consumeLookDelta();
+      this.input.endFrame();
+      return;
+    }
 
     const now = performance.now();
     let rawDt = (now - this._lastTime) / 1000;
@@ -754,28 +840,45 @@ export class Game {
     if (this.replayCamera.isActive) {
       timeScale = this.replayCamera.update(rawDt);
     }
+    if (this.respawnFlow.isDeathBeatActive()) {
+      timeScale *= 0.35;
+    }
     const dt = Math.max(0.0001, rawDt * timeScale);
 
-    // intro flow
-    this.introFlow.update(rawDt, this.input);
+    this.startFlow.update(rawDt, this.input);
+    this.respawnFlow.update(rawDt, this.input);
 
-    // scoring timer
-    if (this.introFlow.isPlaying() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
+    if (this.startFlow.isGameplayActive() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
     }
 
-    // handle player spawn on first click
-    if (this.introFlow.isPlaying() && this.player.isDead && !this._respawnTimers.has(this.player.id) && !this._freeSpectatorState.active) {
+    const requestedRejoin = this.respawnFlow.consumePendingRejoin();
+    if (requestedRejoin) {
+      this._handleRejoinRequest();
+    }
+
+    if (
+      this.startFlow.isGameplayActive()
+      && this.player.isDead
+      && !this._respawnTimers.has(this.player.id)
+      && !this._freeSpectatorState.active
+      && !this.respawnFlow.isBlockingGameplay()
+    ) {
       this._spawnPlayer();
     }
 
-    // player aim assist from intro
     if (this.player) {
-      this.player.aimAssist = this.introFlow.getAimAssist();
+      this.player.aimAssist = 0;
     }
 
-    // handle player input
-    if (this.introFlow.isPlaying() && !this.player.isDead && !this.player.isFrozen && !this._freeSpectatorState.active && !this.arenaEditor?.isOpen) {
+    if (
+      this.startFlow.isGameplayActive()
+      && !this.respawnFlow.isBlockingGameplay()
+      && !this.player.isDead
+      && !this.player.isFrozen
+      && !this._freeSpectatorState.active
+      && !this.arenaEditor?.isOpen
+    ) {
       this._handlePlayerInput(dt);
     }
 
@@ -786,7 +889,7 @@ export class Game {
     // update camera mode
     if (this._freeSpectatorState.active) {
       this.renderer.setCameraMode('spectator-free');
-    } else if (this.introFlow.shouldSpectate()) {
+    } else if (this.startFlow.shouldSpectate() || this.respawnFlow.isBlockingGameplay()) {
       this.renderer.setCameraMode('spectator');
     } else if (!this.replayCamera.isActive) {
       this.renderer.setCameraMode('follow');
@@ -819,12 +922,16 @@ export class Game {
     }
     this.perf.section('physics', performance.now() - t0);
 
+    const activeCameraTarget = this.player.isDead || this.respawnFlow.isBlockingGameplay() ? null : this.player;
+    this.renderer.updateCamera(rawDt, activeCameraTarget, this.allFairies);
+
     // momentum weapons
     t0 = performance.now();
-    if (!this.player.isDead && !this._freeSpectatorState.active) {
-      this.player.intentToFire = this.input.wasClicked;
+    if (!this.player.isDead && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
+      this.player.intentToFire = this.input.wasClicked || this.startFlow.consumeQueuedShot();
     }
-    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, this.renderer.camera);
+    const shotCamera = this.renderer.camera;
+    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera);
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
       if (shot.owner === this.player) {
@@ -904,7 +1011,7 @@ export class Game {
     const cloudState = this.cloud.update(dt, this.player, this.bots, this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
-    if (!this._roundResetPending && cloudState.consumedPlayer && !this.player.isDead) {
+    if (cloudState.consumedPlayer && !this.player.isDead) {
       this._onPlayerCaughtByCloud();
     }
     if (cloudState.capturedBotIds?.length) {
@@ -912,30 +1019,7 @@ export class Game {
         this._registerCloudCapture(botId);
       }
     }
-    if (!this._roundResetPending && this._didPlayerWinRound()) {
-      this._scheduleRoundReset(
-        _pick(WIN_TITLES),
-        _pick(WIN_SUBTITLES),
-        2200,
-        { advanceRound: true, rebuildBots: true },
-      );
-    }
-    
-    // win condition check (kill the cloud?)
-    if (this.cloud && this.cloud.health <= 0 && !this._won) {
-      this._won = true;
-      const winEl = document.createElement('div');
-      winEl.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,40,0,0.8);color:#0f0;font-size:80px;display:flex;align-items:center;justify-content:center;z-index:9999;font-family:sans-serif;font-weight:900;letter-spacing:10px;text-shadow:0 0 30px #0f0;flex-direction:column;';
-      winEl.innerHTML = '<div>CLOUD PURGED</div><div style="font-size:24px;margin-top:20px;color:#fff;">You cleared the arena!</div>';
-      document.body.appendChild(winEl);
-
-      for (const bot of this.bots) {
-        bot.velocity.set(0, 0, 0);
-        bot.gameState = 'inactive';
-      }
-      this.cloud.mesh.visible = false;
-      this._running = false;
-    }
+    this._maybeShowRoundCommentary();
 
 
     // stall warning for player
@@ -1006,14 +1090,10 @@ export class Game {
     // update juice
     this.juice.update(rawDt);
 
-    // update camera
-    this.renderer.updateCamera(rawDt, this.player.isDead ? null : this.player, this.allFairies);
-
     // screen effects (crystal glow, freeze glow)
     this.screenEffects.update();
 
-    // update HUD
-    if (this.introFlow.isPlaying() && !this._freeSpectatorState.active) {
+    if (this.startFlow.isGameplayActive() && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
       this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
       this._refreshPointerLockHint();
@@ -1108,6 +1188,11 @@ export class Game {
       this.audio.playLoop('music', 0.15);
       this._musicStarted = true;
     }
+  }
+
+  _handleRejoinRequest() {
+    this._resetCombatLoop();
+    this.startFlow?.beginHandoff?.({ duration: 0.52, queueShot: true });
   }
 
   _onRocketFired(rocket) {
@@ -1275,7 +1360,7 @@ export class Game {
     if (killer === this.player) {
       const wow = this.wowDetector.check(this.player);
       if (wow && wow.type === 'multikill' && !this.replayCamera.isActive) {
-        this._startReplay(wow);
+        // Replay screen disabled.
       }
     }
 
@@ -1328,15 +1413,21 @@ export class Game {
     this.juice.addScreenShake(0.45);
     if (fairy.mesh) fairy.mesh.visible = false;
 
-    // schedule respawn
-    const delay = fairy === this.player ? RESPAWN_DELAY : RESPAWN_DELAY * 0.7;
+    if (fairy === this.player) {
+      this.renderer?.startDeathBeat?.(fairy.position, killer?.position ?? null, 0.45);
+      this.respawnFlow?.beginDeathBeat?.({
+        kind: killer ? 'pushed' : 'caught',
+        duration: 0.45,
+        position: fairy.position,
+        sourcePosition: killer?.position ?? null,
+      });
+      return;
+    }
+
     this._respawnTimers.set(fairy.id, {
       entity: fairy,
-      time: performance.now() + delay,
+      time: performance.now() + 1200,
     });
-
-    if (fairy.type === 'bot') {
-    }
   }
 
   _doRespawn(entity) {
@@ -1351,6 +1442,10 @@ export class Game {
     entity.setSpeedMultiplier?.(entity.type === 'bot'
       ? this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1)
       : this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
+    if (entity === this.player) {
+      entity.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
+      entity.lookPitch = -0.12;
+    }
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     this.particles.emit('spawnShimmer', entity.position, { count: 10 });
     if (entity === this.player) {
@@ -1361,10 +1456,6 @@ export class Game {
   }
 
   _didPlayerWinRound() {
-    if (!this.player || this.player.isDead || this.player.gameState !== 'active') return false;
-    for (const bot of this.bots) {
-      if (bot.teamId === 1 && !bot.isDead && bot.gameState === 'active') return false;
-    }
     return true;
   }
 
@@ -1380,67 +1471,58 @@ export class Game {
     this.audio.play('explosion', 0.28);
     this.juice.addScreenShake(0.5);
     if (this.player.mesh) this.player.mesh.visible = false;
-    this.teamCloudCaptures[0] = Math.min(this._getCurrentTeamSize(), (this.teamCloudCaptures[0] ?? 0) + 1);
-    this._updateTeamObjectivesUI();
-
-    this._scheduleRoundReset(
-      _pick(CLOUD_CATCH_TITLES),
-      _pick(CLOUD_CATCH_SUBTITLES),
-      2200,
-      { resetScore: true, resetTeamSize: true, rebuildBots: true },
-    );
-  }
-
-  _scheduleRoundReset(title, subtitle, delayMs = 2200, resetOptions = {}) {
-    if (this._roundResetPending) return;
-
-    this._roundResetPending = true;
-    this._respawnTimers.clear();
-    for (const fairy of this.allFairies) {
-      fairy.velocity.set(0, 0, 0);
-      if (!fairy.isDead) fairy.gameState = 'inactive';
-    }
-
-    // Finish round scoring
-    const isRecord = this.scoring.wouldSetRecord();
-    const roundResult = this.scoring.finishRound();
-    const bestScore = this.scoring.getBestScore();
-    this._showRoundOverlay(title, subtitle, {
-      score: roundResult.score,
-      bestScore,
-      time: roundResult.time,
-      isRecord,
+    this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
+    this.respawnFlow?.beginDeathBeat?.({
+      kind: 'caught',
+      duration: 0.5,
+      position: this.player.position,
+      sourcePosition: this.cloud.position ?? null,
     });
-    setTimeout(() => {
-      this._hideRoundOverlay();
-      this._resetRound(resetOptions);
-      this._roundResetPending = false;
-    }, delayMs);
   }
 
-  _resetRound(options = {}) {
-    const { rebuildBots = false, toSpectator = false, resetScore = false, resetTeamSize = false, advanceRound = false } = options;
-    this.weapon.cleanup(this.renderer.scene);
-    this.combat.recentExplosions.length = 0;
-    this._respawnTimers.clear();
-    this._capturedBotCount = 0;
-    this.cloud.reset(this.bots);
-
-    if (advanceRound) {
-      this._currentTeamSize = Math.min(10, this._getCurrentTeamSize() + 1);
-    } else if (resetTeamSize || rebuildBots || toSpectator) {
-      this._currentTeamSize = resetTeamSize || toSpectator
-        ? this._loadPersistedCurrentTeamSize()
-        : this._getCurrentTeamSize();
+  _resetCombatLoop(options = {}) {
+    const { rebuildBots = false, toSpectator = false, resetScore = false, resetTeamSize = false } = options;
+    if (this._roundResetTimer) {
+      clearTimeout(this._roundResetTimer);
+      this._roundResetTimer = null;
     }
-    this._persistRoundProgress();
+    this._roundResetPending = false;
+    this._hideRoundOverlay();
+    this.weapon?.cleanup?.(this.renderer?.scene);
+    if (this.combat?.recentExplosions) {
+      this.combat.recentExplosions.length = 0;
+    }
+    this._respawnTimers?.clear?.();
+    this._capturedBotCount = 0;
+    this.cloud?.reset?.(this.bots);
+
+    if (resetTeamSize) {
+      this._resetRoundProgress();
+    } else if (rebuildBots || toSpectator) {
+      this._currentTeamSize = this._getCurrentTeamSize();
+      this._persistRoundProgress();
+    }
 
     if (resetScore) {
-      this.scoring.resetSession();
+      this.scoring?.resetSession?.();
     } else {
-      this.scoring.resetRound(true);
+      this.scoring?.resetRound?.(true);
     }
+    this.replayOverlay?.hideKillcam?.();
+    this.replayCamera?.stop?.();
+    this.renderer?.stopInsetReplay?.();
     this._resetCloudCatchSummary();
+    this.startFlow?.resetToAttract?.();
+    this.respawnFlow?.reset?.();
+    this._freeSpectatorState ??= { active: false, savedPlayerState: null };
+    this._freeSpectatorState.active = false;
+    this._freeSpectatorState.savedPlayerState = null;
+
+    if (!Array.isArray(this.bots)) {
+      this.renderer?.setCameraMode?.('spectator');
+      this._hitStopTimer = 0;
+      return;
+    }
 
     if (rebuildBots || this.bots.length !== this._getDesiredBotCount()) {
       this._rebuildBotRoster();
@@ -1450,22 +1532,43 @@ export class Game {
       }
     }
 
-    if (toSpectator) {
-      this.introFlow.resetToSpectator();
+    if (this.player) {
       this.player.isDead = true;
       this.player.gameState = 'inactive';
-      this.player.velocity.set(0, 0, 0);
-      this.player.position.set(0, -100, 0);
+      this.player.velocity?.set?.(0, 0, 0);
+      this.player.position?.set?.(0, -100, 0);
       if (this.player.mesh) this.player.mesh.visible = false;
-      this.renderer.setCameraMode('spectator');
+    }
+
+    if (toSpectator) {
+      this.renderer?.setCameraMode?.('spectator');
+      this.renderer?.resetCameraState?.({ mode: 'spectator', allEntities: this.allFairies });
       this._hitStopTimer = 0;
       return;
     }
 
-    this._spawnPlayer();
-    this.renderer.setCameraMode('follow');
+    this.renderer?.setCameraMode?.('spectator');
+    this.renderer?.resetCameraState?.({ mode: 'spectator', allEntities: this.allFairies });
     this._hitStopTimer = 0;
     this._setPointerUnlockGrace(1800);
+  }
+
+  _scheduleRoundReset(title, subtitle, delayMs = ROUND_RESET_DELAY_MS, resetOptions = {}, beforeReset = null) {
+    if (this._roundResetTimer) {
+      clearTimeout(this._roundResetTimer);
+    }
+    this._roundResetPending = true;
+    this._showRoundOverlay(title, subtitle);
+    this._roundResetTimer = setTimeout(() => {
+      this._roundResetTimer = null;
+      this._roundResetPending = false;
+      beforeReset?.();
+      this._resetCombatLoop(resetOptions);
+    }, delayMs);
+  }
+
+  _resetRound(options = {}) {
+    this._resetCombatLoop(options);
   }
 
   _showRoundOverlay(title, subtitle, stats = null) {
@@ -1489,6 +1592,13 @@ export class Game {
       this._roundOverlay = overlay;
     }
 
+    const isMajorRoundWin = title === 'NO ENEMIES LEFT!' || title === 'ARENA MASTER!';
+    const titleFontSize = isMajorRoundWin ? 74 : (title === 'ROUND LOST' ? 56 : 48);
+    const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
+    const panelBackground = isMajorRoundWin
+      ? 'linear-gradient(180deg, rgba(32,22,8,0.9), rgba(8,12,20,0.84))'
+      : 'rgba(8,12,20,0.78)';
+
     const scoreCard = stats ? [
       '<div style="margin-top:18px;padding:18px 22px;border-radius:18px;background:linear-gradient(180deg, rgba(255,230,150,0.14), rgba(255,255,255,0.04));border:1px solid rgba(255,230,150,0.22)">',
       `<div style="color:#ffe08a;font-size:18px;font-weight:800;letter-spacing:1.4px">ROUND SCORE</div>`,
@@ -1499,8 +1609,8 @@ export class Game {
     ].join('') : '';
 
     this._roundOverlay.innerHTML = [
-      '<div style="padding:28px 34px;border:1px solid rgba(255,255,255,0.18);border-radius:24px;background:rgba(8,12,20,0.78);box-shadow:0 18px 60px rgba(0,0,0,0.35)">',
-      `<div style="color:#f4fbff;font-size:48px;font-weight:900;letter-spacing:2px;text-shadow:0 0 24px rgba(160,220,255,0.32)">${title}</div>`,
+      `<div style="padding:28px 34px;border:1px solid rgba(255,255,255,0.18);border-radius:24px;background:${panelBackground};box-shadow:0 18px 60px rgba(0,0,0,0.35)">`,
+      `<div style="color:#f4fbff;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 0 24px rgba(160,220,255,0.32)">${title}</div>`,
       `<div style="margin-top:10px;color:#c6d6e8;font-size:20px;max-width:720px;line-height:1.35">${subtitle}</div>`,
       scoreCard,
       '</div>',

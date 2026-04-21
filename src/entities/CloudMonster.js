@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
+import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
@@ -28,7 +29,7 @@ const _projectedDangerPosition = new THREE.Vector3();
 // --- Volumetric cloud puff mesh (fluffy cumulus look) ---
 function createCloudPuffMesh(radius, isHead = false) {
   const group = new THREE.Group();
-  const puffCount = isHead ? 11 : 6;
+  const puffCount = isHead ? 8 : 4;
   const puffMat = new THREE.MeshStandardMaterial({
     color: 0xe7f1ff,
     emissive: 0x21384a,
@@ -39,7 +40,7 @@ function createCloudPuffMesh(radius, isHead = false) {
     depthWrite: false,
   });
 
-  const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+  const puffGeo = new THREE.SphereGeometry(1, 7, 6);
   for (let i = 0; i < 3; i++) {
     const corePuff = new THREE.Mesh(puffGeo, puffMat.clone());
     corePuff.position.set(
@@ -487,10 +488,9 @@ export class CloudMonster {
     bot.activeRocket = null;
     bot._cloudOrbitPhase = Math.random() * Math.PI * 2;
 
+    if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
     if (bot.mesh?.userData?.bodyMat) {
-      bot.mesh.userData.bodyMat.color.setHex(0x8fffff);
-      bot.mesh.userData.bodyMat.emissive.setHex(0x22d6ff);
-      bot.mesh.userData.bodyMat.emissiveIntensity = 0.42;
+      bot.mesh.userData.bodyMat.emissiveIntensity = 0.28;
     }
     if (bot.mesh) bot.mesh.visible = true;
 
@@ -512,17 +512,15 @@ export class CloudMonster {
         child.geometry?.dispose?.();
         child.material?.dispose?.();
       });
+      if (node.bot?.mesh) recolorFairyMesh(node.bot.mesh, node.bot.color);
       if (node.bot?.mesh?.userData?.bodyMat) {
-        node.bot.mesh.userData.bodyMat.color.setHex(node.bot.color);
-        node.bot.mesh.userData.bodyMat.emissive.setHex(node.bot.color);
         node.bot.mesh.userData.bodyMat.emissiveIntensity = 0.14;
       }
     }
 
     for (const bot of bots) {
+      if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
       if (bot.mesh?.userData?.bodyMat) {
-        bot.mesh.userData.bodyMat.color.setHex(bot.color);
-        bot.mesh.userData.bodyMat.emissive.setHex(bot.color);
         bot.mesh.userData.bodyMat.emissiveIntensity = 0.14;
       }
       if (bot.gameState === 'cloud-tail') bot.gameState = 'active';

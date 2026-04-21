@@ -94,7 +94,7 @@ describe('Game cloud warning', () => {
   it('plays the cloud capture sound when a bot fairy is captured too', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
-    game.hud = { showCaptureAlert: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
     game.player = {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
@@ -109,8 +109,9 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.playAtDistance).toHaveBeenCalledWith('capture', 0.72, 5, 34);
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Enemy got caught by the cloud',
+      'Enemy got scooped. 2 enemies still flying.',
       `#${DEFAULT_TEAM_COLORS[1].toString(16).padStart(6, '0')}`,
+      'capture',
     );
     expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledWith(7);
   });
@@ -118,7 +119,7 @@ describe('Game cloud warning', () => {
   it('uses the teammate color and wording when the cloud catches an ally bot', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
-    game.hud = { showCaptureAlert: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
     game.player = {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
@@ -132,8 +133,39 @@ describe('Game cloud warning', () => {
     game._registerCloudCapture(3);
 
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Pip was caught by the cloud',
+      'Pip got scooped. 2 allies still in.',
       `#${DEFAULT_TEAM_COLORS[0].toString(16).padStart(6, '0')}`,
+      'capture',
+    );
+  });
+
+  it('resets the arena when an entire team ends up on the cloud', () => {
+    const game = Object.create(Game.prototype);
+    game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
+    game.player = {
+      isDead: false,
+      position: new THREE.Vector3(0, 0, 0),
+    };
+    game.bots = [{ id: 9, teamId: 1, name: 'Mote', position: new THREE.Vector3(1, 0, 0) }];
+    game.teamCloudCaptures = { 0: 0, 1: 2 };
+    game._getCurrentTeamSize = () => 3;
+    game._getInitialTeamSize = () => 3;
+    game._getRoundIndex = () => 0;
+    game._getCompletedRoundCount = () => 0;
+    game._getRoundNumber = () => 1;
+    game.scoring = { onBotCapturedByCloud: vi.fn() };
+    game._updateTeamObjectivesUI = vi.fn();
+    game._scheduleRoundReset = vi.fn();
+
+    game._registerCloudCapture(9);
+
+    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
+      'NO ENEMIES LEFT!',
+      'Round 2 incoming. +1 teammate each side, speed +15%.',
+      expect.any(Number),
+      { rebuildBots: true, resetScore: false, resetTeamSize: false },
+      expect.any(Function),
     );
   });
 

@@ -12,6 +12,8 @@ const _separationDir = new THREE.Vector3();
 const _desiredAttackPoint = new THREE.Vector3();
 const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
 const _botAimDirection = new THREE.Vector3();
+const _botTargetVelocity = new THREE.Vector3();
+const _botAimPoint = new THREE.Vector3();
 const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
 
 function isAttackableTarget(bot, entity) {
@@ -57,6 +59,11 @@ export class Bot extends Fairy {
     this._speedMultiplier = 1;
     this._altitudeBias = ALTITUDE_LANES[this.id % ALTITUDE_LANES.length] + randRange(-0.45, 0.45);
     this._preferredAltitude = THREE.MathUtils.clamp(8.4 + this._altitudeBias, 2.4, 16.4);
+    this._aimError = new THREE.Vector3();
+    this._aimProfileTimer = 0;
+    this._aimTargetId = null;
+    this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._refreshAimProfile(true);
   }
 
   setSpeedMultiplier(multiplier = 1) {
@@ -79,6 +86,7 @@ export class Bot extends Fairy {
     if (this.isDead || this.gameState !== 'active') return;
     this.reactionTimer -= dt * 1000;
     this._thrustCooldown -= dt * 1000;
+    this._aimProfileTimer -= dt * 1000;
 
     const now = performance.now();
     if (now < this.nextDecisionTime) {
@@ -99,6 +107,20 @@ export class Bot extends Fairy {
     this._thrustCooldown = 0;
     this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
     this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
+    this._refreshAimProfile(true);
+  }
+
+  _refreshAimProfile(force = false) {
+    if (!force && this._aimProfileTimer > 0) return;
+    const spread = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'medium' ? 0.12 : 0.065;
+    this._aimError.set(
+      randRange(-spread, spread),
+      randRange(-spread * 0.7, spread * 0.7),
+      randRange(-spread, spread),
+    );
+    this._aimProfileTimer = this.reactionTime * (0.85 + Math.random() * 0.35);
+    this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._aimTargetId = this.targetEntity?.id ?? null;
   }
 
   _decide(gameState) {
@@ -138,6 +160,7 @@ export class Bot extends Fairy {
       if (nearest) {
         this.targetEntity = nearest;
         this.aiState = 'attack';
+        this._refreshAimProfile(this._aimTargetId !== (nearest.id ?? null));
         return;
       }
     }
@@ -274,7 +297,7 @@ export class Bot extends Fairy {
     // strafe sideways for orbiting
     const sx = -toTarget.z, sz = toTarget.x;
     const sl = Math.sqrt(sx * sx + sz * sz) || 1;
-    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * (Math.sin(performance.now() * 0.0012 + this.id * 1.7) > 0 ? 1 : -1);
+    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * this._strafeSign;
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
 
@@ -344,13 +367,20 @@ export class Bot extends Fairy {
     if (!isAttackableTarget(this, this.targetEntity)) {
       return _defaultAimDirection;
     }
-    const dir = _botAimDirection.subVectors(this.targetEntity.position, this.position).normalize();
+    if (this._aimProfileTimer <= 0 || this._aimTargetId !== (this.targetEntity.id ?? null)) {
+      this._refreshAimProfile(true);
+    }
 
-    // add inaccuracy based on difficulty
-    const inaccuracy = this.difficulty === 'easy' ? 0.52 : this.difficulty === 'medium' ? 0.32 : 0.18;
-    dir.x += (Math.random() - 0.5) * inaccuracy;
-    dir.y += (Math.random() - 0.5) * inaccuracy;
-    dir.z += (Math.random() - 0.5) * inaccuracy;
+    _botAimPoint.copy(this.targetEntity.position);
+    if (this.targetEntity.velocity) {
+      const distance = this.position.distanceTo(this.targetEntity.position);
+      const leadTime = THREE.MathUtils.clamp(distance / 36, 0, 0.28);
+      _botTargetVelocity.copy(this.targetEntity.velocity);
+      _botAimPoint.addScaledVector(_botTargetVelocity, leadTime);
+    }
+
+    const dir = _botAimDirection.subVectors(_botAimPoint, this.position).normalize();
+    dir.add(this._aimError);
     return dir.normalize();
   }
 }
