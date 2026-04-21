@@ -115,18 +115,20 @@ describe('Greenhouse runtime hazards', () => {
     }
   });
 
-  it('adds animated bubble columns inside the shell glass structures', () => {
+  it('builds animated glass trees instead of separate shell bubble columns', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
 
     greenhouse.create();
 
+    const glassTrees = greenhouse.group.children.filter((child) => child.userData?.groundDecor === 'glass-tree');
     const shellRoot = greenhouse.group.getObjectByName('arena-shell-root');
     const visualShell = shellRoot.getObjectByName('arena-visual-shell');
-    expect(visualShell.userData?.animatedBubbleColumns?.length ?? 0).toBeGreaterThan(0);
+    expect(glassTrees.length).toBeGreaterThan(0);
+    expect(glassTrees.every((tree) => (tree.userData?.bubbleCount ?? 0) > 0)).toBe(true);
+    expect(visualShell.userData?.animatedBubbleColumns ?? []).toHaveLength(0);
     const shellColliders = greenhouse.getStaticObstacles().filter((obstacle) => obstacle.name === 'shell-glass-column-collider');
-    expect(shellColliders.length).toBeGreaterThan(0);
-    expect(shellColliders.every((obstacle) => (obstacle.userData?.collisionTop ?? 0) >= 1.2)).toBe(true);
+    expect(shellColliders).toHaveLength(0);
   });
 
   it('matches a cylindrical shell with a circular floor and no live audience props', () => {

@@ -33,14 +33,14 @@ export class HUD {
       'background:rgba(10,14,24,0.66)',
       'border:1px solid rgba(170,218,255,0.24)',
       'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
-      'color:#ecf8ff',
+      'color:#c9ffdf',
       'font:800 12px/1 system-ui,sans-serif',
       'letter-spacing:0.6px',
       'backdrop-filter:blur(8px)',
       'pointer-events:none',
     ].join(';');
     this._cloudCounter.innerHTML = [
-      '<span style="color:#b7e7ff;text-transform:uppercase;font-size:11px;letter-spacing:1.25px">Teams Alive</span>',
+      '<span style="color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px">Teams Alive</span>',
       '<span data-role="enemy" style="min-width:170px"></span>',
       '<span data-role="ally" style="min-width:170px"></span>',
     ].join('');
@@ -63,7 +63,7 @@ export class HUD {
       'border:1px solid rgba(154,220,255,0.34)',
       'box-shadow:0 10px 26px rgba(0,0,0,0.28)',
       'backdrop-filter:blur(6px)',
-      'color:#ecf8ff',
+      'color:#ffd69f',
       'font-size:13px',
       'font-weight:800',
       'letter-spacing:0.35px',

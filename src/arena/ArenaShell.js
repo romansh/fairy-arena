@@ -296,16 +296,18 @@ function createMaterial(preset, color, options = {}) {
   const isRealistic = REALISTIC_TEXTURE_PRESETS.has(preset);
   const repeatX = options.repeatX ?? 3;
   const repeatY = options.repeatY ?? 2;
+  const transparent = options.transparent ?? false;
   const material = new THREE.MeshStandardMaterial({
     color: isRealistic && !options.debug ? 0xffffff : color,
     roughness: isRealistic ? 0.78 : (options.roughness ?? 0.34),
     metalness: isRealistic ? 0.05 : (options.metalness ?? 0.1),
-    transparent: isRealistic && !options.debug ? false : (options.transparent ?? true),
+    transparent: isRealistic && !options.debug ? false : transparent,
     opacity: isRealistic && !options.debug ? 1 : (options.opacity ?? 0.74),
     side: THREE.DoubleSide,
     emissive: isRealistic && !options.debug ? 0x000000 : (options.emissive ?? 0x103244),
     emissiveIntensity: isRealistic && !options.debug ? 0 : (options.emissiveIntensity ?? 0.11),
     wireframe: options.wireframe ?? false,
+    depthWrite: options.depthWrite ?? !transparent,
   });
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (texture) {
@@ -337,14 +339,18 @@ function createLabelTexture(label, options = {}) {
   ctx.strokeRect(26, 26, width - 52, height - 52);
 
   ctx.font = `900 ${options.titleSize ?? 70}px sans-serif`;
-  ctx.fillStyle = options.titleColor ?? '#dffaff';
+  const titleGradient = ctx.createLinearGradient(width * 0.18, 0, width * 0.82, height);
+  titleGradient.addColorStop(0, options.titleColorStart ?? '#78f7ff');
+  titleGradient.addColorStop(0.5, options.titleColorMid ?? '#fff27f');
+  titleGradient.addColorStop(1, options.titleColorEnd ?? '#ff97d1');
+  ctx.fillStyle = options.titleColor ?? titleGradient;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, width * 0.5, height * 0.48);
 
   if (options.subLabel) {
     ctx.font = `700 ${options.subSize ?? 26}px sans-serif`;
-    ctx.fillStyle = options.subColor ?? '#7ce3ff';
+    ctx.fillStyle = options.subColor ?? '#9effc9';
     ctx.fillText(options.subLabel, width * 0.5, height * 0.76);
   }
 
@@ -403,7 +409,7 @@ function createMirrorDeckTexture(config) {
     const mid = (start + end) * 0.5;
     const tx = center + Math.cos(mid) * radius * 0.76;
     const ty = center + Math.sin(mid) * radius * 0.76;
-    ctx.fillStyle = 'rgba(226, 247, 255, 0.9)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(132, 248, 255, 0.92)' : 'rgba(255, 228, 129, 0.9)';
     ctx.font = '900 54px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1007,9 +1013,10 @@ export function buildArenaShell(configValue, options = {}) {
     options.debug ? 0x2de2ff : 0x9fbed3,
     {
       debug: options.debug ?? false,
-      opacity: options.debug ? 0.18 : 0.58,
+      transparent: options.debug ?? false,
+      opacity: options.debug ? 0.18 : 0.98,
       emissive: options.debug ? 0x0e6d85 : 0x14202c,
-      emissiveIntensity: options.debug ? 0.75 : 0.22,
+      emissiveIntensity: options.debug ? 0.75 : 0.16,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
       repeatY: Math.max(2, config.height / 14),
@@ -1020,9 +1027,10 @@ export function buildArenaShell(configValue, options = {}) {
     options.debug ? 0xff9866 : 0xe7fbff,
     {
       debug: options.debug ?? false,
+      transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
       emissive: options.debug ? 0x7b2d08 : 0x224d68,
-      emissiveIntensity: options.debug ? 0.7 : 0.22,
+      emissiveIntensity: options.debug ? 0.7 : 0.14,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
       repeatY: Math.max(2, config.depth / 22),
@@ -1042,7 +1050,6 @@ export function buildArenaShell(configValue, options = {}) {
 
   if (!options.debug) {
     addCyberAccents(root, config);
-    addGlassColumns(root, config);
     addAudienceSeats(root, config);
   }
 

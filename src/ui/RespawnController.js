@@ -16,8 +16,8 @@ export class RespawnController {
     ].join(';');
     this._overlay.innerHTML = [
       '<div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">',
-      '<div data-role="title" style="font:900 54px/1 system-ui,sans-serif;letter-spacing:2px;color:#f3f8ff;text-shadow:0 0 24px rgba(120,210,255,0.32)"></div>',
-      '<div data-role="sub" style="font:700 18px/1.2 system-ui,sans-serif;letter-spacing:0.6px;color:rgba(232,243,255,0.82)"></div>',
+      '<div data-role="title" style="font:900 54px/1 system-ui,sans-serif;letter-spacing:2px;color:#ffe38f;text-shadow:0 0 24px rgba(255,161,214,0.36)"></div>',
+      '<div data-role="sub" style="font:700 18px/1.2 system-ui,sans-serif;letter-spacing:0.6px;color:rgba(186,255,222,0.88)"></div>',
       '</div>',
     ].join('');
     document.body.appendChild(this._overlay);
