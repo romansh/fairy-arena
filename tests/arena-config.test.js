@@ -19,11 +19,9 @@ describe('ArenaConfig normalization', () => {
       width: 999,
       depth: 4,
       height: 3,
-      roundingStartHeight: 999,
       wallTexture: 'bad',
       ceilingTexture: 'bad',
-      treeHeightFifths: 99,
-      glassColumnHeightFifths: -5,
+      glassTreeHeight: 999,
       visualOffset: { x: 120, y: -55, z: -120 },
       collisionOffset: { x: -120, y: 55, z: 120 },
       staticObjects: [{ x: 999, y: -999, z: 999, scaleX: 0.01, scaleY: 100, scaleZ: 0.01 }],
@@ -34,10 +32,9 @@ describe('ArenaConfig normalization', () => {
     expect(result.depth).toBe(12);
     expect(result.height).toBe(8);
     expect(result.roundingStartHeight).toBe(8);
-    expect(result.wallTexture).toBe('sky-panels');
+    expect(result.wallTexture).toBe('glass-grid');
     expect(result.ceilingTexture).toBe('ion-mesh');
-    expect(result.treeHeightFifths).toBe(4);
-    expect(result.glassColumnHeightFifths).toBe(2);
+    expect(result.glassTreeHeight).toBe(8);
     expect(result.visualOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.collisionOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.staticObjects).toEqual([]);

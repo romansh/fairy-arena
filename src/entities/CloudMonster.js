@@ -421,6 +421,7 @@ export class CloudMonster {
         }
       }
     }
+    this._avoidStaticObstacles(greenhouse);
     this._updateTail(dt);
     this._updateVisuals(dt);
 
@@ -459,8 +460,13 @@ export class CloudMonster {
       ?? greenhouse._staticObstacles
       ?? greenhouse.group?.children?.filter?.((child) => child.userData?.isObstacle)
       ?? [];
+    const fanObstacles = greenhouse.wind?.fans ?? [];
+    const cloudTop = this.position.y + this.radius * 0.35;
     for (const obstacle of obstacles) {
       const radius = obstacle.userData?.radius ?? 1.0;
+      const obstacleBaseY = obstacle.position?.y ?? 0;
+      const obstacleTop = obstacleBaseY + (obstacle.userData?.collisionTop ?? Infinity);
+      if (cloudTop > obstacleTop) continue;
       const minDist = radius + this.radius * 0.92;
       const dx = this.position.x - obstacle.position.x;
       const dz = this.position.z - obstacle.position.z;
@@ -475,6 +481,29 @@ export class CloudMonster {
       this.position.z += nz * (overlap + 0.04);
       _obstaclePush.set(nx, 0, nz).multiplyScalar(2.6 + overlap * 1.8);
       this.velocity.add(_obstaclePush);
+    }
+
+    for (const fan of fanObstacles) {
+      const fanVerticalRange = Math.max(fan.collisionHeight ?? 1.45, this.radius * 2.25);
+      const fanTop = fan.directionY > 0
+        ? fan.position.y + fanVerticalRange
+        : fan.position.y;
+      const fanBottom = fan.directionY > 0
+        ? fan.position.y
+        : fan.position.y - fanVerticalRange;
+      if (this.position.y + this.radius * 0.2 < fanBottom || this.position.y - this.radius * 0.2 > fanTop) continue;
+      const minDist = (fan.collisionRadius ?? fan.radius ?? 2.6) + this.radius * 1.12;
+      const dx = this.position.x - fan.position.x;
+      const dz = this.position.z - fan.position.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDist * minDist) continue;
+      const dist = Math.sqrt(Math.max(0.0001, distSq));
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const overlap = minDist - dist;
+      this.position.x = fan.position.x + nx * (minDist + 0.06);
+      this.position.z = fan.position.z + nz * (minDist + 0.06);
+      this.velocity.addScaledVector(_obstaclePush.set(nx, 0, nz), 3.8 + overlap * 2.2);
     }
   }
 

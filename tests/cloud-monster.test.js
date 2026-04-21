@@ -59,6 +59,41 @@ describe('CloudMonster targeting', () => {
     expect(Math.hypot(cloud.position.x - 2.2, cloud.position.z)).toBeGreaterThanOrEqual(2.9);
   });
 
+  it('avoids fan collision volumes while moving through the arena', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0.4, 10, 0);
+    cloud.velocity.set(-2, 0, 0);
+
+    const player = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(-6, 10, 0),
+    };
+
+    const greenhouse = {
+      getStaticObstacles() { return []; },
+      wind: {
+        fans: [
+          {
+            position: new THREE.Vector3(0, 9.4, 0),
+            collisionRadius: 2.6,
+            collisionHeight: 1.45,
+            directionY: 1,
+          },
+        ],
+      },
+    };
+
+    cloud.update(0.5, player, [], greenhouse);
+
+    expect(Math.hypot(cloud.position.x, cloud.position.z)).toBeGreaterThanOrEqual(4.2 - 0.25);
+  });
+
   it('prefers low targets so bottom camping stays dangerous', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);

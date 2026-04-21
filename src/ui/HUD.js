@@ -39,14 +39,66 @@ export class HUD {
       'backdrop-filter:blur(8px)',
       'pointer-events:none',
     ].join(';');
-    this._cloudCounter.innerHTML = [
-      '<span style="color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px">Teams Alive</span>',
-      '<span data-role="enemy" style="min-width:170px"></span>',
-      '<span data-role="ally" style="min-width:170px"></span>',
-    ].join('');
-    this._cloudEnemy = this._cloudCounter.querySelector('[data-role="enemy"]');
-    this._cloudAlly = this._cloudCounter.querySelector('[data-role="ally"]');
+    const title = document.createElement('div');
+    title.textContent = 'Teams Alive';
+    title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px';
+    this._cloudCounter.appendChild(title);
+    this._cloudEnemy = this._createTeamCounterRow('Enemies');
+    this._cloudAlly = this._createTeamCounterRow('Allies');
     this._hud.appendChild(this._cloudCounter);
+  }
+
+  _createTeamCounterRow(label) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;min-width:200px';
+
+    const name = document.createElement('span');
+    name.textContent = label;
+    name.style.cssText = 'font:800 12px/1 system-ui,sans-serif';
+
+    const chips = document.createElement('div');
+    chips.style.cssText = 'display:flex;align-items:center;gap:5px;min-height:18px';
+
+    const count = document.createElement('span');
+    count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums';
+
+    row.append(name, chips, count);
+    this._cloudCounter.appendChild(row);
+    return { row, name, chips, count };
+  }
+
+  _syncTeamCounterRow(target, { label, total, captured, alive, color }) {
+    if (!target) return;
+    target.name.textContent = label;
+    target.name.style.color = color;
+    target.count.textContent = `${alive}/${total}`;
+    target.count.style.color = color;
+
+    while (target.chips.children.length < total) {
+      const chip = document.createElement('div');
+      chip.style.cssText = [
+        'width:14px',
+        'height:14px',
+        'border-radius:999px',
+        'border:1px solid rgba(255,255,255,0.16)',
+        'transition:opacity 180ms ease, transform 180ms ease, background 180ms ease, box-shadow 180ms ease',
+      ].join(';');
+      target.chips.appendChild(chip);
+    }
+    while (target.chips.children.length > total) {
+      target.chips.lastChild.remove();
+    }
+
+    for (let index = 0; index < target.chips.children.length; index++) {
+      const chip = target.chips.children[index];
+      const filled = index < captured;
+      chip.style.opacity = filled ? '1' : '0.42';
+      chip.style.transform = filled ? 'scale(1)' : 'scale(0.86)';
+      chip.style.background = filled
+        ? `radial-gradient(circle at 32% 30%, ${color}, rgba(24,18,10,0.96) 88%)`
+        : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.08), rgba(34,42,58,0.9) 88%)';
+      chip.style.boxShadow = filled ? `0 0 14px ${color}66` : 'none';
+    }
   }
 
   _createPointerLockHint() {
@@ -157,12 +209,14 @@ export class HUD {
     if (!this._cloudEnemy || !this._cloudAlly) return;
     const enemyTotal = Math.max(0, summary.enemyTotal ?? 0);
     const allyTotal = Math.max(0, summary.playerTotal ?? 0);
+    const enemyCaptured = Math.max(0, summary.enemyCaptured ?? 0);
+    const allyCaptured = Math.max(0, summary.playerCaptured ?? 0);
     const enemyAlive = Math.max(0, enemyTotal - (summary.enemyCaptured ?? 0));
     const allyAlive = Math.max(0, allyTotal - (summary.playerCaptured ?? 0));
-    this._cloudEnemy.textContent = `Enemies ${enemyAlive}/${enemyTotal}`;
-    this._cloudEnemy.style.color = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
-    this._cloudAlly.textContent = `Allies ${allyAlive}/${allyTotal}`;
-    this._cloudAlly.style.color = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    const enemyColor = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
+    this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
   }
 
   updateRoundProgress(completed = 0, total = 10) {
@@ -405,6 +459,7 @@ export class HUD {
 
   showMasteryCelebration() {
     if (!this._masteryOverlay) return;
+    if (this._masteryOverlay.style.display === 'flex') return;
     this._masteryOverlay.style.display = 'flex';
     this._masteryOverlay.innerHTML = [
       '<div style="padding:26px 32px;border-radius:30px;background:linear-gradient(135deg, rgba(46,22,4,0.9), rgba(16,8,2,0.72));border:1px solid rgba(255,226,128,0.72);box-shadow:0 26px 70px rgba(0,0,0,0.35), 0 0 36px rgba(255,213,102,0.28)">',

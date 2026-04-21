@@ -43,19 +43,20 @@
     #click-prompt.visible { opacity: 1; }
     #click-prompt.attract .text, #click-prompt.attract .sub { animation: promptPulse 2s ease-in-out infinite; }
     #click-prompt .mouse-icon {
-      width: 40px; height: 60px; border: 2px solid rgba(255,255,255,0.8);
+      width: 40px; height: 60px; border: 2px solid rgba(255,231,146,0.92);
       border-radius: 20px; position: relative;
       animation: mousePulse 1.5s infinite;
+      box-shadow: 0 0 18px rgba(110,240,255,0.22);
     }
     #click-prompt .mouse-icon::after {
       content: ''; position: absolute; top: 12px; left: 50%;
       transform: translateX(-50%); width: 4px; height: 10px;
-      background: rgba(255,255,255,0.8); border-radius: 2px;
+      background: rgba(148,255,230,0.92); border-radius: 2px;
     }
     @keyframes mousePulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
-    #click-prompt .title { color:#f3f8ff; font:900 48px/1 system-ui,sans-serif; letter-spacing:1.4px; text-shadow:0 0 24px rgba(122,225,255,0.44), 0 0 48px rgba(255,130,220,0.16); }
-    #click-prompt .text { color: rgba(255,255,255,0.88); font-size: 18px; font-weight:800; letter-spacing:0.4px; }
-    #click-prompt .sub { color: rgba(255,255,255,0.62); font-size: 14px; }
+    #click-prompt .title { color:#ffe38d; font:900 48px/1 system-ui,sans-serif; letter-spacing:1.4px; text-shadow:0 0 24px rgba(122,225,255,0.44), 0 0 48px rgba(255,130,220,0.28); }
+    #click-prompt .text { color: rgba(158,255,207,0.96); font-size: 18px; font-weight:800; letter-spacing:0.4px; }
+    #click-prompt .sub { color: rgba(142,231,255,0.82); font-size: 14px; }
     @keyframes promptPulse { 0%,100% { opacity: 0.76; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
     #replay-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -64,7 +65,7 @@
     }
     #replay-overlay.active { display: flex; }
     #replay-text {
-      color: #fff; font-size: 48px; font-weight: 900; letter-spacing: 4px;
+      color: #ffd991; font-size: 48px; font-weight: 900; letter-spacing: 4px;
       text-shadow: 0 0 20px rgba(255,100,100,0.8), 0 2px 8px rgba(0,0,0,0.9);
       animation: replayPop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
     }
@@ -110,7 +111,7 @@
       padding: 8px 11px;
       border-radius: 12px;
       background: rgba(3, 11, 18, 0.54);
-      color: #eef9ff;
+      color: #ffe9b5;
       text-shadow: 0 1px 4px rgba(0,0,0,0.45);
     }
     #killcam-panel .eyebrow {
@@ -125,13 +126,13 @@
     }
     #killcam-panel .sub {
       font: 700 12px/1.25 system-ui,sans-serif;
-      color: rgba(222, 241, 255, 0.78);
+      color: rgba(171, 255, 228, 0.88);
     }
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout {
       position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%);
-      color: rgba(210,235,255,0.82); font-size: 12px; letter-spacing: 0.2px;
+      color: rgba(255,233,167,0.92); font-size: 12px; letter-spacing: 0.2px;
       padding: 6px 10px; border-radius: 10px; background: rgba(4,10,18,0.44);
       backdrop-filter: blur(6px);
       white-space: nowrap;

@@ -280,10 +280,9 @@ export class Greenhouse {
   }
 
   _createGrass(count) {
-    const stepCount = Math.max(1, Math.round(this._arenaConfig.treeHeightFifths));
+    const maxTreeHeight = Math.min(this._arenaConfig.glassTreeHeight ?? this._arenaConfig.height, this._arenaConfig.height);
     for (let i = 0; i < count; i++) {
-      const treeHeightFifths = 1 + (i % stepCount);
-      const baseHeight = this._arenaConfig.height * (treeHeightFifths / 5);
+      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * randRange(0.76, 1), 2.4, this._arenaConfig.height);
       const tree = this._buildGlassTree(i, baseHeight);
       const obstacleRadius = tree.radius;
       const placementRadius = tree.placementRadius;
@@ -308,7 +307,7 @@ export class Greenhouse {
       tree.group.userData.collisionTop = tree.collisionTop;
       tree.group.userData.collisionNodes = tree.collisionNodes;
       tree.group.userData.clusterHeightBias = collisionLift;
-      tree.group.userData.treeHeightFifths = treeHeightFifths;
+      tree.group.userData.glassTreeHeight = baseHeight;
       tree.group.userData.groundDecor = 'glass-tree';
       tree.group.userData.bubbleCount = tree.bubbles.length;
       

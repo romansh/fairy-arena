@@ -11,10 +11,9 @@ export const DEFAULT_ARENA_CONFIG = Object.freeze({
   depth: 62.5,
   height: 25,
   roundingStartHeight: 24.5,
-  wallTexture: 'sky-panels',
+  wallTexture: 'glass-grid',
   ceilingTexture: 'ion-mesh',
-  treeHeightFifths: 3,
-  glassColumnHeightFifths: 3,
+  glassTreeHeight: 15,
   visualOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   collisionOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   staticObjects: Object.freeze([]),
@@ -54,11 +53,34 @@ function pickLegacyGeometryFields(value = {}) {
     width: value.width,
     depth: value.depth,
     height: value.height,
-    roundingStartHeight: value.roundingStartHeight,
+    wallTexture: value.wallTexture,
+    ceilingTexture: value.ceilingTexture,
+    glassTreeHeight: value.glassTreeHeight,
+    treeHeightFifths: value.treeHeightFifths,
+    glassColumnHeightFifths: value.glassColumnHeightFifths,
   };
 }
 
+function deriveGlassTreeHeight(value, height) {
+  if (Number.isFinite(value.glassTreeHeight)) {
+    return clampValue(value.glassTreeHeight, 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+  }
+
+  const legacyFifths = Number.isFinite(value.treeHeightFifths)
+    ? Math.round(value.treeHeightFifths)
+    : (Number.isFinite(value.glassColumnHeightFifths)
+      ? Math.round(value.glassColumnHeightFifths)
+      : null);
+
+  if (Number.isFinite(legacyFifths)) {
+    return clampValue(height * (legacyFifths / 5), 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+  }
+
+  return clampValue(DEFAULT_ARENA_CONFIG.glassTreeHeight, 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+}
+
 export function normalizeArenaConfig(value = {}) {
+  const shape = ARENA_SHAPES.includes(value.shape) ? value.shape : DEFAULT_ARENA_CONFIG.shape;
   const width = clampValue(value.width, 12, 220, DEFAULT_ARENA_CONFIG.width);
   const depth = clampValue(value.depth, 12, 220, DEFAULT_ARENA_CONFIG.depth);
   const height = clampValue(value.height, 8, 120, DEFAULT_ARENA_CONFIG.height);
@@ -68,6 +90,7 @@ export function normalizeArenaConfig(value = {}) {
     height,
     Math.min(DEFAULT_ARENA_CONFIG.roundingStartHeight, height),
   );
+  const glassTreeHeight = deriveGlassTreeHeight(value, height);
   const sharedOffset = value.visualOffset != null
     ? normalizeOffset(value.visualOffset, DEFAULT_ARENA_CONFIG.visualOffset)
     : normalizeOffset(value.collisionOffset, DEFAULT_ARENA_CONFIG.collisionOffset);
@@ -75,15 +98,14 @@ export function normalizeArenaConfig(value = {}) {
   return {
     version: DEFAULT_ARENA_CONFIG.version,
     name: slugifyName(value.name),
-    shape: ARENA_SHAPES.includes(value.shape) ? value.shape : DEFAULT_ARENA_CONFIG.shape,
+    shape,
     width,
     depth,
     height,
     roundingStartHeight,
     wallTexture: ARENA_TEXTURE_PRESETS.includes(value.wallTexture) ? value.wallTexture : DEFAULT_ARENA_CONFIG.wallTexture,
     ceilingTexture: ARENA_TEXTURE_PRESETS.includes(value.ceilingTexture) ? value.ceilingTexture : DEFAULT_ARENA_CONFIG.ceilingTexture,
-    treeHeightFifths: clampValue(Math.round(value.treeHeightFifths), 2, 4, DEFAULT_ARENA_CONFIG.treeHeightFifths),
-    glassColumnHeightFifths: clampValue(Math.round(value.glassColumnHeightFifths), 2, 4, DEFAULT_ARENA_CONFIG.glassColumnHeightFifths),
+    glassTreeHeight,
     visualOffset: cloneOffset(sharedOffset),
     collisionOffset: cloneOffset(sharedOffset),
     staticObjects: [],

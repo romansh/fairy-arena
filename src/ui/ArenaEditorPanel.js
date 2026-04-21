@@ -57,9 +57,7 @@ export class ArenaEditorPanel {
       this._rangeMarkup('width', 'Width', 12, 220, 0.5),
       this._rangeMarkup('depth', 'Depth', 12, 220, 0.5),
       this._rangeMarkup('height', 'Height', 8, 120, 0.5),
-      this._rangeMarkup('roundingStartHeight', 'Rounding start', 1, 120, 0.5),
-      this._rangeMarkup('treeHeightFifths', 'Tree Height (2/5..4/5)', 2, 4, 1),
-      this._rangeMarkup('glassColumnHeightFifths', 'Glass Column Height (2/5..4/5)', 2, 4, 1),
+      this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', 2, 120, 0.5),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px">',
@@ -121,13 +119,34 @@ export class ArenaEditorPanel {
   _handleInput(event) {
     const key = event.currentTarget.dataset.key;
     const rawValue = event.currentTarget.type === 'range' ? Number(event.currentTarget.value) : event.currentTarget.value;
-    this._apply(this._setByPath(this._value, key, rawValue));
+    this._apply(this._coerceEditorArenaConfig(this._setByPath(this._value, key, rawValue), key));
+  }
+
+  _coerceEditorArenaConfig(nextValue, changedKey = '') {
+    const next = typeof globalThis.structuredClone === 'function'
+      ? globalThis.structuredClone(nextValue)
+      : JSON.parse(JSON.stringify(nextValue));
+    if (changedKey === 'height' || changedKey === 'shape' || changedKey === '') {
+      if (next.shape === 'spherical') {
+        const roofThickness = Math.min(8, Math.max(2.8, next.height * 0.18));
+        next.roundingStartHeight = Math.max(1, next.height - roofThickness);
+      } else {
+        next.roundingStartHeight = next.height;
+      }
+    }
+    if (Number.isFinite(next.height)) {
+      next.glassTreeHeight = Math.min(next.height, Math.max(2, Number(next.glassTreeHeight ?? 2)));
+    }
+    return next;
   }
 
   _syncInputs() {
     for (const input of this._root.querySelectorAll('input[data-key], select[data-key]')) {
       const key = input.dataset.key;
       const value = this._getByPath(this._value, key);
+      if (key === 'glassTreeHeight' && input.type === 'range') {
+        input.max = `${this._value.height}`;
+      }
       if (input.type === 'range' || input.type === 'text' || input.tagName === 'SELECT') {
         input.value = `${value}`;
       }
@@ -137,14 +156,14 @@ export class ArenaEditorPanel {
   }
 
   _apply(nextValue) {
-    this._value = normalizeArenaConfig(nextValue);
+    this._value = normalizeArenaConfig(this._coerceEditorArenaConfig(nextValue));
     saveArenaConfigToStorage(this._value);
     this._syncInputs();
     this._handlers.onChange?.(this._value);
   }
 
   setValue(nextValue) {
-    this._value = normalizeArenaConfig(nextValue);
+    this._value = normalizeArenaConfig(this._coerceEditorArenaConfig(nextValue));
     this._syncInputs();
   }
 

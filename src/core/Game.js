@@ -658,7 +658,6 @@ export class Game {
         { rebuildBots: true, resetScore: false, resetTeamSize: reachedMastery },
         () => {
           if (reachedMastery) {
-            this.hud?.showCaptureAlert?.('Perfect run. Back to round one for another climb.', '#ffe082', 'mastery');
             this._resetRoundProgress();
           } else {
             this._advanceRoundProgress();
@@ -847,6 +846,10 @@ export class Game {
 
     this.startFlow.update(rawDt, this.input);
     this.respawnFlow.update(rawDt, this.input);
+    const roundInteractive = this.startFlow.isGameplayActive()
+      && !this._freeSpectatorState.active
+      && !this.respawnFlow.isBlockingGameplay()
+      && !this.player.isDead;
 
     if (this.startFlow.isGameplayActive() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
@@ -903,7 +906,7 @@ export class Game {
       cloud: this.cloud,
     };
     for (const bot of this.bots) {
-      if (!bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
+      if (roundInteractive && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
         bot.updateAI(dt, gameState);
       }
     }
@@ -927,11 +930,15 @@ export class Game {
 
     // momentum weapons
     t0 = performance.now();
-    if (!this.player.isDead && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
+    if (roundInteractive) {
       this.player.intentToFire = this.input.wasClicked || this.startFlow.consumeQueuedShot();
+    } else if (this.player) {
+      this.player.intentToFire = false;
     }
     const shotCamera = this.renderer.camera;
-    const newShots = this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera);
+    const newShots = roundInteractive
+      ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera)
+      : [];
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
       if (shot.owner === this.player) {
@@ -943,20 +950,22 @@ export class Game {
       }
     }
 
-    const hitTargets = this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
+    const hitTargets = roundInteractive && this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
     for (const shot of hitTargets) {
       if (shot) this._onPlasmaImpact(shot);
     }
     
     let trailBursts = 0;
     for (const r of this.weapon.rockets) {
-      if (emitRocketFlightEffects(this.particles, r, dt)) {
+      if (roundInteractive && emitRocketFlightEffects(this.particles, r, dt)) {
         trailBursts++;
       }
     }
 
     // check rocket hits (direct entity collisions)
-    this.weapon.checkHits(this.allFairies, this.cloud);
+    if (roundInteractive) {
+      this.weapon.checkHits(this.allFairies, this.cloud);
+    }
 
     // GRAZE MECHANIC: Near misses give momentum & FX
     for (const r of this.weapon.rockets) {
@@ -1008,7 +1017,7 @@ export class Game {
     }
 
     // cloud monster logic
-    const cloudState = this.cloud.update(dt, this.player, this.bots, this.arena);
+    const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, roundInteractive ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
     if (cloudState.consumedPlayer && !this.player.isDead) {
@@ -1019,7 +1028,9 @@ export class Game {
         this._registerCloudCapture(botId);
       }
     }
-    this._maybeShowRoundCommentary();
+    if (roundInteractive) {
+      this._maybeShowRoundCommentary();
+    }
 
 
     // stall warning for player
@@ -1414,6 +1425,7 @@ export class Game {
     if (fairy.mesh) fairy.mesh.visible = false;
 
     if (fairy === this.player) {
+      this.weapon?.cleanup?.(this.renderer?.scene);
       this.renderer?.startDeathBeat?.(fairy.position, killer?.position ?? null, 0.45);
       this.respawnFlow?.beginDeathBeat?.({
         kind: killer ? 'pushed' : 'caught',
@@ -1461,6 +1473,7 @@ export class Game {
 
   _onPlayerCaughtByCloud() {
     this.player.onDeath();
+    this.weapon?.cleanup?.(this.renderer?.scene);
     emitFairyDeathEffects(this.particles, this.player);
     this.particles.emit('deathCloud', this.player.position, {
       count: 18,

@@ -297,6 +297,25 @@ function createMaterial(preset, color, options = {}) {
   const repeatX = options.repeatX ?? 3;
   const repeatY = options.repeatY ?? 2;
   const transparent = options.transparent ?? false;
+  const texture = getTextureVariant(preset, repeatX, repeatY);
+  if (preset === 'glass-grid' && !options.debug) {
+    const material = new THREE.MeshPhysicalMaterial({
+      color: color,
+      roughness: 0.12,
+      metalness: 0.08,
+      transmission: 0.56,
+      thickness: 0.85,
+      ior: 1.18,
+      transparent: false,
+      opacity: 1,
+      side: THREE.DoubleSide,
+      emissive: options.emissive ?? 0x14374a,
+      emissiveIntensity: options.emissiveIntensity ?? 0.08,
+      depthWrite: true,
+    });
+    if (texture) material.map = texture;
+    return material;
+  }
   const material = new THREE.MeshStandardMaterial({
     color: isRealistic && !options.debug ? 0xffffff : color,
     roughness: isRealistic ? 0.78 : (options.roughness ?? 0.34),
@@ -309,10 +328,7 @@ function createMaterial(preset, color, options = {}) {
     wireframe: options.wireframe ?? false,
     depthWrite: options.depthWrite ?? !transparent,
   });
-  const texture = getTextureVariant(preset, repeatX, repeatY);
-  if (texture) {
-    material.map = texture;
-  }
+  if (texture) material.map = texture;
   return material;
 }
 
@@ -729,7 +745,7 @@ function addCylindricalAccents(root, config) {
   const radius = Math.max(4, Math.min(config.width, config.depth) * 0.5 - 0.65);
   const topRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius, 0.12, 8, 72),
-    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.42, transparent: true, opacity: 0.88, depthWrite: true }),
+    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.34, transparent: false, opacity: 1, depthWrite: true }),
   );
   topRing.rotation.x = Math.PI * 0.5;
   topRing.position.y = config.height - 0.42;
@@ -765,7 +781,7 @@ function addRectangularAccents(root, config) {
   const halfDepth = config.depth * 0.5;
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1d3950, emissiveIntensity: 0.1, roughness: 0.32 });
   const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: false });
-  const topTrimMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: true });
+  const topTrimMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.24, transparent: false, opacity: 1, depthWrite: true });
   const cornerPositions = [
     [-halfWidth + 0.45, halfDepth - 0.45],
     [halfWidth - 0.45, halfDepth - 0.45],
@@ -1014,7 +1030,7 @@ export function buildArenaShell(configValue, options = {}) {
     {
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
-      opacity: options.debug ? 0.18 : 0.98,
+      opacity: options.debug ? 0.18 : 1,
       emissive: options.debug ? 0x0e6d85 : 0x14202c,
       emissiveIntensity: options.debug ? 0.75 : 0.16,
       wireframe: options.debug ?? false,
@@ -1024,7 +1040,7 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xe7fbff,
+    options.debug ? 0xff9866 : 0xcdefff,
     {
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
