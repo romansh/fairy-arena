@@ -90,4 +90,47 @@ describe('Bot aggression tuning', () => {
 
     expect(fastBot.velocity.y).toBeGreaterThan(slowBot.velocity.y * 1.6);
   });
+
+  it('keeps bot aim stable between shots until its reaction window refreshes', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 0, 0);
+    bot.targetEntity = {
+      id: 99,
+      isDead: false,
+      type: 'player',
+      gameState: 'active',
+      position: new THREE.Vector3(10, 0, 0),
+      velocity: new THREE.Vector3(),
+    };
+
+    bot._aimError.set(0.04, -0.02, 0.01);
+    bot._aimProfileTimer = 500;
+    bot._aimTargetId = 99;
+
+    const first = bot.getAimDirection().clone();
+    const second = bot.getAimDirection().clone();
+
+    expect(first.distanceTo(second)).toBeLessThan(0.00001);
+  });
+
+  it('leads moving targets instead of aiming only at their current position', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 0, 0);
+    bot._aimError.set(0, 0, 0);
+    bot._aimProfileTimer = 500;
+    bot.targetEntity = {
+      id: 77,
+      isDead: false,
+      type: 'player',
+      gameState: 'active',
+      position: new THREE.Vector3(9, 0, 0),
+      velocity: new THREE.Vector3(0, 0, 8),
+    };
+    bot._aimTargetId = 77;
+
+    const direction = bot.getAimDirection().clone();
+
+    expect(direction.x).toBeGreaterThan(0.9);
+    expect(direction.z).toBeGreaterThan(0.05);
+  });
 });
