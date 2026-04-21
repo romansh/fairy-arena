@@ -875,6 +875,7 @@ export function recolorFairyMesh(group, color) {
   const glow = group.getObjectByName('fairyGlow');
   const launcher = group.getObjectByName('fairyLauncher');
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
+  const hasNamedFairyParts = !!(torso || skirt || hair || wingL || wingR || wingLMesh || wingRMesh || star || glow || launcher || launcherBarrel);
   let torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : fallbackDressColor;
 
   const recolorDressMaterial = (material) => {
@@ -891,6 +892,12 @@ export function recolorFairyMesh(group, color) {
     if (delta < 0.12) {
       recolorDressMaterial(material);
     }
+  };
+
+  const recolorNamelessPaletteMaterial = (material) => {
+    if (!material?.color) return;
+    material.color.setHex(color);
+    if (material.emissive) material.emissive.setHex(color);
   };
 
   if (torso?.material) recolorDressMaterial(torso.material);
@@ -918,10 +925,14 @@ export function recolorFairyMesh(group, color) {
   group.traverse((node) => {
     if (!node?.isMesh || !node.material) return;
     if (Array.isArray(node.material)) {
-      for (const material of node.material) recolorIfDressLike(material);
+      for (const material of node.material) {
+        if (hasNamedFairyParts) recolorIfDressLike(material);
+        else recolorNamelessPaletteMaterial(material);
+      }
       return;
     }
-    recolorIfDressLike(node.material);
+    if (hasNamedFairyParts) recolorIfDressLike(node.material);
+    else recolorNamelessPaletteMaterial(node.material);
   });
 
   group.userData.wings = [wingL, wingR].filter(Boolean);

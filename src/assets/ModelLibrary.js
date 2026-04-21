@@ -1,9 +1,14 @@
 import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
 
 const loader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
+loader.setDRACOLoader(dracoLoader);
 loader.setMeshoptDecoder(MeshoptDecoder);
 
 const MODEL_URLS = {
@@ -50,13 +55,19 @@ export function computeFairyCeilingClearance(root, groundOffset = FAIRY_VISUAL_G
 
 function cloneMaterials(root) {
   root.traverse((node) => {
-    if (!node.isMesh) return;
+    if (!node?.isMesh) return;
     if (Array.isArray(node.material)) {
       node.material = node.material.map((material) => material.clone());
       return;
     }
     node.material = node.material.clone();
   });
+}
+
+export function cloneModelTemplate(template) {
+  const instance = cloneSkinnedScene(template);
+  cloneMaterials(instance);
+  return instance;
 }
 
 function applyShadowProfile(key, root) {
@@ -138,8 +149,7 @@ export function createModelInstance(key) {
   const template = templates.get(key);
   if (!template) return null;
 
-  const instance = template.clone(true);
-  cloneMaterials(instance);
+  const instance = cloneModelTemplate(template);
   applyShadowProfile(key, instance);
   return attachRuntimeHandles(key, instance);
 }

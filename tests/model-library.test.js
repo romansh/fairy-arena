@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { computeFairyGroundOffset, isLargeTransparentShellMesh } from '../src/assets/ModelLibrary.js';
+import { cloneModelTemplate, computeFairyGroundOffset, isLargeTransparentShellMesh } from '../src/assets/ModelLibrary.js';
+import { recolorFairyMesh } from '../src/utils/ProceduralModels.js';
 
 describe('Dome shell filtering', () => {
   it('detects large transparent inner shells that should be hidden', () => {
@@ -28,5 +29,38 @@ describe('Dome shell filtering', () => {
     fairyRoot.add(body);
 
     expect(computeFairyGroundOffset(fairyRoot, 0.28)).toBeGreaterThan(0.28);
+  });
+
+  it('clones loaded fairy materials independently per instance before recoloring', () => {
+    const template = new THREE.Group();
+    const torsoMaterial = new THREE.MeshStandardMaterial({ color: 0xff5f9f, emissive: 0xff5f9f });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), torsoMaterial);
+    torso.name = 'fairyTorso';
+    const skirt = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), torsoMaterial);
+    skirt.name = 'fairySkirt';
+    template.add(torso);
+    template.add(skirt);
+
+    const first = cloneModelTemplate(template);
+    const second = cloneModelTemplate(template);
+    recolorFairyMesh(first, 0xff5f9f);
+    recolorFairyMesh(second, 0x4ee46f);
+
+    expect(first.getObjectByName('fairyTorso').material).not.toBe(second.getObjectByName('fairyTorso').material);
+    expect(first.getObjectByName('fairyTorso').material.color.getHex()).toBe(0xff5f9f);
+    expect(second.getObjectByName('fairyTorso').material.color.getHex()).toBe(0x4ee46f);
+  });
+
+  it('recolors nameless loaded fairy palette materials when node names are unavailable', () => {
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff });
+    material.name = 'PaletteMaterial001';
+    const namelessMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    const fairyRoot = new THREE.Group();
+    fairyRoot.add(namelessMesh);
+
+    recolorFairyMesh(fairyRoot, 0x4ee46f);
+
+    expect(namelessMesh.material.color.getHex()).toBe(0x4ee46f);
+    expect(namelessMesh.material.emissive.getHex()).toBe(0x4ee46f);
   });
 });
