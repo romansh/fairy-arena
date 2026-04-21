@@ -53,9 +53,10 @@ export class TuningPanel {
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '0.8', '4.4', '0.1'),
       this._controlMarkup('cloudSpeed', 'Cloud Speed', '0.6', '3.2', '0.1'),
       this._controlMarkup('fanLift', 'Fan Lift Force', '0.4', '8.0', '0.1'),
+      this._controlMarkup('shotPower', 'Shot Power', '1', '10', '1'),
       this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('botFlightSpeed', 'Bot Flight Speed', '0.6', '2.2', '0.05'),
-      this._controlMarkup('pointBlankPushRadii', 'Point-Blank Push (fairy radii)', '12', '100', '1'),
+      this._controlMarkup('pointBlankPushRadii', 'Push Radius (fairy radii)', '0', '50', '1'),
       this._controlMarkup('initialTeamSize', 'Initial Team Size (restart)', '1', '10', '1'),
       this._controlMarkup('capturedBotsForRespawn', 'Respawn Wave Trigger', '1', '10', '1'),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
@@ -70,6 +71,7 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-key="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-key="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-key="fanLift"]'),
+      shotPower: this._root.querySelector('[data-key="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-key="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-key="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-key="pointBlankPushRadii"]'),
@@ -81,6 +83,7 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-out="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-out="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-out="fanLift"]'),
+      shotPower: this._root.querySelector('[data-out="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-out="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-out="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-out="pointBlankPushRadii"]'),
@@ -117,6 +120,7 @@ export class TuningPanel {
   }
 
   _formatValue(key, value) {
+    if (key === 'shotPower') return `${Math.round(value)}`;
     if (key === 'cloudCaptureDiameter') return `${value.toFixed(1)} m`;
     if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
     if (key === 'playerFlightSpeed' || key === 'botFlightSpeed') return `x${value.toFixed(2)}`;

@@ -5,102 +5,49 @@ export class HUD {
   constructor(renderer) {
     this._renderer = renderer;
     this._killFeed = document.getElementById('kill-feed');
-    this._healthBar = document.getElementById('health-bar');
-    this._momentumBar = document.getElementById('momentum-bar');
-    this._statKills = document.getElementById('stat-kills');
-    this._statDeaths = document.getElementById('stat-deaths');
-    this._statStreak = document.getElementById('stat-streak');
     this._statTuning = document.getElementById('stat-tuning');
-    this._roundTimer = document.getElementById('round-timer');
     this._hud = document.getElementById('hud');
     this._damageNumbers = [];
+    this._alertQueue = [];
+    this._activeAlert = null;
     this._tmpPopupWorldPos = new THREE.Vector3();
-    this._createTeamObjectives();
+    this._createCloudCounter();
     this._createPointerLockHint();
+    this._createAnnouncementLayer();
+    this._createRoundProgress();
   }
 
-  _createTeamObjectives() {
-    this._teamObjectives = document.createElement('div');
-    this._teamObjectives.style.cssText = [
+  _createCloudCounter() {
+    this._cloudCounter = document.createElement('div');
+    this._cloudCounter.style.cssText = [
       'position:fixed',
-      'top:16px',
+      'top:18px',
       'left:50%',
       'transform:translateX(-50%)',
+      'z-index:119',
       'display:flex',
-      'flex-direction:column',
       'align-items:center',
-      'gap:10px',
-      'z-index:110',
-      'padding:15px 22px 18px',
-      'border-radius:18px',
-      'background:linear-gradient(180deg, rgba(11,18,34,0.88), rgba(9,14,28,0.72))',
-      'border:1px solid rgba(170,220,255,0.22)',
-      'box-shadow:0 10px 30px rgba(0,0,0,0.28), 0 0 24px rgba(90,180,255,0.10)',
-      'backdrop-filter:blur(8px)',
+      'gap:12px',
+      'padding:11px 16px',
+      'border-radius:999px',
+      'background:rgba(6,12,22,0.78)',
+      'border:1px solid rgba(160,220,255,0.26)',
+      'box-shadow:0 16px 38px rgba(0,0,0,0.28)',
+      'color:#ecf8ff',
+      'font:800 13px/1 system-ui,sans-serif',
+      'letter-spacing:0.35px',
+      'backdrop-filter:blur(6px)',
+      'opacity:0.95',
     ].join(';');
-
-    const title = document.createElement('div');
-    title.textContent = 'CAUGHT BY CLOUD';
-    title.style.cssText = 'color:#eaf6ff;font-size:15px;font-weight:900;letter-spacing:2.1px;text-shadow:0 0 12px rgba(120,200,255,0.42)';
-    this._teamObjectives.appendChild(title);
-
-    const subtitle = document.createElement('div');
-    subtitle.textContent = 'Enemy team and your team this round';
-    subtitle.style.cssText = 'color:rgba(220,236,255,0.88);font-size:13px;font-weight:700;letter-spacing:0.3px';
-    this._teamObjectives.appendChild(subtitle);
-
-    const scoreRow = document.createElement('div');
-    scoreRow.style.cssText = 'display:flex;align-items:baseline;gap:18px;justify-content:center;flex-wrap:wrap';
-
-    const scoreLine = document.createElement('div');
-    scoreLine.textContent = 'SCORE 0/0';
-    scoreLine.style.cssText = 'color:#ffd978;font-size:26px;font-weight:900;letter-spacing:0.9px;line-height:1;transition:transform 0.18s ease, filter 0.18s ease, text-shadow 0.18s ease';
-    scoreRow.appendChild(scoreLine);
-    this._objectiveScoreEl = scoreLine;
-
-    this._teamObjectives.appendChild(scoreRow);
-    this._objectiveScoreValue = 0;
-    this._objectiveBestValue = 0;
-    this._objectiveScorePulseTimer = null;
-
-    const diamondsCol = document.createElement('div');
-    diamondsCol.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-top:6px;min-width:260px';
-
-    this._teamDiamonds = [];
-    for (let i = 0; i < 2; i++) {
-      const row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:14px';
-
-      const left = document.createElement('div');
-      left.style.cssText = 'display:flex;align-items:center;gap:12px';
-
-      const diamond = document.createElement('div');
-      diamond.style.cssText = [
-        'width:24px',
-        'height:24px',
-        'transform:rotate(45deg)',
-        'border:3px solid rgba(255,255,255,0.28)',
-        'background:rgba(255,255,255,0.02)',
-        'box-shadow:inset 0 0 12px rgba(255,255,255,0.06)',
-        'transition:all 0.22s ease',
-        'flex:0 0 auto',
-      ].join(';');
-
-      const label = document.createElement('div');
-      label.style.cssText = 'color:#dcecff;font-size:14px;font-weight:800;letter-spacing:0.2px';
-
-      const count = document.createElement('div');
-      count.style.cssText = 'color:#f7fbff;font-size:20px;font-weight:900;letter-spacing:0.6px;font-variant-numeric:tabular-nums';
-
-      left.appendChild(diamond);
-      left.appendChild(label);
-      row.appendChild(left);
-      row.appendChild(count);
-      diamondsCol.appendChild(row);
-      this._teamDiamonds.push({ diamond, label, count });
-    }
-    this._teamObjectives.appendChild(diamondsCol);
-    this._hud.appendChild(this._teamObjectives);
+    this._cloudCounter.innerHTML = [
+      '<span style="color:#9fe5ff;text-transform:uppercase;font-size:11px;letter-spacing:1.2px">Cloud</span>',
+      '<span data-role="enemy"></span>',
+      '<span style="opacity:0.28">|</span>',
+      '<span data-role="ally"></span>',
+    ].join('');
+    this._cloudEnemy = this._cloudCounter.querySelector('[data-role="enemy"]');
+    this._cloudAlly = this._cloudCounter.querySelector('[data-role="ally"]');
+    this._hud.appendChild(this._cloudCounter);
   }
 
   _createPointerLockHint() {
@@ -129,71 +76,110 @@ export class HUD {
     this._hud.appendChild(this._pointerLockHint);
   }
 
-  updateCloudCatchSummary(summary) {
-    if(!this._teamDiamonds) this._createTeamObjectives();
+  _createAnnouncementLayer() {
+    this._captureAlertContainer = document.createElement('div');
+    this._captureAlertContainer.style.cssText = [
+      'position:fixed',
+      'top:22%',
+      'left:50%',
+      'transform:translateX(-50%)',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'gap:12px',
+      'pointer-events:none',
+      'z-index:132',
+      'text-align:center',
+    ].join(';');
+    this._hud.appendChild(this._captureAlertContainer);
 
-    const rows = [
-      {
-        index: 0,
-        label: 'Enemy team',
-        count: `${summary.enemyCaptured}/${summary.enemyTotal}`,
-        colorHex: summary.enemyColor,
-      },
-      {
-        index: 1,
-        label: 'Your team',
-        count: `${summary.playerCaptured}/${summary.playerTotal}`,
-        colorHex: summary.playerColor,
-      },
-    ];
+    this._masteryOverlay = document.createElement('div');
+    this._masteryOverlay.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'display:none',
+      'align-items:center',
+      'justify-content:center',
+      'pointer-events:none',
+      'z-index:150',
+      'text-align:center',
+    ].join(';');
+    document.body.appendChild(this._masteryOverlay);
+  }
 
-    for (const row of rows) {
-      const entry = this._teamDiamonds[row.index];
-      if (!entry) continue;
-      const { diamond, label, count } = entry;
-      label.textContent = row.label;
-      count.textContent = row.count;
+  _createRoundProgress(total = 10) {
+    this._roundProgress = document.createElement('div');
+    this._roundProgress.style.cssText = [
+      'position:fixed',
+      'top:22px',
+      'right:22px',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'gap:8px',
+      'padding:12px 10px',
+      'border-radius:18px',
+      'background:rgba(10,14,24,0.66)',
+      'border:1px solid rgba(255,214,96,0.24)',
+      'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
+      'backdrop-filter:blur(8px)',
+      'z-index:131',
+      'pointer-events:none',
+    ].join(';');
 
-      const colorHex = row.colorHex;
-      const rgb = [
-        (colorHex >> 16) & 255,
-        (colorHex >> 8) & 255,
-        colorHex & 255,
-      ].join(',');
+    const label = document.createElement('div');
+    label.textContent = 'Round Coins';
+    label.style.cssText = 'color:#ffe9a8;font:900 11px/1 system-ui,sans-serif;letter-spacing:1.2px;text-transform:uppercase;margin-bottom:4px';
+    this._roundProgress.appendChild(label);
 
-      diamond.style.opacity = '1';
-      diamond.style.background = `rgba(${rgb}, 0.16)`;
-      diamond.style.borderColor = `rgba(${rgb}, 0.88)`;
-      diamond.style.boxShadow = `0 0 18px rgba(${rgb}, 0.26), inset 0 0 10px rgba(255,255,255,0.18)`;
-      diamond.style.transform = 'rotate(45deg) scale(1)';
+    this._progressSlots = [];
+    for (let index = 0; index < total; index++) {
+      const slot = document.createElement('div');
+      slot.style.cssText = [
+        'width:26px',
+        'height:26px',
+        'border-radius:999px',
+        'border:1px solid rgba(255,223,132,0.3)',
+        'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
+        'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04)',
+        'opacity:0.55',
+        'transform:scale(0.92)',
+        'transition:transform 180ms ease, opacity 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease',
+      ].join(';');
+      this._roundProgress.appendChild(slot);
+      this._progressSlots.push(slot);
+    }
+
+    document.body.appendChild(this._roundProgress);
+    this.updateRoundProgress(0, total);
+  }
+
+  updateCloudCatchSummary(summary = {}) {
+    if (!this._cloudEnemy || !this._cloudAlly) return;
+    this._cloudEnemy.textContent = `Enemy ${summary.enemyCaptured ?? 0}/${summary.enemyTotal ?? 0}`;
+    this._cloudEnemy.style.color = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    this._cloudAlly.textContent = `Your team ${summary.playerCaptured ?? 0}/${summary.playerTotal ?? 0}`;
+    this._cloudAlly.style.color = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
+  }
+
+  updateRoundProgress(completed = 0, total = 10) {
+    if (!this._progressSlots?.length) return;
+    for (let index = 0; index < this._progressSlots.length; index++) {
+      const active = index < completed && index < total;
+      this._progressSlots[index].style.opacity = active ? '1' : '0.55';
+      this._progressSlots[index].style.transform = active ? 'scale(1)' : 'scale(0.92)';
+      this._progressSlots[index].style.borderColor = active ? 'rgba(255,233,136,0.96)' : 'rgba(255,223,132,0.3)';
+      this._progressSlots[index].style.background = active
+        ? 'radial-gradient(circle at 32% 30%, #fff4b0, #ffd54a 42%, #b4780f 78%, #5b3605 100%)'
+        : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
+      this._progressSlots[index].style.boxShadow = active
+        ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
+        : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
     }
   }
 
-  update(player, camera, cloud, wind = null, scoring = null) {
+  update(player, camera, cloud, wind = null) {
     if (!player) return;
-
-    // health bar
-    const hp = Math.max(0, player.health) / player.maxHealth * 100;
-    this._healthBar.style.width = hp + '%';
-
-    // health bar color
-    if (hp > 60) this._healthBar.style.background = 'linear-gradient(90deg, #44ff44, #88ff44)';
-    else if (hp > 30) this._healthBar.style.background = 'linear-gradient(90deg, #ffaa00, #ffcc44)';
-    else this._healthBar.style.background = 'linear-gradient(90deg, #ff2222, #ff6644)';
-
-    // momentum bar
-    this._momentumBar.style.width = (player.chargeLevel * 100) + '%';
-    if (player.chargeLevel > 0.8) {
-      this._momentumBar.style.background = 'linear-gradient(90deg, #ff44ff, #ffff44)';
-    } else {
-      this._momentumBar.style.background = 'linear-gradient(90deg, #8844ff, #ff44ff)';
-    }
-
-    // stats
-    if (cloud) {
-      if (cloud.health <= 0) this._statKills.textContent = 'DEAD';
-      else this._statKills.textContent = `${Math.round((cloud.health / cloud.maxHealth) * 100)} | ${cloud.tail.length}`;
-    }
 
     if (this._statTuning) {
       const cloudStats = cloud?.getRuntimeStats?.() ?? null;
@@ -204,19 +190,6 @@ export class HUD {
       const fanLift = windStats?.liftMultiplier ?? 0;
       const fanPower = windStats?.strongestFan ?? 0;
       this._statTuning.textContent = `Cloud aggr ${cloudAggro.toFixed(2)} | speed ${speed.toFixed(1)} | catch ${catchDia.toFixed(1)} | fan lift x${fanLift.toFixed(2)} | fan ${fanPower.toFixed(1)}`;
-    }
-
-    // Round timer + score
-    if (this._roundTimer && scoring) {
-      const t = scoring.roundTime;
-      const mins = Math.floor(t / 60);
-      const secs = Math.floor(t % 60);
-      const pad = secs < 10 ? '0' : '';
-      this._roundTimer.textContent = `${mins}:${pad}${secs}`;
-    }
-
-    if (scoring) {
-      this.updateObjectiveScore(scoring.score, scoring.getBestScore(), false);
     }
 
     // update floating damage numbers
@@ -245,38 +218,7 @@ export class HUD {
     setTimeout(() => el.remove(), 1000);
   }
 
-  showScoreDelta(anchor, amount, color, camera) {
-    const anchorPos = anchor?.position ?? anchor;
-    const screenPos = this._worldToScreen(anchorPos, camera);
-    if (!screenPos) return;
-
-    const el = document.createElement('div');
-    el.className = 'damage-number';
-    el.textContent = amount >= 0 ? `+${Math.round(amount)}` : `${Math.round(amount)}`;
-    el.style.color = color || '#ffd978';
-    el.style.left = screenPos.x + 'px';
-    el.style.top = (screenPos.y - 54) + 'px';
-    el.style.fontSize = '36px';
-    el.style.fontWeight = '900';
-    el.style.letterSpacing = '0.6px';
-    el.style.textShadow = '0 2px 10px rgba(0,0,0,0.72), 0 0 22px currentColor';
-    el.style.transform = 'translate(-50%, -50%)';
-    el.style.zIndex = '24';
-    el.style.padding = '4px 10px';
-    el.style.borderRadius = '999px';
-    el.style.background = 'rgba(8, 12, 20, 0.62)';
-    el.style.border = `1px solid ${color || '#ffd978'}`;
-    el.style.boxShadow = `0 0 18px ${color || '#ffd978'}44`;
-
-    this._hud.appendChild(el);
-    this._damageNumbers.push({
-      el,
-      anchor,
-      expiresAt: performance.now() + 1000,
-      offsetY: 0,
-      worldOffsetY: 1.35,
-    });
-  }
+  showScoreDelta() {}
 
   showKillFeed(killerName, victimName) {
     const el = document.createElement('div');
@@ -291,31 +233,215 @@ export class HUD {
   }
 
   /** Soft center-screen alert for notable arena events */
-  showCaptureAlert(message, color = '#dbe9ff') {
-    if (!this._captureAlertContainer) {
-      const c = document.createElement('div');
-      c.style.cssText = 'position:absolute;top:28%;left:50%;transform:translateX(-50%);pointer-events:none;z-index:30;text-align:center';
-      this._hud.appendChild(c);
-      this._captureAlertContainer = c;
+  showCaptureAlert(message, color = '#dbe9ff', variant = 'capture') {
+    const highPriority = variant === 'round-win' || variant === 'round-loss' || variant === 'mastery';
+    if (highPriority) {
+      this._alertQueue.length = 0;
+      if (this._activeAlert?.el?.isConnected) {
+        this._activeAlert.el.remove();
+      }
+      this._activeAlert = null;
     }
+
+    this._alertQueue.push({ message, color, variant });
+    this._drainAlertQueue();
+  }
+
+  _drainAlertQueue() {
+    if (this._activeAlert || this._alertQueue.length === 0) return;
+
+    const { message, color, variant } = this._alertQueue.shift();
     const el = document.createElement('div');
     const glowColor = `${color}55`;
+    const presets = {
+      capture: {
+        fontSize: '30px',
+        fontWeight: '900',
+        letterSpacing: '0.5px',
+        padding: '14px 20px',
+        radius: '22px',
+        background: 'linear-gradient(135deg, rgba(16,24,40,0.78), rgba(20,12,28,0.52))',
+        border: `1px solid ${glowColor}`,
+        shadow: `0 0 22px ${glowColor}, 0 12px 30px rgba(0,0,0,0.24)`,
+        duration: 2400,
+      },
+      commentary: {
+        fontSize: '24px',
+        fontWeight: '850',
+        letterSpacing: '0.35px',
+        padding: '12px 18px',
+        radius: '18px',
+        background: 'rgba(10,14,24,0.7)',
+        border: `1px solid ${glowColor}`,
+        shadow: `0 0 18px ${glowColor}, 0 8px 24px rgba(0,0,0,0.22)`,
+        duration: 2200,
+      },
+      'round-win': {
+        fontSize: '42px',
+        fontWeight: '950',
+        letterSpacing: '1.1px',
+        padding: '16px 24px',
+        radius: '24px',
+        background: 'linear-gradient(135deg, rgba(22,26,10,0.82), rgba(54,28,8,0.58))',
+        border: '1px solid rgba(255,230,120,0.7)',
+        shadow: '0 0 30px rgba(255,220,112,0.48), 0 16px 40px rgba(0,0,0,0.28)',
+        duration: 2600,
+      },
+      'round-up': {
+        fontSize: '28px',
+        fontWeight: '900',
+        letterSpacing: '0.8px',
+        padding: '14px 20px',
+        radius: '20px',
+        background: 'linear-gradient(135deg, rgba(40,22,8,0.8), rgba(18,20,38,0.58))',
+        border: '1px solid rgba(255,210,110,0.62)',
+        shadow: '0 0 24px rgba(255,201,94,0.42), 0 14px 32px rgba(0,0,0,0.25)',
+        duration: 2400,
+      },
+      'round-loss': {
+        fontSize: '26px',
+        fontWeight: '900',
+        letterSpacing: '0.7px',
+        padding: '14px 20px',
+        radius: '20px',
+        background: 'linear-gradient(135deg, rgba(34,10,18,0.82), rgba(16,18,26,0.62))',
+        border: '1px solid rgba(255,130,150,0.48)',
+        shadow: '0 0 22px rgba(255,110,140,0.34), 0 12px 30px rgba(0,0,0,0.24)',
+        duration: 2400,
+      },
+      mastery: {
+        fontSize: '32px',
+        fontWeight: '950',
+        letterSpacing: '0.95px',
+        padding: '16px 24px',
+        radius: '24px',
+        background: 'linear-gradient(135deg, rgba(54,26,8,0.9), rgba(30,10,0,0.72))',
+        border: '1px solid rgba(255,227,134,0.82)',
+        shadow: '0 0 28px rgba(255,214,106,0.52), 0 16px 38px rgba(0,0,0,0.3)',
+        duration: 3400,
+      },
+    };
+    const style = presets[variant] ?? presets.capture;
     el.style.cssText = [
       `color:${color}`,
-      'font-size:24px',
-      'font-weight:800',
-      `text-shadow:0 0 16px ${glowColor},0 2px 6px rgba(0,0,0,0.65)`,
-      'letter-spacing:0.6px',
+      `font-size:${style.fontSize}`,
+      `font-weight:${style.fontWeight}`,
+      `text-shadow:0 0 16px ${glowColor},0 3px 10px rgba(0,0,0,0.72)`,
+      `letter-spacing:${style.letterSpacing}`,
       'white-space:nowrap',
-      'padding:10px 16px',
-      'border-radius:999px',
-      'background:rgba(8,12,20,0.32)',
-      `border:1px solid ${glowColor}`,
+      `padding:${style.padding}`,
+      `border-radius:${style.radius}`,
+      `background:${style.background}`,
+      `border:${style.border}`,
+      `box-shadow:${style.shadow}`,
       'animation:capturePop 2s ease-out forwards',
+      'transform-origin:center',
     ].join(';');
     el.textContent = message;
     this._captureAlertContainer.appendChild(el);
-    setTimeout(() => el.remove(), 2200);
+    this._activeAlert = { el, variant };
+    setTimeout(() => {
+      el.remove();
+      if (this._activeAlert?.el === el) {
+        this._activeAlert = null;
+      }
+      this._drainAlertQueue();
+    }, style.duration);
+  }
+
+  playCoinAward(slotIndex, total = 10, reachedMastery = false) {
+    const targetSlot = this._progressSlots?.[slotIndex] ?? null;
+    if (!targetSlot) {
+      this.updateRoundProgress(slotIndex + 1, total);
+      return;
+    }
+
+    const coin = document.createElement('div');
+    coin.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'top:50%',
+      'width:88px',
+      'height:88px',
+      'border-radius:999px',
+      'transform:translate(-50%, -50%) scale(0.72) rotate(0deg)',
+      'background:radial-gradient(circle at 30% 28%, #fff6be 0%, #ffe482 16%, #ffc93c 44%, #c38212 76%, #6c3e05 100%)',
+      'border:2px solid rgba(255,241,173,0.88)',
+      'box-shadow:0 0 42px rgba(255,215,96,0.72), inset 0 0 0 3px rgba(255,255,255,0.22)',
+      'z-index:10020',
+      'pointer-events:none',
+      'transition:transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
+    ].join(';');
+    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 34px/1 system-ui,sans-serif">$</div>';
+    document.body.appendChild(coin);
+
+    requestAnimationFrame(() => {
+      coin.style.transform = 'translate(-50%, -50%) scale(1.04) rotate(180deg)';
+    });
+
+    setTimeout(() => {
+      const targetRect = targetSlot.getBoundingClientRect();
+      const dx = targetRect.left + targetRect.width * 0.5 - window.innerWidth * 0.5;
+      const dy = targetRect.top + targetRect.height * 0.5 - window.innerHeight * 0.5;
+      coin.style.opacity = '0.92';
+      coin.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.34) rotate(840deg)`;
+    }, 820);
+
+    setTimeout(() => {
+      coin.remove();
+      this.updateRoundProgress(slotIndex + 1, total);
+      targetSlot.style.transform = 'scale(1.18)';
+      setTimeout(() => {
+        targetSlot.style.transform = 'scale(1)';
+      }, 180);
+      if (reachedMastery) {
+        this.showMasteryCelebration();
+      }
+    }, 1740);
+  }
+
+  showMasteryCelebration() {
+    if (!this._masteryOverlay) return;
+    this._masteryOverlay.style.display = 'flex';
+    this._masteryOverlay.innerHTML = [
+      '<div style="padding:26px 32px;border-radius:30px;background:linear-gradient(135deg, rgba(46,22,4,0.9), rgba(16,8,2,0.72));border:1px solid rgba(255,226,128,0.72);box-shadow:0 26px 70px rgba(0,0,0,0.35), 0 0 36px rgba(255,213,102,0.28)">',
+      '<div style="color:#fff3c2;font:950 74px/0.92 system-ui,sans-serif;letter-spacing:1.5px;text-shadow:0 0 28px rgba(255,220,122,0.55), 0 4px 16px rgba(0,0,0,0.5)">ARENA<br/>MASTER</div>',
+      '<div style="margin-top:16px;color:#ffe8a1;font:900 26px/1.15 system-ui,sans-serif">You reached perfection. Casual chaos mastered.</div>',
+      '<div style="margin-top:10px;color:rgba(255,243,204,0.82);font:800 18px/1.35 system-ui,sans-serif">Every coin locked in. Every round conquered.</div>',
+      '</div>',
+    ].join('');
+
+    for (let index = 0; index < 42; index++) {
+      const piece = document.createElement('div');
+      const hue = [45, 32, 340, 190][index % 4];
+      piece.style.cssText = [
+        'position:fixed',
+        `left:${Math.random() * 100}%`,
+        'top:-18px',
+        `width:${8 + Math.random() * 8}px`,
+        `height:${10 + Math.random() * 12}px`,
+        `background:hsl(${hue} 94% 64%)`,
+        'border-radius:3px',
+        'z-index:149',
+        'pointer-events:none',
+        `transform:rotate(${Math.random() * 160}deg)`,
+        'transition:transform 1800ms cubic-bezier(0.2, 0.8, 0.2, 1), top 1800ms linear, opacity 1800ms ease',
+      ].join(';');
+      document.body.appendChild(piece);
+      requestAnimationFrame(() => {
+        piece.style.top = `${55 + Math.random() * 45}%`;
+        piece.style.opacity = '0';
+        piece.style.transform = `translateX(${(Math.random() - 0.5) * 160}px) rotate(${540 + Math.random() * 420}deg)`;
+      });
+      setTimeout(() => piece.remove(), 1900);
+    }
+
+    setTimeout(() => {
+      if (this._masteryOverlay) {
+        this._masteryOverlay.style.display = 'none';
+        this._masteryOverlay.innerHTML = '';
+      }
+    }, 3800);
   }
 
   showPointerLockHint(message = 'Click to continue flying') {
@@ -329,31 +455,7 @@ export class HUD {
     this._pointerLockHint.style.opacity = '0';
   }
 
-  updateObjectiveScore(score, bestScore = 0, emphasize = false) {
-    if (!this._objectiveScoreEl) return;
-    const rounded = Math.round(score || 0);
-    if (rounded !== this._objectiveScoreValue) {
-      this._objectiveScoreValue = rounded;
-      emphasize = true;
-    }
-    const roundedBest = Math.round(bestScore || 0);
-    if (roundedBest !== this._objectiveBestValue) {
-      this._objectiveBestValue = roundedBest;
-      emphasize = true;
-    }
-    this._objectiveScoreEl.textContent = `SCORE ${this._objectiveScoreValue}/${this._objectiveBestValue}`;
-    if (!emphasize) return;
-
-    this._objectiveScoreEl.style.transform = 'scale(1.14)';
-    this._objectiveScoreEl.style.filter = 'brightness(1.28)';
-    this._objectiveScoreEl.style.textShadow = '0 0 18px rgba(255,220,110,0.65)';
-    clearTimeout(this._objectiveScorePulseTimer);
-    this._objectiveScorePulseTimer = setTimeout(() => {
-      this._objectiveScoreEl.style.transform = 'scale(1)';
-      this._objectiveScoreEl.style.filter = 'brightness(1)';
-      this._objectiveScoreEl.style.textShadow = 'none';
-    }, 220);
-  }
+  updateObjectiveScore() {}
 
   _esc(str) {
     const d = document.createElement('div');

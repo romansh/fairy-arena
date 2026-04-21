@@ -58,6 +58,8 @@ export class ArenaEditorPanel {
       this._rangeMarkup('depth', 'Depth', 12, 220, 0.5),
       this._rangeMarkup('height', 'Height', 8, 120, 0.5),
       this._rangeMarkup('roundingStartHeight', 'Rounding start', 1, 120, 0.5),
+      this._rangeMarkup('treeHeightFifths', 'Tree Height (2/5..4/5)', 2, 4, 1),
+      this._rangeMarkup('glassColumnHeightFifths', 'Glass Column Height (2/5..4/5)', 2, 4, 1),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px">',
