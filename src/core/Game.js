@@ -923,24 +923,6 @@ export class Game {
   }
 
   _getTeamActiveCount(teamId) {
-    let count = 0;
-    let knownMembers = 0;
-    const expectedMembers = teamId === 0
-      ? Math.max(0, this._getCurrentTeamSize() - 1) + (this.player ? 1 : 0)
-      : Math.max(0, this._getCurrentTeamSize());
-    if (teamId === 0 && this.player && !this.player.isDead && (this.player.gameState == null || this.player.gameState === 'active')) {
-      count += 1;
-      knownMembers += 1;
-    } else if (teamId === 0 && this.player) {
-      knownMembers += 1;
-    }
-    for (const bot of this.bots ?? []) {
-      if (bot.teamId !== teamId) continue;
-      knownMembers += 1;
-      if (bot.isDead || (bot.gameState != null && bot.gameState !== 'active')) continue;
-      count += 1;
-    }
-    if (knownMembers >= expectedMembers && knownMembers > 0) return count;
     return Math.max(0, this._getCurrentTeamSize() - this._getTeamCapturedCount(teamId));
   }
 
@@ -1954,9 +1936,10 @@ export class Game {
     this.juice.addScreenShake(0.5);
     this.hud?.showCaptureAlert?.('You got scooped. Your team is down one flyer.', this._getTeamColorHex(this.player), 'capture');
     this._updateTeamObjectivesUI();
-    if (this._isTeamFullyCaptured(0)) {
-      this._handleFullTeamCapture(0);
-    }
+    
+    // The player being caught by the cloud is an instant round loss.
+    this._handleFullTeamCapture(0);
+
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
     this.respawnFlow?.beginDeathBeat?.({

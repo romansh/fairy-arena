@@ -11,7 +11,7 @@ describe('HUD round attempts', () => {
 
     HUD.prototype.updateRoundProgress.call(hud, 2, 4, [3, 2, 1, 0]);
 
-    expect(hud._totalAttemptsBadge.textContent).toBe('Total: 6');
+    expect(hud._totalAttemptsBadge.textContent).toBe('Total: 7');
   });
 
   it('keeps the current round highlighted and visible even when attempts are zero', () => {
@@ -24,7 +24,7 @@ describe('HUD round attempts', () => {
     HUD.prototype.updateRoundProgress.call(hud, 0, 4, [0, 0, 0, 0]);
 
     expect(hud._progressCounts[0].style.display).toBe('flex');
-    expect(hud._progressCounts[0].textContent).toBe('0');
+    expect(hud._progressCounts[0].textContent).toBe('1');
     expect(hud._progressSlots[0].style.background).toContain('#ffd54a');
   });
 
@@ -39,7 +39,7 @@ describe('HUD round attempts', () => {
 
     expect(hud._progressCounts[2].textContent).toBe('1');
     expect(hud._progressCounts[3].style.display).toBe('flex');
-    expect(hud._progressCounts[3].textContent).toBe('0');
+    expect(hud._progressCounts[3].textContent).toBe('1');
     expect(hud._progressSlots[3].style.background).toContain('#ffd54a');
   });
 

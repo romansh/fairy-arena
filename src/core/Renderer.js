@@ -91,8 +91,8 @@ export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xf4ebd8, 0.0082);
-    this.scene.background = new THREE.Color(0xeae0cc);
+    this.scene.fog = new THREE.FogExp2(0xfcf9f2, 0.0082);
+    this.scene.background = new THREE.Color(0xfcf9f2);
 
     this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
     this.camera.position.set(0, 12, 20);

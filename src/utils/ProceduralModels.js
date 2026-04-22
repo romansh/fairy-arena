@@ -1471,11 +1471,14 @@ export function recolorFairyMesh(group, color) {
 
   const recolorWingMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.wing);
-    if (material.emissive) material.emissive.copy(palette.glow);
+    material.color.copy(palette.wing).addScalar(0.4);
+    if (material.emissive) material.emissive.copy(palette.glow).addScalar(0.2);
     if (typeof material.emissiveIntensity === 'number') {
       material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.38);
     }
+    material.transparent = true;
+    material.opacity = 0.5;
+    material.depthWrite = false;
   };
 
   const recolorBootMaterial = (material) => {

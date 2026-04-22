@@ -3,7 +3,7 @@ import { COLOR_DAMAGE_SELF, COLOR_DAMAGE_SPLASH, COLOR_DAMAGE_DIRECT, COLOR_HEAL
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TRAIL_RENDER_SEGMENTS = 6;
-const TRAIL_LAYERS_PER_SEGMENT = 3;
+const TRAIL_LAYERS_PER_SEGMENT = 1;
 
 export class HUD {
   constructor(renderer) {
@@ -414,9 +414,12 @@ export class HUD {
     let totalAttempts = 0;
     for (let index = 0; index < this._progressSlots.length; index++) {
       const active = index < completed && index < total;
-      const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
-      totalAttempts += count;
+      let count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
       const current = index === currentIndex && index < total;
+      if (current || active) {
+        count += (current ? 1 : 0);
+      }
+      totalAttempts += count;
       const visible = active || current;
       this._progressSlots[index].style.opacity = visible ? '1' : '0.55';
       this._progressSlots[index].style.transform = visible ? 'scale(1)' : 'scale(0.92)';
@@ -658,9 +661,15 @@ export class HUD {
         ? this._mixColor(startColor, midColor, t / 0.45, 1)
         : this._mixColor(midColor, endColor, (t - 0.45) / 0.55, 1);
       const baseIndex = index * TRAIL_LAYERS_PER_SEGMENT;
-      this._applyTrailSegment(bundle.paths[baseIndex], start, end, this._mixColor(startColor, endColor, t, 0.14), strokeWidth * 2.5 * taper * burst, 'blur(10px)', Math.max(0.07, opacity * 0.32));
-      this._applyTrailSegment(bundle.paths[baseIndex + 1], start, end, this._mixColor(startColor, endColor, t, 0.42), strokeWidth * 1.7 * taper * burst, `drop-shadow(0 0 8px ${glow}) blur(2px)`, Math.max(0.12, opacity * 0.68));
-      this._applyTrailSegment(bundle.paths[baseIndex + 2], start, end, color, strokeWidth * taper * burst, `drop-shadow(0 0 9px ${glow})`, opacity);
+      this._applyTrailSegment(
+        bundle.paths[baseIndex],
+        start,
+        end,
+        color,
+        strokeWidth * taper * burst * 1.5,
+        'none', /* Убрали все фильтры для радикальной оптимизации! */
+        opacity * 0.8
+      );
     }
 
     for (let index = requiredPaths; index < (bundle.paths?.length ?? 0); index++) {
