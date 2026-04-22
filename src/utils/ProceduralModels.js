@@ -241,26 +241,106 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     roughness: 0.44,
     flatShading: true,
   });
+  const vestMat = new THREE.MeshStandardMaterial({
+    color: palette.accent.clone().lerp(new THREE.Color(0x1a2630), 0.42),
+    emissive: palette.glow,
+    emissiveIntensity: 0.34,
+    roughness: 0.46,
+    metalness: 0.18,
+    flatShading: true,
+  });
+  const petalMat = new THREE.MeshStandardMaterial({
+    color: palette.dress.clone().lerp(new THREE.Color(0xffd6ef), 0.34),
+    emissive: palette.glow,
+    emissiveIntensity: 0.42,
+    roughness: 0.38,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.96,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
+  const silkMat = new THREE.MeshStandardMaterial({
+    color: palette.wing.clone().lerp(new THREE.Color(0xfff4b8), 0.22),
+    emissive: palette.glow,
+    emissiveIntensity: 0.26,
+    roughness: 0.58,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    flatShading: true,
+  });
   const darkMat = new THREE.MeshBasicMaterial({ color: 0x22181a });
 
-  const torsoGeo = getSharedGeo('fairyTorso', () => new THREE.CapsuleGeometry(FAIRY_RADIUS * 0.28, FAIRY_RADIUS * 0.48, 5, 10));
+  const torsoGeo = getSharedGeo('fairyTorso', () => new THREE.CapsuleGeometry(FAIRY_RADIUS * 0.24, FAIRY_RADIUS * 0.56, 5, 10));
   const torso = new THREE.Mesh(torsoGeo, dressMat);
   torso.name = 'fairyTorso';
-  torso.position.set(0, FAIRY_RADIUS * 0.84, 0.02);
+  torso.position.set(0, FAIRY_RADIUS * 0.92, 0.03);
+  torso.scale.set(0.9, 1.08, 0.84);
   torso.castShadow = true;
   group.add(torso);
+
+  const vest = new THREE.Mesh(
+    getSharedGeo('fairyVest', () => new THREE.CylinderGeometry(FAIRY_RADIUS * 0.24, FAIRY_RADIUS * 0.36, FAIRY_RADIUS * 0.54, 8)),
+    vestMat,
+  );
+  vest.name = 'fairyVest';
+  vest.position.set(0, FAIRY_RADIUS * 0.86, FAIRY_RADIUS * 0.08);
+  vest.scale.set(1, 1, 0.82);
+  group.add(vest);
 
   const collarGeo = getSharedGeo('fairyCollar', () => new THREE.CylinderGeometry(FAIRY_RADIUS * 0.24, FAIRY_RADIUS * 0.42, FAIRY_RADIUS * 0.3, 8));
   const collar = new THREE.Mesh(collarGeo, new THREE.MeshStandardMaterial({ color: palette.wing, emissive: palette.glow, emissiveIntensity: 0.22, roughness: 0.64, flatShading: true }));
   collar.position.set(0, FAIRY_RADIUS * 1.12, 0.05);
   group.add(collar);
 
+  const mantle = new THREE.Mesh(
+    getSharedGeo('fairyMantle', () => {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.bezierCurveTo(0.34, -0.18, 0.66, -0.44, 0.84, -0.84);
+      shape.bezierCurveTo(0.52, -0.78, 0.18, -0.54, 0, -0.16);
+      shape.bezierCurveTo(-0.18, -0.54, -0.52, -0.78, -0.84, -0.84);
+      shape.bezierCurveTo(-0.66, -0.44, -0.34, -0.18, 0, 0);
+      return new THREE.ShapeGeometry(shape);
+    }),
+    silkMat,
+  );
+  mantle.name = 'fairyMantle';
+  mantle.position.set(0, FAIRY_RADIUS * 1.12, -FAIRY_RADIUS * 0.06);
+  mantle.scale.set(0.82, 0.74, 1);
+  group.add(mantle);
+
   const skirtGeo = getSharedGeo('fairySkirt', () => new THREE.ConeGeometry(FAIRY_RADIUS * 0.82, FAIRY_RADIUS * 1.18, 12));
   const skirt = new THREE.Mesh(skirtGeo, dressMat);
   skirt.name = 'fairySkirt';
-  skirt.position.set(0, FAIRY_RADIUS * 0.2, 0.04);
+  skirt.position.set(0, FAIRY_RADIUS * 0.12, 0.08);
+  skirt.scale.set(1.02, 1.1, 0.94);
   skirt.castShadow = true;
   group.add(skirt);
+
+  const petalGeo = getSharedGeo('fairyPetal', () => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.bezierCurveTo(0.24, -0.18, 0.42, -0.54, 0.18, -1.02);
+    shape.bezierCurveTo(0.08, -1.18, -0.08, -1.18, -0.18, -1.02);
+    shape.bezierCurveTo(-0.42, -0.54, -0.24, -0.18, 0, 0);
+    return new THREE.ShapeGeometry(shape);
+  });
+  const petalRing = new THREE.Group();
+  petalRing.name = 'fairyPetalRing';
+  petalRing.position.set(0, FAIRY_RADIUS * 0.68, FAIRY_RADIUS * 0.1);
+  for (let index = 0; index < 6; index++) {
+    const petal = new THREE.Mesh(petalGeo, petalMat);
+    petal.name = `fairyPetal${index}`;
+    petal.position.set(Math.sin((index / 6) * Math.PI * 2) * FAIRY_RADIUS * 0.34, 0, Math.cos((index / 6) * Math.PI * 2) * FAIRY_RADIUS * 0.22);
+    petal.rotation.x = -0.16;
+    petal.rotation.y = (index / 6) * Math.PI * 2;
+    petal.scale.set(FAIRY_RADIUS * 0.92, FAIRY_RADIUS * 0.86, 1);
+    petal.renderOrder = 2;
+    petalRing.add(petal);
+  }
+  group.add(petalRing);
 
   const waistRing = new THREE.Mesh(
     getSharedGeo('fairyWaistRing', () => new THREE.TorusGeometry(FAIRY_RADIUS * 0.42, FAIRY_RADIUS * 0.045, 10, 24)),
@@ -268,7 +348,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   );
   waistRing.name = 'fairyWaistRing';
   waistRing.rotation.x = Math.PI * 0.5;
-  waistRing.position.set(0, FAIRY_RADIUS * 0.58, FAIRY_RADIUS * 0.04);
+  waistRing.position.set(0, FAIRY_RADIUS * 0.72, FAIRY_RADIUS * 0.08);
   group.add(waistRing);
 
   const headGeo = getSharedGeo('fairyHead', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.68, 18, 16));
@@ -332,6 +412,16 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   hair.position.z -= FAIRY_RADIUS * 0.08;
   hair.rotation.x = -0.22;
   group.add(hair);
+
+  const backHair = new THREE.Mesh(
+    getSharedGeo('fairyHairBack', () => new THREE.ConeGeometry(FAIRY_RADIUS * 0.48, FAIRY_RADIUS * 0.86, 10)),
+    hairMat,
+  );
+  backHair.name = 'fairyHairBack';
+  backHair.position.set(0, FAIRY_RADIUS * 1.45, -FAIRY_RADIUS * 0.34);
+  backHair.rotation.x = Math.PI;
+  backHair.scale.set(0.9, 1.12, 0.54);
+  group.add(backHair);
 
   const ponyGeo = getSharedGeo('fairyHairPony', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.28, 12, 10));
   const ponyL = new THREE.Mesh(ponyGeo, hairMat);
@@ -441,7 +531,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     transparent: true,
     opacity: 0.95,
     emissive: palette.glow,
-    emissiveIntensity: 0.58,
+    emissiveIntensity: 0.72,
     side: THREE.DoubleSide,
     depthWrite: false,
     flatShading: true,
@@ -449,34 +539,63 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const upperWingGeo = getSharedGeo('fairyWingUp', () => {
     const shape = new THREE.Shape();
     shape.moveTo(0, 0);
-    shape.bezierCurveTo(0.2, 0.7, 0.95, 1.08, 1.42, 0.66);
-    shape.bezierCurveTo(1.55, 0.22, 1.18, -0.12, 0.72, -0.18);
-    shape.bezierCurveTo(0.34, -0.12, 0.08, 0.02, 0, 0);
+    shape.bezierCurveTo(0.22, 0.94, 0.86, 1.48, 1.48, 1.34);
+    shape.bezierCurveTo(2.06, 1.08, 2.12, 0.24, 1.62, -0.12);
+    shape.bezierCurveTo(1.14, -0.34, 0.58, -0.2, 0.18, 0.12);
+    shape.bezierCurveTo(0.1, 0.06, 0.04, 0.02, 0, 0);
     return new THREE.ShapeGeometry(shape);
   });
   const lowerWingGeo = getSharedGeo('fairyWingDown', () => {
     const shape = new THREE.Shape();
     shape.moveTo(0, 0);
-    shape.bezierCurveTo(0.16, -0.25, 0.72, -0.62, 1.02, -0.36);
-    shape.bezierCurveTo(1.02, -0.02, 0.76, 0.14, 0.34, 0.18);
-    shape.bezierCurveTo(0.14, 0.14, 0.04, 0.04, 0, 0);
+    shape.bezierCurveTo(0.22, -0.38, 0.74, -1.02, 1.28, -0.86);
+    shape.bezierCurveTo(1.54, -0.22, 1.16, 0.2, 0.56, 0.3);
+    shape.bezierCurveTo(0.18, 0.2, 0.06, 0.08, 0, 0);
     return new THREE.ShapeGeometry(shape);
   });
 
   const wingL = new THREE.Group();
   wingL.name = 'fairyWingL';
-  wingL.position.set(-FAIRY_RADIUS * 0.16, FAIRY_RADIUS * 1.02, -FAIRY_RADIUS * 0.74);
-  wingL.rotation.set(0.2, -0.34, 0.3);
+  wingL.position.set(-FAIRY_RADIUS * 0.1, FAIRY_RADIUS * 1.08, -FAIRY_RADIUS * 0.8);
+  wingL.rotation.set(0.14, -0.32, 0.34);
   wingL.userData.baseRotZ = 0.3;
   wingL.userData.baseRotX = 0.2;
   const wingLUp = new THREE.Mesh(upperWingGeo, wingMat);
   wingLUp.name = 'fairyWingLMesh';
-  wingLUp.scale.set(0.72, 0.8, 1);
+  wingLUp.scale.set(0.82, 0.96, 1);
   wingL.add(wingLUp);
   const wingLDown = new THREE.Mesh(lowerWingGeo, wingMat);
-  wingLDown.position.set(FAIRY_RADIUS * 0.07, -FAIRY_RADIUS * 0.05, 0);
-  wingLDown.scale.set(0.68, 0.72, 1);
+  wingLDown.position.set(FAIRY_RADIUS * 0.14, -FAIRY_RADIUS * 0.08, 0);
+  wingLDown.scale.set(0.84, 0.92, 1);
   wingL.add(wingLDown);
+
+  const wingVeinMat = new THREE.MeshBasicMaterial({ color: palette.glow, transparent: true, opacity: 0.48 });
+  const wingVein = new THREE.Mesh(
+    getSharedGeo('fairyWingVein', () => {
+      const shape = new THREE.Shape();
+      shape.moveTo(0, 0);
+      shape.lineTo(1.1, 0.12);
+      shape.lineTo(1.04, 0.2);
+      shape.lineTo(0, 0.05);
+      shape.closePath();
+      return new THREE.ShapeGeometry(shape);
+    }),
+    wingVeinMat,
+  );
+  wingVein.position.set(FAIRY_RADIUS * 0.04, FAIRY_RADIUS * 0.02, 0.002);
+  wingL.add(wingVein);
+
+  const wingGemGeo = getSharedGeo('fairyWingGem', () => new THREE.CircleGeometry(FAIRY_RADIUS * 0.09, 12));
+  const wingGemMat = new THREE.MeshBasicMaterial({ color: 0xfff4a8, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
+  const wingGemTop = new THREE.Mesh(wingGemGeo, wingGemMat);
+  wingGemTop.name = 'fairyWingGemTopL';
+  wingGemTop.position.set(FAIRY_RADIUS * 0.82, FAIRY_RADIUS * 0.64, 0.01);
+  wingL.add(wingGemTop);
+  const wingGemBottom = new THREE.Mesh(wingGemGeo, wingGemMat);
+  wingGemBottom.name = 'fairyWingGemBottomL';
+  wingGemBottom.position.set(FAIRY_RADIUS * 0.7, -FAIRY_RADIUS * 0.36, 0.01);
+  wingGemBottom.scale.set(0.78, 0.78, 1);
+  wingL.add(wingGemBottom);
   group.add(wingL);
 
   const wingR = wingL.clone();
@@ -489,6 +608,12 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   wingR.userData.baseRotX = 0.2;
   wingR.scale.x = -1;
   wingR.getObjectByName('fairyWingLMesh').name = 'fairyWingRMesh';
+  const wingVeinR = wingR.getObjectByName('fairyWingVein');
+  if (wingVeinR) wingVeinR.name = 'fairyWingVeinR';
+  const wingGemTopR = wingR.getObjectByName('fairyWingGemTopL');
+  if (wingGemTopR) wingGemTopR.name = 'fairyWingGemTopR';
+  const wingGemBottomR = wingR.getObjectByName('fairyWingGemBottomL');
+  if (wingGemBottomR) wingGemBottomR.name = 'fairyWingGemBottomR';
   group.add(wingR);
 
   const launcherMat = new THREE.MeshStandardMaterial({ color: 0x5d6470, metalness: 0.72, roughness: 0.32, flatShading: true });

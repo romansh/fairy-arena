@@ -113,30 +113,30 @@ export const HIT_EFFECT_RADIUS = FAIRY_RADIUS * 5;
 export const ROCKET_RADIUS = 0.12;
 export const FLOWER_HEAL_HEIGHT = 1.5;
 
-// === COLORS (Neon Redesign) ===
-export const COLOR_PLAYER = 0xff5f9f; // Team 0 color
+// === COLORS (Team Palette Refresh) ===
+export const COLOR_PLAYER = 0x00ffff; // Team 0 color
 export const COLOR_BOTS = [
   0xff00ff, 0x00ffaa, 0xffaa00, 0xaa00ff, 0xff3344,
   0x44bbff, 0xff8844, 0x88ff44, 0xff44aa, 0x44ffdd,
 ];
-export const COLOR_ROCKET = 0xff0055; // Hot Pink/Red
-export const COLOR_EXPLOSION = 0xffaaaa; // Bright White-Pink
+export const COLOR_ROCKET = 0xff6600;
+export const COLOR_EXPLOSION = 0xffd3a8;
 export const COLOR_NECTAR = 0xffff00;
 export const COLOR_WATER = 0x1100aa;
-export const COLOR_DAMAGE_SELF = '#ff00aa';
+export const COLOR_DAMAGE_SELF = '#ff8844';
 export const COLOR_DAMAGE_SPLASH = '#ffaa00';
 export const COLOR_DAMAGE_DIRECT = '#ffffff';
 export const COLOR_HEAL = '#00ffff';
 // (COLOR_HEAL is also referenced by HUD.js)
 export const DEFAULT_TEAM_COLORS = [
-  0xff63bf, // Player team: brighter pink
-  0xc4ff5c, // Enemy team: brighter lime
+  0x00ffff,
+  0xff6600,
 ];
 export const TEAM_COLORS = [
   ...DEFAULT_TEAM_COLORS,
-  0x6dd3ce,
-  0xc77dff,
-  0x95d55b,
-  0xff5d8f,
-  0xffd166,
+  0x88ccff,
+  0xff8844,
+  0xffa84c,
+  0x5ef0ff,
+  0xffc65e,
 ];

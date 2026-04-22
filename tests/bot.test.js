@@ -119,7 +119,7 @@ describe('Bot aggression tuning', () => {
     expect(bot.velocity.y).toBeLessThan(0);
   });
 
-  it('penalizes attacking targets that keep the bot too close to the cloud', () => {
+  it('prioritizes the enemy already vulnerable to a cloud push', () => {
     const bot = new Bot(0xffffff, 'hard');
     bot.position.set(0, 5, 0);
     bot.health = 100;
@@ -151,7 +151,7 @@ describe('Bot aggression tuning', () => {
     });
 
     expect(bot.aiState).toBe('attack');
-    expect(bot.targetEntity).toBe(saferTarget);
+    expect(bot.targetEntity).toBe(riskyTarget);
   });
 
   it('uses runtime speed multiplier for its own thrust movement', () => {
@@ -329,6 +329,70 @@ describe('Bot aggression tuning', () => {
     expect(Math.min(...altitudes)).toBeGreaterThanOrEqual(1.9);
     expect(Math.max(...altitudes)).toBeLessThanOrEqual(38.8);
     expect(Math.max(...altitudes) - Math.min(...altitudes)).toBeGreaterThan(6);
+  });
+
+  it('prioritizes escaping the cloud over attacking a nearby enemy', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.personality.safeCloudDistance = 5.5;
+    bot.position.set(2, 5, 0);
+    bot.health = 100;
+
+    const enemy = {
+      id: 301,
+      type: 'player',
+      teamId: 1,
+      isDead: false,
+      gameState: 'active',
+      position: new THREE.Vector3(4.5, 5, 0),
+    };
+
+    bot._decide({
+      hazards: [],
+      flowers: [],
+      entities: [bot, enemy],
+      cloud: {
+        position: new THREE.Vector3(0, 5, 0),
+        radius: 1.8,
+        tail: [],
+        getDangerNodes() {
+          return [{ position: this.position, radius: this.radius }];
+        },
+        isActive() { return true; },
+      },
+    });
+
+    expect(bot.aiState).toBe('evade');
+    expect(bot.targetEntity).toBe(null);
+  });
+
+  it('returns an aim position near the target future position after 0.2 seconds', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 0, 0);
+    bot.accuracyTier = 'hard';
+    bot._aimError.set(0, 0, 0);
+    bot._aimProfileTimer = 500;
+    bot.targetEntity = {
+      id: 777,
+      isDead: false,
+      type: 'player',
+      gameState: 'active',
+      position: new THREE.Vector3(10, 0, 0),
+      velocity: new THREE.Vector3(5, 0, 0),
+    };
+    bot._aimTargetId = 777;
+
+    const aimPoint = bot.getAimPosition().clone();
+    const futurePos = new THREE.Vector3(11, 0, 0);
+
+    expect(aimPoint.distanceTo(futurePos)).toBeLessThan(1.0);
+  });
+
+  it('assigns personalities that drive accuracy and cloud safety distance', () => {
+    const bot = new Bot(0xffffff, 'medium');
+
+    expect(['aggressive', 'defensive', 'reckless', 'support']).toContain(bot.personality.name);
+    expect(['easy', 'medium', 'hard']).toContain(bot.accuracyTier);
+    expect(bot.personality.safeCloudDistance).toBeGreaterThan(4);
   });
 
   it('nudges bots down when they cluster too high', () => {

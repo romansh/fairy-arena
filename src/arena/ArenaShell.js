@@ -6,27 +6,28 @@ const _textureVariantCache = new Map();
 const _floorTextureCache = new Map();
 const REALISTIC_TEXTURE_PRESETS = new Set(['brick', 'cement', 'tiles', 'concrete']);
 const ARENA_ROLE_COLORS = Object.freeze({
-  shell: 0xe3edf6,
-  shellDark: 0x89a4bb,
+  shell: 0xf9f2e5,
+  shellDark: 0xc7b293,
   accent: 0x36d9ff,
   accentSoft: 0x9aefff,
   accentWarm: 0xff8fcb,
-  deck: 0xcfd9e2,
-  deckShadow: 0x8b9bab,
+  deck: 0xe2d6c4,
+  deckShadow: 0xb59d83,
 });
 const AUDIENCE_COLORS = [0xdff7ff, 0xffd0ea, 0xaef0ff, 0xffedb0, 0xc6d4ff, 0xd4ffe2, 0xfde0c7];
 const TEXTURE_STYLE_PRESETS = Object.freeze({
   'sky-panels': Object.freeze({ color: 0xe6f7ff, roughness: 0.32, metalness: 0.08, emissive: 0x2f5f76, emissiveIntensity: 0.15, opacity: 0.92 }),
   'ion-mesh': Object.freeze({ color: 0xdcf8ff, roughness: 0.28, metalness: 0.15, emissive: 0x2d7ca0, emissiveIntensity: 0.2, opacity: 0.94 }),
   'neon-grid': Object.freeze({ color: 0xd6fbff, roughness: 0.2, metalness: 0.24, emissive: 0x38b7d6, emissiveIntensity: 0.32, opacity: 0.93 }),
-  'glass-grid': Object.freeze({ color: 0xb9ecff, roughness: 0.66, metalness: 0.02, emissive: 0x2d86ab, emissiveIntensity: 0.16, opacity: 0.28, transparent: true }),
+  'glass-grid': Object.freeze({ color: 0xf8f0e0, roughness: 0.7, metalness: 0.02, emissive: 0xb8a08a, emissiveIntensity: 0.1, opacity: 0.24, transparent: true }),
   'hex-grid': Object.freeze({ color: 0xd2edff, roughness: 0.34, metalness: 0.16, emissive: 0x2f6f90, emissiveIntensity: 0.18, opacity: 0.96 }),
-  concrete: Object.freeze({ color: 0x8b928f, roughness: 0.92, metalness: 0.02, emissive: 0x111413, emissiveIntensity: 0.04, opacity: 1 }),
-  brick: Object.freeze({ color: 0x9f5d49, roughness: 0.86, metalness: 0.02, emissive: 0x2a140d, emissiveIntensity: 0.05, opacity: 1 }),
-  cement: Object.freeze({ color: 0x9ea29d, roughness: 0.9, metalness: 0.03, emissive: 0x141718, emissiveIntensity: 0.04, opacity: 1 }),
-  tiles: Object.freeze({ color: 0xd7ddd6, roughness: 0.64, metalness: 0.04, emissive: 0x1a2120, emissiveIntensity: 0.05, opacity: 1 }),
+  concrete: Object.freeze({ color: 0xbfae95, roughness: 0.92, metalness: 0.02, emissive: 0x2b241d, emissiveIntensity: 0.04, opacity: 1 }),
+  brick: Object.freeze({ color: 0xb88562, roughness: 0.86, metalness: 0.02, emissive: 0x3b2418, emissiveIntensity: 0.05, opacity: 1 }),
+  cement: Object.freeze({ color: 0xcab9a1, roughness: 0.9, metalness: 0.03, emissive: 0x2d281f, emissiveIntensity: 0.04, opacity: 1 }),
+  tiles: Object.freeze({ color: 0xe3d6c4, roughness: 0.64, metalness: 0.04, emissive: 0x241d17, emissiveIntensity: 0.05, opacity: 1 }),
   'warning-stripes': Object.freeze({ color: 0xc7853e, roughness: 0.44, metalness: 0.18, emissive: 0x5e3208, emissiveIntensity: 0.22, opacity: 0.96 }),
 });
+const CEILING_LED_COLORS = [0x00ffff, 0xff6600, 0x88ccff, 0xff8844, 0xb8ff6d, 0xff6fb7];
 
 function createNoise(ctx, width, height, count, palette, minSize = 0.5, maxSize = 3) {
   for (let i = 0; i < count; i++) {
@@ -210,9 +211,9 @@ function createPatternTexture(preset) {
     }
   } else if (preset === 'cement') {
     const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-    gradient.addColorStop(0, '#9a9b97');
-    gradient.addColorStop(0.5, '#7f817d');
-    gradient.addColorStop(1, '#6b6d69');
+    gradient.addColorStop(0, '#cfbea7');
+    gradient.addColorStop(0.5, '#b8a48a');
+    gradient.addColorStop(1, '#98836a');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -244,8 +245,8 @@ function createPatternTexture(preset) {
 
     for (let y = 0; y < canvas.height; y += tileSize) {
       for (let x = 0; x < canvas.width; x += tileSize) {
-        const shade = 218 + ((x + y) / tileSize) % 3 * 6;
-        ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 2})`;
+        const shade = 220 + ((x + y) / tileSize) % 3 * 5;
+        ctx.fillStyle = `rgb(${shade + 10}, ${shade + 3}, ${shade - 8})`;
         ctx.fillRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
       }
     }
@@ -315,14 +316,14 @@ function createMaterial(preset, color, options = {}) {
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
     const glass = new THREE.MeshStandardMaterial({
-      color: style.color,
-      roughness: style.roughness,
+      color: 0xf9f2e8,
+      roughness: Math.min(0.82, style.roughness + 0.08),
       metalness: style.metalness,
       transparent: true,
-      opacity: role === 'ceiling' ? Math.max(0.2, style.opacity - 0.06) : style.opacity,
+      opacity: role === 'ceiling' ? Math.max(0.22, style.opacity - 0.02) : Math.max(0.24, style.opacity),
       side: THREE.DoubleSide,
-      emissive: style.emissive,
-      emissiveIntensity: style.emissiveIntensity,
+      emissive: 0xc4a88a,
+      emissiveIntensity: role === 'ceiling' ? 0.09 : 0.08,
       depthWrite: false,
     });
     if (texture) glass.map = texture;
@@ -720,6 +721,10 @@ function createStructuralMaterial(color, options = {}) {
   });
 }
 
+function getLedColor(index) {
+  return CEILING_LED_COLORS[index % CEILING_LED_COLORS.length];
+}
+
 function addFloorStage(root, config) {
   const stageWidth = Math.max(8, config.width - 8.5);
   const stageDepth = Math.max(8, config.depth - 8.5);
@@ -764,14 +769,6 @@ function addAudienceSeats(root, config) {
 
 function addCylindricalAccents(root, config) {
   const radius = Math.max(4, Math.min(config.width, config.depth) * 0.5 - 0.65);
-  const topRing = new THREE.Mesh(
-    new THREE.TorusGeometry(radius, 0.12, 8, 72),
-    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.34, transparent: false, opacity: 1, depthWrite: true }),
-  );
-  topRing.rotation.x = Math.PI * 0.5;
-  topRing.position.y = config.height - 0.42;
-  root.add(topRing);
-
   const bottomRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius - 0.15, 0.1, 8, 72),
     createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1c4054, emissiveIntensity: 0.12, roughness: 0.28 }),
@@ -790,10 +787,23 @@ function addCylindricalAccents(root, config) {
     rib.lookAt(0, rib.position.y, 0);
     root.add(rib);
 
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), lightMat);
+    const ledColor = getLedColor(index);
+    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), createAccentMaterial(ledColor, { emissiveIntensity: 0.36, transparent: true, opacity: 0.8, depthWrite: false }));
     light.position.set(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
     light.lookAt(0, light.position.y, 0);
     root.add(light);
+  }
+
+  for (let index = 0; index < ribCount; index++) {
+    const ledColor = getLedColor(index);
+    const arc = new THREE.Mesh(
+      new THREE.TorusGeometry(radius - 0.04, 0.035, 8, 16, (Math.PI * 2) / ribCount * 0.82),
+      createAccentMaterial(ledColor, { emissiveIntensity: 0.52, transparent: true, opacity: 0.86, depthWrite: false }),
+    );
+    arc.rotation.x = Math.PI * 0.5;
+    arc.rotation.z = (index / ribCount) * Math.PI * 2;
+    arc.position.y = config.height - 0.22;
+    root.add(arc);
   }
 }
 
@@ -820,15 +830,22 @@ function addRectangularAccents(root, config) {
     root.add(strip);
   }
 
-  const topX = new THREE.Mesh(new THREE.BoxGeometry(config.width - 1.2, 0.18, 0.12), topTrimMat);
-  topX.position.set(0, config.height - 0.35, -halfDepth + 0.22);
-  const topX2 = topX.clone();
-  topX2.position.z *= -1;
-  const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, config.depth - 1.2), topTrimMat);
-  topZ.position.set(-halfWidth + 0.22, config.height - 0.35, 0);
-  const topZ2 = topZ.clone();
-  topZ2.position.x *= -1;
-  root.add(topX, topX2, topZ, topZ2);
+  const segmentCount = 8;
+  const widthSegment = (config.width - 1.2) / segmentCount;
+  const depthSegment = (config.depth - 1.2) / segmentCount;
+  for (let index = 0; index < segmentCount; index++) {
+    const ledColor = getLedColor(index);
+    const ledMat = createAccentMaterial(ledColor, { emissiveIntensity: 0.46, transparent: true, opacity: 0.84, depthWrite: false });
+    const topX = new THREE.Mesh(new THREE.BoxGeometry(widthSegment - 0.08, 0.18, 0.12), ledMat);
+    topX.position.set(-halfWidth + 0.6 + widthSegment * (index + 0.5), config.height - 0.35, -halfDepth + 0.22);
+    const topX2 = topX.clone();
+    topX2.position.z *= -1;
+    const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, depthSegment - 0.08), ledMat);
+    topZ.position.set(-halfWidth + 0.22, config.height - 0.35, -halfDepth + 0.6 + depthSegment * (index + 0.5));
+    const topZ2 = topZ.clone();
+    topZ2.position.x *= -1;
+    root.add(topX, topX2, topZ, topZ2);
+  }
 }
 
 function addCyberAccents(root, config) {
@@ -1053,13 +1070,13 @@ export function buildArenaShell(configValue, options = {}) {
 
   const wallMaterial = options.wallMaterial ?? createMaterial(
     config.wallTexture,
-    options.debug ? 0x2de2ff : 0x9fbed3,
+    options.debug ? 0x2de2ff : 0xe8d4b8,
     {
       role: 'wall',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
-      emissive: options.debug ? 0x0e6d85 : 0x14202c,
+      emissive: options.debug ? 0x0e6d85 : 0x3a2e21,
       emissiveIntensity: options.debug ? 0.75 : 0.16,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
@@ -1068,13 +1085,13 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xcdefff,
+    options.debug ? 0xff9866 : 0xf2e8d8,
     {
       role: 'ceiling',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0x224d68,
+      emissive: options.debug ? 0x7b2d08 : 0x4a3a2a,
       emissiveIntensity: options.debug ? 0.7 : 0.14,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),

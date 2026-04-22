@@ -53,6 +53,8 @@ export class Audio {
     this._proceduralBuffers.kill = this._makeKillFanfare();
     this._proceduralBuffers.music = this._makeMusic();
     this._proceduralBuffers.cloudBeep = this._makeCloudBeep();
+    this._proceduralBuffers.cloudDrone = this._makeCloudDrone();
+    this._proceduralBuffers.cloudBreath = this._makeCloudBreath();
     this._proceduralBuffers.capture = this._makeCaptureSound();
   }
 
@@ -159,6 +161,25 @@ export class Audio {
       this._loops[id].src.stop();
       delete this._loops[id];
     }
+  }
+
+  updateCloudDrone(distance = Infinity, aggression = 0, active = true) {
+    if (!active || !this.isReady) {
+      this.stopCloudDrone();
+      return;
+    }
+    if (!this._loops.cloudDrone) {
+      this.playLoop('cloudDrone', 0.1);
+    }
+    const loop = this._loops.cloudDrone;
+    if (!loop?.gain) return;
+    const baseVolume = Math.min(0.7, Math.max(0.1, 1 / (distance + 1)));
+    const pulse = 1 + Math.sin(performance.now() * 0.0188495559) * 0.15 * Math.max(0, aggression);
+    loop.gain.gain.value = baseVolume * pulse;
+  }
+
+  stopCloudDrone() {
+    this.stopLoop('cloudDrone');
   }
 
   setMasterVolume(v) {
@@ -394,6 +415,30 @@ export class Audio {
         const toneA = Math.sin(2 * Math.PI * 760 * i / sr);
         const toneB = Math.sin(2 * Math.PI * 980 * i / sr) * 0.32;
         d[i] = (toneA + toneB) * 0.22 * env;
+      }
+    });
+  }
+
+  _makeCloudDrone() {
+    return this._createBuffer(2.0, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const base = Math.sin(2 * Math.PI * 60 * t) * 0.16;
+        const overtone = Math.sin(2 * Math.PI * 120 * t) * 0.06;
+        const motion = Math.sin(2 * Math.PI * 3 * t) * 0.015;
+        d[i] = (base + overtone + motion) * 0.9;
+      }
+    });
+  }
+
+  _makeCloudBreath() {
+    return this._createBuffer(0.48, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.sin(Math.min(1, t) * Math.PI) * Math.exp(-t * 1.8);
+        const noise = (Math.random() * 2 - 1) * 0.22;
+        const body = Math.sin(2 * Math.PI * (120 - t * 18) * i / sr) * 0.06;
+        d[i] = (noise + body) * env;
       }
     });
   }

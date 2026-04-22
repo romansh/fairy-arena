@@ -132,4 +132,91 @@ describe('Game knockback trails', () => {
     const [, points] = game.hud.upsertKnockbackTrail.mock.calls[0];
     expect(polylineLength(points)).toBeLessThanOrEqual(10.05);
   });
+
+  it('passes team-colored gradient options to the HUD trail renderer', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = {
+      upsertKnockbackTrail: vi.fn(),
+      clearKnockbackTrail: vi.fn(),
+      clearKnockbackTrails: vi.fn(),
+    };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game._knockbackTrails = new Map();
+    game._updateKnockbackTrails = Game.prototype._updateKnockbackTrails;
+    game._getTrailPalette = Game.prototype._getTrailPalette;
+
+    const bot = {
+      id: 20,
+      type: 'bot',
+      teamId: 1,
+      color: 0xff6600,
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(4, 3, 0),
+      knockbackTimer: 1.2,
+      _lastStaticCollisionTime: 0,
+    };
+
+    game._knockbackTrails.set('20', {
+      id: '20',
+      entity: bot,
+      points: [new THREE.Vector3(0, 3, 0), new THREE.Vector3(4, 3, 0)],
+      yOffset: 0.3,
+      lastCollisionAt: 0,
+      expiresAt: performance.now() + 600,
+      burstUntil: performance.now() - 1,
+      color: 0xff6600,
+    });
+
+    game._updateKnockbackTrails();
+
+    const [, , , options] = game.hud.upsertKnockbackTrail.mock.calls[0];
+    expect(options.startColor).toBe('#ffd8a8');
+    expect(options.midColor).toBe('#ff8844');
+    expect(options.endColor).toBe('#ff4f22');
+  });
+
+  it('briefly thickens the trail when the knocked fairy collides with geometry', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = {
+      upsertKnockbackTrail: vi.fn(),
+      clearKnockbackTrail: vi.fn(),
+      clearKnockbackTrails: vi.fn(),
+    };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game._knockbackTrails = new Map();
+    game._updateKnockbackTrails = Game.prototype._updateKnockbackTrails;
+    game._getTrailPalette = Game.prototype._getTrailPalette;
+
+    const now = performance.now();
+    const bot = {
+      id: 21,
+      type: 'bot',
+      teamId: 0,
+      color: 0x00ffff,
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(5, 3, 0),
+      knockbackTimer: 1.2,
+      _lastStaticCollisionTime: now,
+    };
+
+    game._knockbackTrails.set('21', {
+      id: '21',
+      entity: bot,
+      points: [new THREE.Vector3(0, 3, 0), new THREE.Vector3(4, 3, 0)],
+      yOffset: 0.3,
+      lastCollisionAt: 0,
+      expiresAt: now + 600,
+      burstUntil: 0,
+      color: 0x00ffff,
+    });
+
+    game._updateKnockbackTrails();
+
+    const [, , , options] = game.hud.upsertKnockbackTrail.mock.calls[0];
+    expect(options.burst).toBeGreaterThan(1);
+  });
 });

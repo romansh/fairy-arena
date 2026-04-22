@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { COLOR_DAMAGE_SELF, COLOR_DAMAGE_SPLASH, COLOR_DAMAGE_DIRECT, COLOR_HEAL } from '../constants.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const TRAIL_RENDER_SEGMENTS = 6;
+const TRAIL_LAYERS_PER_SEGMENT = 3;
 
 export class HUD {
   constructor(renderer) {
@@ -54,7 +56,7 @@ export class HUD {
     header.appendChild(title);
     this._cloudCounter.appendChild(header);
     const teams = document.createElement('div');
-    teams.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px';
+    teams.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:10px';
     this._cloudTeams = teams;
     this._cloudCounter.appendChild(teams);
     this._cloudAlly = this._createTeamCounterRow('Allies');
@@ -163,37 +165,39 @@ export class HUD {
   }
 
   _createThreatGuidanceLayer() {
-    this._matchTimerBadge = document.createElement('div');
-    this._matchTimerBadge.style.cssText = [
+    this._teamScoreBadge = document.createElement('div');
+    this._teamScoreBadge.style.cssText = [
       'position:fixed',
       'left:50%',
-      'top:20px',
+      'top:18px',
       'transform:translateX(-50%)',
       'display:flex',
       'align-items:center',
-      'justify-content:center',
-      'min-width:166px',
-      'padding:11px 18px',
-      'border-radius:999px',
-      'border:1px solid rgba(170, 218, 255, 0.5)',
-      'background:linear-gradient(135deg, rgba(8,14,24,0.9), rgba(11,20,38,0.86) 56%, rgba(26,12,34,0.8))',
-      'box-shadow:0 12px 34px rgba(0,0,0,0.38), inset 0 0 0 1px rgba(255,255,255,0.08)',
-      'backdrop-filter:blur(7px)',
+      'gap:12px',
+      'padding:10px 14px',
+      'border-radius:18px',
+      'background:rgba(0,0,0,0.4)',
+      'border:2px solid rgba(136,204,255,0.42)',
+      'box-shadow:0 10px 28px rgba(0,0,0,0.3)',
+      'backdrop-filter:blur(8px)',
       'z-index:132',
       'pointer-events:none',
-      'font:950 24px/1 system-ui,sans-serif',
-      'letter-spacing:1.35px',
-      'color:#c8eeff',
-      'text-shadow:0 0 16px rgba(110,216,255,0.38)',
+      'transition:border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease',
     ].join(';');
-    this._matchTimerBadge.textContent = '03:00';
-    this._hud.appendChild(this._matchTimerBadge);
+    this._teamScoreBadge.innerHTML = [
+      '<span data-role="left" style="display:flex;align-items:center;gap:12px;color:#00ffff"></span>',
+      '<span data-role="versus" style="color:#ffffff;font:900 20px/1 system-ui,sans-serif;letter-spacing:0.8px">vs</span>',
+      '<span data-role="right" style="display:flex;align-items:center;gap:12px;color:#ff6600"></span>',
+    ].join('');
+    this._teamScoreLeft = this._teamScoreBadge.querySelector('[data-role="left"]');
+    this._teamScoreRight = this._teamScoreBadge.querySelector('[data-role="right"]');
+    this._hud.appendChild(this._teamScoreBadge);
 
     this._cloudDangerBadge = document.createElement('div');
     this._cloudDangerBadge.style.cssText = [
       'position:fixed',
       'left:50%',
-      'top:78px',
+      'top:82px',
       'transform:translateX(-50%)',
       'display:none',
       'align-items:center',
@@ -374,35 +378,62 @@ export class HUD {
     const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
     this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
     this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
+    this.updateTeamScoreDisplay({ allyScore: allyAlive, enemyScore: enemyAlive, allyColor, enemyColor });
+  }
+
+  updateTeamScoreDisplay({ allyScore = 0, enemyScore = 0, allyColor = '#00ffff', enemyColor = '#ff6600' } = {}) {
+    if (!this._teamScoreBadge || !this._teamScoreLeft || !this._teamScoreRight) return;
+    const scoreKey = `${allyScore}:${enemyScore}`;
+    const previous = this._lastTeamScoreKey ?? scoreKey;
+    this._lastTeamScoreKey = scoreKey;
+
+    this._teamScoreLeft.innerHTML = [
+      `<span style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:999px;background:${allyColor}22;border:1px solid ${allyColor}88;box-shadow:0 0 18px ${allyColor}44;font-size:24px">🔵</span>`,
+      `<span style="font:900 32px/1 system-ui,sans-serif;color:${allyColor};min-width:32px;text-align:center">${allyScore}</span>`,
+    ].join('');
+    this._teamScoreRight.innerHTML = [
+      `<span style="font:900 32px/1 system-ui,sans-serif;color:${enemyColor};min-width:32px;text-align:center">${enemyScore}</span>`,
+      `<span style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:999px;background:${enemyColor}22;border:1px solid ${enemyColor}88;box-shadow:0 0 18px ${enemyColor}44;font-size:24px">🔴</span>`,
+    ].join('');
+
+    const leadingColor = allyScore === enemyScore ? '#ffffff55' : (allyScore > enemyScore ? `${allyColor}aa` : `${enemyColor}aa`);
+    this._teamScoreBadge.style.borderColor = leadingColor;
+    this._teamScoreBadge.style.boxShadow = `0 10px 28px rgba(0,0,0,0.3), 0 0 18px ${leadingColor}`;
+    if (previous !== scoreKey) {
+      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1.05)';
+      setTimeout(() => {
+        if (this._teamScoreBadge) this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1)';
+      }, 180);
+    }
   }
 
   updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
     if (!this._progressSlots?.length) return;
     this._syncCloudCounterHeight(total);
+    const currentIndex = Math.min(Math.max(0, completed), Math.max(0, total - 1));
     let totalAttempts = 0;
     for (let index = 0; index < this._progressSlots.length; index++) {
       const active = index < completed && index < total;
       const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
       totalAttempts += count;
-      const current = index === Math.min(completed, total - 1);
-      this._progressSlots[index].style.opacity = active ? '1' : '0.55';
-      this._progressSlots[index].style.transform = active ? 'scale(1)' : 'scale(0.92)';
-      this._progressSlots[index].style.borderColor = active ? 'rgba(255,233,136,0.96)' : 'rgba(255,223,132,0.3)';
-      this._progressSlots[index].style.background = active
+      const current = index === currentIndex && index < total;
+      const visible = active || current;
+      this._progressSlots[index].style.opacity = visible ? '1' : '0.55';
+      this._progressSlots[index].style.transform = visible ? 'scale(1)' : 'scale(0.92)';
+      this._progressSlots[index].style.borderColor = visible ? 'rgba(255,233,136,0.96)' : 'rgba(255,223,132,0.3)';
+      this._progressSlots[index].style.background = visible
         ? 'radial-gradient(circle at 32% 30%, #fff4b0, #ffd54a 42%, #b4780f 78%, #5b3605 100%)'
         : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
-      this._progressSlots[index].style.boxShadow = active
+      this._progressSlots[index].style.boxShadow = visible
         ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
-        : (current && count > 0)
-          ? '0 0 16px rgba(255,192,94,0.22), inset 0 0 0 1px rgba(255,255,255,0.08)'
           : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
       const badge = this._progressCounts?.[index] ?? null;
       if (badge) {
-        badge.style.display = count > 0 ? 'flex' : 'none';
-        badge.textContent = count > 0 ? `${count}` : '';
-        badge.style.background = current && !active ? 'rgba(36,22,10,0.96)' : 'rgba(12,18,28,0.92)';
-        badge.style.borderColor = current && !active ? 'rgba(255,194,112,0.62)' : 'rgba(255,231,140,0.38)';
-        badge.style.color = current && !active ? '#ffd796' : '#ffe8a1';
+        badge.style.display = (current || active || count > 0) ? 'flex' : 'none';
+        badge.textContent = `${count}`;
+        badge.style.background = 'rgba(12,18,28,0.92)';
+        badge.style.borderColor = 'rgba(255,231,140,0.38)';
+        badge.style.color = '#ffe8a1';
       }
     }
     if (this._totalAttemptsBadge) {
@@ -506,20 +537,65 @@ export class HUD {
     let bundle = this._knockbackTrailPaths.get(key);
     if (!bundle) {
       const root = document.createElementNS(SVG_NS, 'g');
-      const haze = document.createElementNS(SVG_NS, 'path');
-      const smoke = document.createElementNS(SVG_NS, 'path');
-      const core = document.createElementNS(SVG_NS, 'path');
-      for (const node of [haze, smoke, core]) {
-        node.setAttribute('fill', 'none');
-        node.setAttribute('stroke-linecap', 'round');
-        node.setAttribute('stroke-linejoin', 'round');
-      }
-      root.append(haze, smoke, core);
       this._knockbackTrailOverlay.appendChild(root);
-      bundle = { root, haze, smoke, core };
+      bundle = { root };
       this._knockbackTrailPaths.set(key, bundle);
     }
     return bundle;
+  }
+
+  _ensureTrailPathPool(bundle, count) {
+    bundle.paths = bundle.paths ?? [];
+    while (bundle.paths.length < count) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      bundle.root.appendChild(path);
+      bundle.paths.push(path);
+    }
+  }
+
+  _hexToRgb(color = '#ffffff') {
+    const normalized = `${color}`.replace('#', '').trim();
+    const full = normalized.length === 3
+      ? normalized.split('').map((part) => `${part}${part}`).join('')
+      : normalized.padStart(6, '0').slice(-6);
+    return {
+      r: Number.parseInt(full.slice(0, 2), 16),
+      g: Number.parseInt(full.slice(2, 4), 16),
+      b: Number.parseInt(full.slice(4, 6), 16),
+    };
+  }
+
+  _mixColor(colorA, colorB, t = 0.5, alpha = 1) {
+    const a = this._hexToRgb(colorA);
+    const b = this._hexToRgb(colorB);
+    const clamped = THREE.MathUtils.clamp(t, 0, 1);
+    const r = Math.round(a.r + (b.r - a.r) * clamped);
+    const g = Math.round(a.g + (b.g - a.g) * clamped);
+    const blue = Math.round(a.b + (b.b - a.b) * clamped);
+    return `rgba(${r}, ${g}, ${blue}, ${alpha})`;
+  }
+
+  _applyTrailSegment(path, start, end, stroke, strokeWidth, filter, opacity) {
+    path.setAttribute('d', `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`);
+    path.setAttribute('stroke', stroke);
+    path.setAttribute('stroke-width', `${strokeWidth}`);
+    path.style.filter = filter;
+    path.style.opacity = `${opacity}`;
+    path.style.display = 'block';
+  }
+
+  _compressTrailPoints(points = [], maxPoints = TRAIL_RENDER_SEGMENTS + 1) {
+    if (!Array.isArray(points) || points.length <= maxPoints) return points;
+    const sampled = [points[0]];
+    const step = (points.length - 1) / (maxPoints - 1);
+    for (let index = 1; index < maxPoints - 1; index++) {
+      sampled.push(points[Math.round(step * index)]);
+    }
+    sampled.push(points[points.length - 1]);
+    return sampled;
   }
 
   _projectTrailPoints(pointsWorld = [], camera) {
@@ -554,7 +630,7 @@ export class HUD {
   upsertKnockbackTrail(entityId, pointsWorld = [], camera, options = {}) {
     if (!this._knockbackTrailOverlay || !camera) return;
     this._syncKnockbackTrailViewport();
-    const projected = this._projectTrailPoints(pointsWorld, camera);
+    const projected = this._compressTrailPoints(this._projectTrailPoints(pointsWorld, camera));
     if (projected.length < 2) {
       this.clearKnockbackTrail(entityId);
       return;
@@ -562,29 +638,35 @@ export class HUD {
     const bundle = this._ensureKnockbackTrailPath(entityId);
     if (!bundle) return;
 
-    const color = options.color ?? '#f4f6ff';
+    const startColor = options.startColor ?? options.color ?? '#f4f6ff';
+    const midColor = options.midColor ?? options.color ?? '#f4f6ff';
+    const endColor = options.endColor ?? options.color ?? '#dff8ff';
     const glow = options.glow ?? 'rgba(244,246,255,0.52)';
-    const strokeWidth = Number.isFinite(options.width) ? options.width : 7.0;
-    const d = this._buildSmoothTrailPath(projected);
-    const opacity = `${THREE.MathUtils.clamp(options.opacity ?? 0.94, 0.05, 1)}`;
+    const strokeWidth = Number.isFinite(options.width) ? options.width : 3.5;
+    const burst = Number.isFinite(options.burst) ? options.burst : 1;
+    const opacity = THREE.MathUtils.clamp(options.opacity ?? 0.94, 0.05, 1);
 
-    bundle.haze.setAttribute('d', d);
-    bundle.haze.setAttribute('stroke', 'rgba(255,255,255,0.2)');
-    bundle.haze.setAttribute('stroke-width', `${strokeWidth * 3.2}`);
-    bundle.haze.style.filter = 'blur(18px)';
-    bundle.haze.style.opacity = `${Math.max(0.09, Number(opacity) * 0.6)}`;
+    const segments = Math.max(1, projected.length - 1);
+    const requiredPaths = segments * TRAIL_LAYERS_PER_SEGMENT;
+    this._ensureTrailPathPool(bundle, requiredPaths);
+    for (let index = 0; index < segments; index++) {
+      const start = projected[index];
+      const end = projected[index + 1];
+      const t = segments <= 1 ? 0 : index / (segments - 1);
+      const taper = 2 - t;
+      const color = t < 0.45
+        ? this._mixColor(startColor, midColor, t / 0.45, 1)
+        : this._mixColor(midColor, endColor, (t - 0.45) / 0.55, 1);
+      const baseIndex = index * TRAIL_LAYERS_PER_SEGMENT;
+      this._applyTrailSegment(bundle.paths[baseIndex], start, end, this._mixColor(startColor, endColor, t, 0.14), strokeWidth * 2.5 * taper * burst, 'blur(10px)', Math.max(0.07, opacity * 0.32));
+      this._applyTrailSegment(bundle.paths[baseIndex + 1], start, end, this._mixColor(startColor, endColor, t, 0.42), strokeWidth * 1.7 * taper * burst, `drop-shadow(0 0 8px ${glow}) blur(2px)`, Math.max(0.12, opacity * 0.68));
+      this._applyTrailSegment(bundle.paths[baseIndex + 2], start, end, color, strokeWidth * taper * burst, `drop-shadow(0 0 9px ${glow})`, opacity);
+    }
 
-    bundle.smoke.setAttribute('d', d);
-    bundle.smoke.setAttribute('stroke', 'rgba(245,246,255,0.62)');
-    bundle.smoke.setAttribute('stroke-width', `${strokeWidth * 2.2}`);
-    bundle.smoke.style.filter = `drop-shadow(0 0 12px ${glow}) blur(4px)`;
-    bundle.smoke.style.opacity = `${Math.max(0.16, Number(opacity) * 0.86)}`;
-
-    bundle.core.setAttribute('d', d);
-    bundle.core.setAttribute('stroke', color);
-    bundle.core.setAttribute('stroke-width', `${strokeWidth}`);
-    bundle.core.style.filter = `drop-shadow(0 0 14px ${glow})`;
-    bundle.core.style.opacity = opacity;
+    for (let index = requiredPaths; index < (bundle.paths?.length ?? 0); index++) {
+      const path = bundle.paths[index];
+      path.style.display = 'none';
+    }
 
     bundle.root.style.mixBlendMode = 'screen';
   }
@@ -600,8 +682,8 @@ export class HUD {
 
   clearKnockbackTrails() {
     if (!this._knockbackTrailPaths) return;
-    for (const path of this._knockbackTrailPaths.values()) {
-      path.remove();
+    for (const bundle of this._knockbackTrailPaths.values()) {
+      bundle.root.remove();
     }
     this._knockbackTrailPaths.clear();
   }

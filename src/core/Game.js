@@ -193,6 +193,7 @@ export class Game {
     this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._lookSensitivity = 0.0032;
     this._cloudBeepCooldown = 0;
+    this._cloudBreathCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
     this._runtimeTuningReloadPromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
@@ -602,6 +603,59 @@ export class Game {
     );
   }
 
+  _getNearestCloudAudioDistance() {
+    if (!this.cloud?.isActive?.() || !this.player) return Infinity;
+    let best = Infinity;
+    for (const node of this.cloud.getDangerNodes?.() ?? []) {
+      best = Math.min(best, node.position.distanceTo(this.player.position));
+    }
+    return best;
+  }
+
+  _updateCloudAudio(dt) {
+    this._cloudBreathCooldown = Math.max(0, this._cloudBreathCooldown - dt * 1000);
+    if (!this.cloud?.isActive?.() || !this.player || this.player.isDead || this.player.gameState !== 'active') {
+      this.audio?.stopCloudDrone?.();
+      return;
+    }
+
+    const distance = this._getNearestCloudAudioDistance();
+    const aggression = THREE.MathUtils.clamp(this.cloud?._currentAggression ?? 0, 0, 1);
+    this.audio?.updateCloudDrone?.(distance, aggression, true);
+    if (aggression < 0.18 || this._cloudBreathCooldown > 0) return;
+
+    const volume = THREE.MathUtils.clamp(1 / (distance + 1), 0.1, 0.7) * (0.28 + aggression * 0.34);
+    this.audio.play?.('cloudBreath', volume);
+    this._cloudBreathCooldown = 1000;
+  }
+
+  _getTrailPalette(entity) {
+    const teamId = entity === this.player ? 0 : (entity?.teamId ?? null);
+    if (teamId === 0) {
+      return {
+        startColor: '#f4ffff',
+        midColor: '#00ffff',
+        endColor: '#88ccff',
+        glow: 'rgba(136,204,255,0.72)',
+      };
+    }
+    if (teamId === 1) {
+      return {
+        startColor: '#ffd8a8',
+        midColor: '#ff8844',
+        endColor: '#ff4f22',
+        glow: 'rgba(255,136,68,0.72)',
+      };
+    }
+    const fallback = `#${(entity?.color ?? 0xffffff).toString(16).padStart(6, '0')}`;
+    return {
+      startColor: '#ffffff',
+      midColor: fallback,
+      endColor: fallback,
+      glow: 'rgba(255,255,255,0.6)',
+    };
+  }
+
   _distancePointToSegment(point, start, end) {
     _closestPointOnSegment.subVectors(end, start);
     const segmentLengthSq = _closestPointOnSegment.lengthSq();
@@ -691,6 +745,7 @@ export class Game {
       distanceTravelled: initial.distanceTravelled,
       completed: initial.completed,
       lastCollisionAt: entity._lastStaticCollisionTime ?? -Infinity,
+      burstUntil: now,
       expiresAt: now + KNOCKBACK_TRAIL_LIFETIME_MS,
       color: entity.color ?? 0x8de7ff,
     });
@@ -734,6 +789,9 @@ export class Game {
       const lastPoint = trail.points[trail.points.length - 1] ?? null;
       const staticCollisionAt = entity._lastStaticCollisionTime ?? -Infinity;
       const bounced = staticCollisionAt > (trail.lastCollisionAt ?? -Infinity);
+      if (bounced) {
+        trail.burstUntil = now + 180;
+      }
       if (!trail.completed && (bounced || !lastPoint || lastPoint.distanceToSquared(_trailSamplePoint) > 0.1)) {
         if (!lastPoint) {
           trail.points.push(_trailSamplePoint.clone());
@@ -763,10 +821,14 @@ export class Game {
       trail.lastCollisionAt = Math.max(trail.lastCollisionAt ?? -Infinity, staticCollisionAt);
 
       const opacity = THREE.MathUtils.clamp((trail.expiresAt - now) / KNOCKBACK_TRAIL_LIFETIME_MS, 0.08, 1);
+      const palette = this._getTrailPalette(entity);
       this.hud.upsertKnockbackTrail?.(id, trail.points, this.renderer.camera, {
-        color: '#f4f6ff',
-        glow: 'rgba(244,246,255,0.52)',
-        width: 2.2,
+        startColor: palette.startColor,
+        midColor: palette.midColor,
+        endColor: palette.endColor,
+        glow: palette.glow,
+        width: 3.1,
+        burst: now < (trail.burstUntil ?? 0) ? 1.18 : 1,
         opacity,
       });
     }
@@ -1391,6 +1453,7 @@ export class Game {
     const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, roundInteractive ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
+    this._updateCloudAudio(dt);
     if (cloudState.consumedPlayer && !this.player.isDead) {
       this._onPlayerCaughtByCloud();
     }
@@ -1582,6 +1645,9 @@ export class Game {
     if (rocket.owner) {
       this.combat.applyRecoil(rocket.owner, rocket.direction, rocket.power * 3);
       emitLauncherBackblast(this.particles, rocket.owner, rocket.direction);
+      if (rocket.owner === this.player) {
+        this.juice?.addScreenShake?.(0.045);
+      }
     }
   }
 
@@ -1589,6 +1655,9 @@ export class Game {
     if (shot.owner) {
       this.combat.applyRecoil(shot.owner, shot.direction, shot.power * 2.8);
       emitLauncherBackblast(this.particles, shot.owner, shot.direction);
+      if (shot.owner === this.player) {
+        this.juice?.addScreenShake?.(0.03);
+      }
     }
     if (shot.position && shot.direction) {
       const color = shot.owner?.color ?? 0x88eeff;

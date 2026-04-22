@@ -368,29 +368,29 @@ export class Greenhouse {
     const crownY = trunkHeight + crownHeight * 0.58;
 
     const trunkGlassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xcff6ff,
+      color: 0xe9fbff,
       transparent: true,
-      opacity: 0.28,
-      roughness: 0.08,
+      opacity: 0.24,
+      roughness: 0.16,
       metalness: 0.04,
-      transmission: 0.82,
+      transmission: 0.78,
       thickness: 0.8,
-      emissive: glowColor.clone().multiplyScalar(0.12),
-      emissiveIntensity: 0.44,
+      emissive: glowColor.clone().multiplyScalar(0.18),
+      emissiveIntensity: 0.38,
       depthWrite: false,
     });
     const trunkCoreMat = new THREE.MeshStandardMaterial({
       color: glowColor.clone().lerp(new THREE.Color(0xffffff), 0.2),
       emissive: glowColor,
-      emissiveIntensity: 0.52,
+      emissiveIntensity: 0.46,
       transparent: true,
-      opacity: 0.18,
+      opacity: 0.22,
       depthWrite: false,
     });
     const ringMat = new THREE.MeshStandardMaterial({
       color: glowColor.clone().lerp(new THREE.Color(0xffffff), 0.1),
       emissive: glowColor,
-      emissiveIntensity: 0.78,
+      emissiveIntensity: 0.71,
       transparent: true,
       opacity: 0.84,
       metalness: 0.3,
@@ -418,9 +418,9 @@ export class Greenhouse {
         new THREE.MeshStandardMaterial({
           color: 0xf4ffff,
           emissive: glowColor,
-          emissiveIntensity: 0.55,
+          emissiveIntensity: 0.52,
           transparent: true,
-          opacity: 0.18,
+          opacity: 0.22,
           depthWrite: false,
           roughness: 0.04,
           metalness: 0.02,
@@ -455,8 +455,8 @@ export class Greenhouse {
           new THREE.MeshStandardMaterial({
             color: tint,
             emissive: tint,
-            emissiveIntensity: 0.92,
-            roughness: 0.16,
+            emissiveIntensity: 0.8,
+            roughness: 0.22,
             metalness: 0.04,
           }),
         );
@@ -639,9 +639,9 @@ export class Greenhouse {
       }
 
       for (const piece of tree.crownPieces ?? []) {
-        const pulse = 0.88 + Math.sin(this._time * piece.pulse + piece.phase) * 0.12;
-        piece.mesh.material.emissiveIntensity = 0.86 * pulse;
-        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * 0.03;
+        const pulse = 0.9 + Math.sin(this._time * piece.pulse + piece.phase) * 0.1;
+        piece.mesh.material.emissiveIntensity = 0.71 * pulse;
+        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * 0.04;
         piece.mesh.scale.setScalar(scale);
       }
     }

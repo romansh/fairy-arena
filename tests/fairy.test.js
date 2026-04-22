@@ -20,4 +20,12 @@ describe('Fairy tilt', () => {
 
     expect(() => fairy.update(1 / 60)).not.toThrow();
   });
+
+  it('builds the redesigned fairy silhouette with petals and wing gems', () => {
+    const fairy = new Fairy(0xffffff);
+
+    expect(fairy.mesh.getObjectByName('fairyPetalRing')).toBeTruthy();
+    expect(fairy.mesh.getObjectByName('fairyMantle')).toBeTruthy();
+    expect(fairy.mesh.getObjectByName('fairyWingGemTopR')).toBeTruthy();
+  });
 });
