@@ -138,9 +138,7 @@ function createPatternTexture(preset) {
       ctx.stroke();
     }
   } else if (preset === 'glass-grid') {
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = 'rgba(165, 230, 255, 0.45)';
+    ctx.strokeStyle = 'rgba(215, 185, 155, 0.45)';
     ctx.lineWidth = 2;
     for (let x = 0; x <= canvas.width; x += 32) {
       ctx.beginPath();
@@ -318,14 +316,14 @@ function createMaterial(preset, color, options = {}) {
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xfffaf5,
       roughness: Math.min(0.82, style.roughness + 0.08),
       metalness: style.metalness,
       transparent: true,
-      opacity: role === 'ceiling' ? Math.max(0.22, style.opacity - 0.02) : Math.max(0.24, style.opacity),
+      opacity: role === 'ceiling' ? Math.max(0.24, style.opacity - 0.01) : Math.max(0.28, style.opacity),
       side: THREE.DoubleSide,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
+      emissive: 0xe6d4c0,
+      emissiveIntensity: role === 'ceiling' ? 0.15 : 0.12,
       depthWrite: false,
     });
     if (texture) glass.map = texture;
@@ -1072,14 +1070,14 @@ export function buildArenaShell(configValue, options = {}) {
 
   const wallMaterial = options.wallMaterial ?? createMaterial(
     config.wallTexture,
-    options.debug ? 0x2de2ff : 0xffffff,
+    options.debug ? 0x2de2ff : 0xfcf7f2,
     {
       role: 'wall',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
-      emissive: options.debug ? 0x0e6d85 : 0x000000,
-      emissiveIntensity: options.debug ? 0.75 : 0,
+      emissive: options.debug ? 0x0e6d85 : 0xe6d4c0,
+      emissiveIntensity: options.debug ? 0.75 : 0.18,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
       repeatY: Math.max(2, config.height / 14),
@@ -1087,14 +1085,14 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xffffff,
+    options.debug ? 0xff9866 : 0xfcf7f2,
     {
       role: 'ceiling',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0x000000,
-      emissiveIntensity: options.debug ? 0.7 : 0,
+      emissive: options.debug ? 0x7b2d08 : 0xe6d4c0,
+      emissiveIntensity: options.debug ? 0.7 : 0.16,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
       repeatY: Math.max(2, config.depth / 22),
