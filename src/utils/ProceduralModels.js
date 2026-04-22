@@ -36,6 +36,8 @@ function buildCloudPuffDefinitions(isHead) {
       { name: 'cloudPuffUpperLeft', position: [-0.62, 0.56, 0.2], scale: [0.72, 0.64, 0.68] },
       { name: 'cloudPuffUpperRight', position: [0.58, 0.62, -0.18], scale: [0.76, 0.66, 0.7] },
       { name: 'cloudPuffLowerFront', position: [0.18, -0.34, 0.54], scale: [0.8, 0.58, 0.68] },
+      { name: 'cloudPuffSeamTop', position: [0.05, 0.94, 0.06], scale: [0.62, 0.42, 0.56] },
+      { name: 'cloudPuffSeamBottom', position: [-0.02, -0.66, -0.04], scale: [0.68, 0.36, 0.58] },
     ];
   }
 
@@ -45,6 +47,8 @@ function buildCloudPuffDefinitions(isHead) {
     { name: 'cloudPuffSegmentBack', position: [-0.5, -0.02, -0.22], scale: [0.7, 0.56, 0.64] },
     { name: 'cloudPuffSegmentTop', position: [0.08, 0.44, -0.08], scale: [0.68, 0.56, 0.62] },
     { name: 'cloudPuffSegmentBottom', position: [-0.04, -0.28, 0.1], scale: [0.74, 0.48, 0.62] },
+    { name: 'cloudPuffSegmentSeamTop', position: [0, 0.64, 0.04], scale: [0.54, 0.32, 0.48] },
+    { name: 'cloudPuffSegmentSeamBottom', position: [0, -0.54, -0.02], scale: [0.56, 0.3, 0.5] },
   ];
 }
 
@@ -67,6 +71,8 @@ function applyCloudRuntimeProfile(group, radius, isHead) {
   });
   group.userData.puffs = puffs;
   group.userData.lightning = group.getObjectByName('lightning') ?? null;
+  group.userData.facePivot = group.getObjectByName('cloudFacePivot') ?? null;
+  group.userData.pupils = [group.getObjectByName('cloudPupilL'), group.getObjectByName('cloudPupilR')].filter(Boolean);
   return group;
 }
 
@@ -82,17 +88,17 @@ export function createCloudMesh(radius = 1, isHead = false) {
     color: 0xe7f1ff,
     emissive: 0x2a4157,
     emissiveIntensity: isHead ? 0.22 : 0.16,
-    roughness: 0.88,
+    roughness: 0.74,
     metalness: 0.02,
-    flatShading: true,
+    flatShading: false,
   });
   const rimMaterial = new THREE.MeshStandardMaterial({
     color: 0xf8fdff,
     emissive: 0x7ed7ff,
     emissiveIntensity: 0.08,
-    roughness: 0.46,
+    roughness: 0.32,
     metalness: 0.06,
-    flatShading: true,
+    flatShading: false,
   });
   const puffGeometry = getSharedGeo(`cloudPuff${isHead ? 'Head' : 'Segment'}`, () => new THREE.IcosahedronGeometry(1, isHead ? 2 : 1));
   const rimGeometry = getSharedGeo(`cloudRim${isHead ? 'Head' : 'Segment'}`, () => new THREE.TorusGeometry(isHead ? 1.14 : 0.88, isHead ? 0.08 : 0.06, 10, 24));
@@ -125,6 +131,68 @@ export function createCloudMesh(radius = 1, isHead = false) {
     lightning.name = 'lightning';
     lightning.scale.set(0.76, 0.52, 0.7);
     group.add(lightning);
+
+    const facePivot = new THREE.Group();
+    facePivot.name = 'cloudFacePivot';
+    facePivot.position.set(0, 0.22, 1.2);
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fcff,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const pupilMat = new THREE.MeshBasicMaterial({
+      color: 0x0b1626,
+      transparent: true,
+      opacity: 1,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const eyeGeo = getSharedGeo('cloudEyeWhite', () => new THREE.CircleGeometry(0.26, 20));
+    const pupilGeo = getSharedGeo('cloudPupil', () => new THREE.CircleGeometry(0.11, 16));
+
+    const eyeL = new THREE.Mesh(eyeGeo, eyeWhiteMat);
+    eyeL.name = 'cloudEyeL';
+    eyeL.position.set(-0.36, 0.1, 0.02);
+    eyeL.scale.set(1, 0.84, 1);
+    eyeL.renderOrder = 12;
+    facePivot.add(eyeL);
+
+    const eyeR = eyeL.clone();
+    eyeR.name = 'cloudEyeR';
+    eyeR.position.x *= -1;
+    facePivot.add(eyeR);
+
+    const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
+    pupilL.name = 'cloudPupilL';
+    pupilL.position.set(-0.36, 0.09, 0.04);
+    pupilL.scale.set(1, 1.12, 1);
+    pupilL.renderOrder = 13;
+    facePivot.add(pupilL);
+
+    const pupilR = pupilL.clone();
+    pupilR.name = 'cloudPupilR';
+    pupilR.position.x *= -1;
+    facePivot.add(pupilR);
+
+    const smile = new THREE.Mesh(
+      getSharedGeo('cloudSmile', () => new THREE.TorusGeometry(0.18, 0.02, 8, 20, Math.PI)),
+      new THREE.MeshBasicMaterial({
+        color: 0x2e3f56,
+        transparent: true,
+        opacity: 0.94,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    smile.name = 'cloudSmile';
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, -0.22, 0.05);
+    smile.renderOrder = 13;
+    facePivot.add(smile);
+
+    group.add(facePivot);
   }
 
   return applyCloudRuntimeProfile(group, radius, isHead);
@@ -148,21 +216,21 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const dressMat = new THREE.MeshStandardMaterial({
     color: palette.dress,
     emissive: palette.accent,
-    emissiveIntensity: 0.46,
+    emissiveIntensity: 0.62,
     roughness: 0.42,
     flatShading: true,
   });
   const bodyMat = new THREE.MeshStandardMaterial({
     color: palette.body,
     emissive: palette.glow,
-    emissiveIntensity: 1.08,
+    emissiveIntensity: 1.24,
     roughness: 0.26,
     flatShading: true,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: palette.hair,
     emissive: palette.glow,
-    emissiveIntensity: 0.52,
+    emissiveIntensity: 0.68,
     roughness: 0.56,
     flatShading: true,
   });
@@ -226,6 +294,36 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   glow.scale.set(1.04, 1.08, 1.02);
   group.add(glow);
 
+  const halo = new THREE.Mesh(
+    getSharedGeo('fairyHalo', () => new THREE.TorusGeometry(FAIRY_RADIUS * 0.5, FAIRY_RADIUS * 0.035, 10, 28)),
+    new THREE.MeshBasicMaterial({
+      color: palette.glow,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  halo.name = 'fairyHalo';
+  halo.rotation.x = Math.PI * 0.5;
+  halo.position.set(0, FAIRY_RADIUS * 2.24, FAIRY_RADIUS * 0.02);
+  group.add(halo);
+
+  const backAura = new THREE.Mesh(
+    getSharedGeo('fairyBackAura', () => new THREE.TorusGeometry(FAIRY_RADIUS * 0.78, FAIRY_RADIUS * 0.05, 12, 30)),
+    new THREE.MeshBasicMaterial({
+      color: palette.accent,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  backAura.name = 'fairyBackAura';
+  backAura.rotation.x = Math.PI * 0.5;
+  backAura.position.set(0, FAIRY_RADIUS * 1.14, -FAIRY_RADIUS * 0.54);
+  group.add(backAura);
+
   const fringeGeo = getSharedGeo('fairyHairFringe', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.73, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56));
   const hair = new THREE.Mesh(fringeGeo, hairMat);
   hair.name = 'fairyHair';
@@ -254,10 +352,10 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     group.add(crown);
   }
 
-  const eyeGeo = getSharedGeo('fairyEye', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.1, 10, 8));
+  const eyeGeo = getSharedGeo('fairyEye', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.13, 10, 8));
   const eyeL = new THREE.Mesh(eyeGeo, darkMat);
-  eyeL.position.set(-FAIRY_RADIUS * 0.22, FAIRY_RADIUS * 1.62, FAIRY_RADIUS * 0.58);
-  eyeL.scale.set(0.7, 1.2, 0.35);
+  eyeL.position.set(-FAIRY_RADIUS * 0.21, FAIRY_RADIUS * 1.62, FAIRY_RADIUS * 0.58);
+  eyeL.scale.set(0.74, 1.28, 0.34);
   group.add(eyeL);
   const eyeR = eyeL.clone();
   eyeR.position.x *= -1;
@@ -271,6 +369,24 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const sparkleR = sparkleL.clone();
   sparkleR.position.x *= -1;
   group.add(sparkleR);
+
+  const cheekGlowGeo = getSharedGeo('fairyCheekGlow', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.07, 8, 6));
+  const cheekGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xff9dd1,
+    transparent: true,
+    opacity: 0.44,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const cheekGlowL = new THREE.Mesh(cheekGlowGeo, cheekGlowMat);
+  cheekGlowL.name = 'fairyCheekGlowL';
+  cheekGlowL.position.set(-FAIRY_RADIUS * 0.34, FAIRY_RADIUS * 1.43, FAIRY_RADIUS * 0.58);
+  cheekGlowL.scale.set(1.5, 0.82, 0.38);
+  group.add(cheekGlowL);
+  const cheekGlowR = cheekGlowL.clone();
+  cheekGlowR.name = 'fairyCheekGlowR';
+  cheekGlowR.position.x *= -1;
+  group.add(cheekGlowR);
 
   const blushGeo = getSharedGeo('fairyBlush', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.09, 8, 6));
   const blushMat = new THREE.MeshBasicMaterial({ color: 0xff9aab, transparent: true, opacity: 0.55 });
@@ -323,9 +439,9 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const wingMat = new THREE.MeshStandardMaterial({
     color: palette.wing,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.95,
     emissive: palette.glow,
-    emissiveIntensity: 0.42,
+    emissiveIntensity: 0.58,
     side: THREE.DoubleSide,
     depthWrite: false,
     flatShading: true,
@@ -419,6 +535,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.star = star;
   group.userData.launcher = launcher;
   group.userData.launcherBarrel = barrel;
+  group.userData.halo = halo;
+  group.userData.backAura = backAura;
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
   group.userData.ceilingClearanceY = 1.9;
   group.userData.domeCollisionRadius = 1.02;
@@ -1162,6 +1280,8 @@ export function recolorFairyMesh(group, color) {
   const wingRMesh = group.getObjectByName('fairyWingRMesh');
   const star = group.getObjectByName('fairyStar');
   const glow = group.getObjectByName('fairyGlow');
+  const halo = group.getObjectByName('fairyHalo');
+  const backAura = group.getObjectByName('fairyBackAura');
   const launcher = group.getObjectByName('fairyLauncher');
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
   const hasNamedFairyParts = !!(torso || skirt || hair || wingL || wingR || wingLMesh || wingRMesh || star || glow || launcher || launcherBarrel);
@@ -1276,6 +1396,18 @@ export function recolorFairyMesh(group, color) {
       glow.material.opacity = Math.max(glow.material.opacity, 0.42);
     }
   }
+  if (halo?.material?.color) {
+    halo.material.color.copy(palette.glow);
+    if (typeof halo.material.opacity === 'number') {
+      halo.material.opacity = Math.max(halo.material.opacity, 0.86);
+    }
+  }
+  if (backAura?.material?.color) {
+    backAura.material.color.copy(palette.accent);
+    if (typeof backAura.material.opacity === 'number') {
+      backAura.material.opacity = Math.max(backAura.material.opacity, 0.48);
+    }
+  }
 
   // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like
   // material that matched the original torso color in the exported template.
@@ -1295,6 +1427,18 @@ export function recolorFairyMesh(group, color) {
     }
     if (node.name.startsWith('fairyWing')) {
       recolorWingMaterial(node.material);
+      return;
+    }
+    if (node.name === 'fairyHalo') {
+      if (node.material.color) node.material.color.copy(palette.glow);
+      return;
+    }
+    if (node.name === 'fairyBackAura') {
+      if (node.material.color) node.material.color.copy(palette.accent);
+      return;
+    }
+    if (node.name.startsWith('fairyCheekGlow')) {
+      if (node.material.color) node.material.color.copy(palette.accent.clone().lerp(new THREE.Color(0xff8dc6), 0.4));
       return;
     }
     if (node.name === 'fairyGlow') {
@@ -1317,6 +1461,8 @@ export function recolorFairyMesh(group, color) {
   group.userData.wingMat = wingLMesh?.material ?? null;
   group.userData.star = star ?? null;
   group.userData.glow = glow ?? null;
+  group.userData.halo = halo ?? null;
+  group.userData.backAura = backAura ?? null;
   group.userData.launcher = launcher ?? null;
   group.userData.launcherBarrel = launcherBarrel ?? null;
 }

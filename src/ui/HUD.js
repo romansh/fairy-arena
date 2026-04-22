@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { COLOR_DAMAGE_SELF, COLOR_DAMAGE_SPLASH, COLOR_DAMAGE_DIRECT, COLOR_HEAL } from '../constants.js';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
 export class HUD {
   constructor(renderer) {
     this._renderer = renderer;
@@ -11,6 +13,7 @@ export class HUD {
     this._alertQueue = [];
     this._activeAlert = null;
     this._tmpPopupWorldPos = new THREE.Vector3();
+    this._tmpProjectedPoint = new THREE.Vector3();
     this._createCloudCounter();
     this._createPointerLockHint();
     this._createThreatGuidanceLayer();
@@ -27,10 +30,11 @@ export class HUD {
       'z-index:131',
       'display:flex',
       'flex-direction:column',
-      'align-items:flex-start',
-      'gap:8px',
-      'padding:12px 12px',
-      'border-radius:18px',
+      'align-items:stretch',
+      'justify-content:center',
+      'gap:10px',
+      'padding:12px 14px',
+      'border-radius:20px',
       'background:rgba(10,14,24,0.66)',
       'border:1px solid rgba(170,218,255,0.24)',
       'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
@@ -39,15 +43,18 @@ export class HUD {
       'letter-spacing:0.6px',
       'backdrop-filter:blur(8px)',
       'pointer-events:none',
-      `height:${this._getRoundPanelTargetHeight()}px`,
       'box-sizing:border-box',
+      'width:360px',
     ].join(';');
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px';
     const title = document.createElement('div');
-    title.textContent = 'Teams Alive';
-    title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px';
-    this._cloudCounter.appendChild(title);
+    title.textContent = 'Caught Fairies';
+    title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.15px;white-space:nowrap';
+    header.appendChild(title);
+    this._cloudCounter.appendChild(header);
     const teams = document.createElement('div');
-    teams.style.cssText = 'display:flex;align-items:stretch;gap:12px;flex:1;min-height:0;width:100%';
+    teams.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px';
     this._cloudTeams = teams;
     this._cloudCounter.appendChild(teams);
     this._cloudAlly = this._createTeamCounterRow('Allies');
@@ -57,35 +64,40 @@ export class HUD {
   }
 
   _getRoundPanelTargetHeight(total = 10) {
-    return 24 + 15 + total * 26 + total * 8;
+    return 108;
   }
 
   _syncCloudCounterHeight(total = 10) {
-    if (!this._cloudCounter || !this._cloudTeams) return;
-    const measuredHeight = Math.max(
+    if (!this._cloudCounter || !this._roundProgress) return;
+    const measured = Math.max(
+      this._getRoundPanelTargetHeight(total),
       Math.round(this._roundProgress?.getBoundingClientRect?.().height ?? 0),
-      Math.round(this._roundProgress?.offsetHeight ?? 0),
     );
-    const targetHeight = Math.max(this._getRoundPanelTargetHeight(total), measuredHeight);
-    this._cloudCounter.style.height = `${targetHeight}px`;
-    this._cloudTeams.style.height = `${Math.max(0, targetHeight - 46)}px`;
+    this._roundProgress.style.minHeight = `${measured}px`;
+    this._cloudCounter.style.minHeight = `${measured}px`;
+    this._cloudCounter.style.height = `${measured}px`;
+    this._cloudCounter.style.alignItems = 'center';
   }
 
   _createTeamCounterRow(label) {
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;flex:1;flex-direction:column;align-items:center;gap:6px;min-width:56px;min-height:0';
+    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;flex:1';
+
+    const left = document.createElement('div');
+    left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0';
 
     const name = document.createElement('span');
     name.textContent = label;
-    name.style.cssText = 'font:800 11px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:0.5px';
+    name.style.cssText = 'font:800 11px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:0.45px;white-space:nowrap';
 
     const chips = document.createElement('div');
-    chips.style.cssText = 'display:flex;flex:1;flex-direction:column;justify-content:space-between;align-items:center;gap:5px;min-height:0;width:100%';
+    chips.style.cssText = 'display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:nowrap';
 
     const count = document.createElement('span');
-    count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums';
+    count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:34px;text-align:right';
 
-    row.append(name, chips, count);
+    left.append(name, count);
+    row.append(left, chips);
     return { row, name, chips, count };
   }
 
@@ -93,15 +105,14 @@ export class HUD {
     if (!target) return;
     target.name.textContent = label;
     target.name.style.color = color;
-    target.count.textContent = `${alive}/${total}`;
+    target.count.textContent = `${captured}/${total}`;
     target.count.style.color = color;
-    target.chips.style.justifyContent = total > 2 ? 'space-between' : 'center';
 
     while (target.chips.children.length < total) {
       const chip = document.createElement('div');
       chip.style.cssText = [
-        'width:18px',
-        'height:18px',
+        'width:16px',
+        'height:16px',
         'flex:0 0 auto',
         'border-radius:999px',
         'border:1px solid rgba(255,255,255,0.18)',
@@ -156,23 +167,24 @@ export class HUD {
     this._matchTimerBadge.style.cssText = [
       'position:fixed',
       'left:50%',
-      'top:26px',
+      'top:20px',
       'transform:translateX(-50%)',
       'display:flex',
       'align-items:center',
       'justify-content:center',
-      'min-width:122px',
-      'padding:8px 12px',
+      'min-width:166px',
+      'padding:11px 18px',
       'border-radius:999px',
-      'border:1px solid rgba(170, 218, 255, 0.36)',
-      'background:linear-gradient(135deg, rgba(8,14,24,0.84), rgba(16,10,24,0.8))',
-      'box-shadow:0 10px 28px rgba(0,0,0,0.34)',
+      'border:1px solid rgba(170, 218, 255, 0.5)',
+      'background:linear-gradient(135deg, rgba(8,14,24,0.9), rgba(11,20,38,0.86) 56%, rgba(26,12,34,0.8))',
+      'box-shadow:0 12px 34px rgba(0,0,0,0.38), inset 0 0 0 1px rgba(255,255,255,0.08)',
       'backdrop-filter:blur(7px)',
       'z-index:132',
       'pointer-events:none',
-      'font:900 16px/1 system-ui,sans-serif',
-      'letter-spacing:1.1px',
+      'font:950 24px/1 system-ui,sans-serif',
+      'letter-spacing:1.35px',
       'color:#c8eeff',
+      'text-shadow:0 0 16px rgba(110,216,255,0.38)',
     ].join(';');
     this._matchTimerBadge.textContent = '03:00';
     this._hud.appendChild(this._matchTimerBadge);
@@ -185,8 +197,8 @@ export class HUD {
       'transform:translateX(-50%)',
       'display:none',
       'align-items:center',
-      'gap:10px',
-      'padding:8px 12px',
+      'gap:8px',
+      'padding:7px 11px',
       'border-radius:999px',
       'background:rgba(8,14,22,0.82)',
       'border:1px solid rgba(255,223,143,0.42)',
@@ -194,51 +206,32 @@ export class HUD {
       'backdrop-filter:blur(7px)',
       'z-index:132',
       'pointer-events:none',
-      'font:900 12px/1.1 system-ui,sans-serif',
+      'font:900 11px/1.1 system-ui,sans-serif',
       'letter-spacing:0.9px',
       'text-transform:uppercase',
     ].join(';');
     this._cloudDangerBadge.innerHTML = [
-      '<span data-role="tier" style="color:#ffe5a6">Caution</span>',
-      '<span data-role="gap" style="color:#8fdfff;font:800 11px/1 system-ui,sans-serif;letter-spacing:0.6px"></span>',
+      '<span data-role="icon" style="color:#ffd29d">Cloud</span>',
+      '<span data-role="gap" style="color:#8fdfff;font:850 11px/1 system-ui,sans-serif;letter-spacing:0.6px"></span>',
     ].join('');
-    this._cloudDangerTier = this._cloudDangerBadge.querySelector('[data-role="tier"]');
+    this._cloudDangerIcon = this._cloudDangerBadge.querySelector('[data-role="icon"]');
     this._cloudDangerGap = this._cloudDangerBadge.querySelector('[data-role="gap"]');
     this._hud.appendChild(this._cloudDangerBadge);
 
-    this._pushTrajectoryOverlay = document.createElement('div');
-    this._pushTrajectoryOverlay.style.cssText = [
+    this._knockbackTrailOverlay = document.createElementNS(SVG_NS, 'svg');
+    this._knockbackTrailOverlay.setAttribute('viewBox', `0 0 ${window.innerWidth} ${window.innerHeight}`);
+    this._knockbackTrailOverlay.setAttribute('preserveAspectRatio', 'none');
+    this._knockbackTrailOverlay.style.cssText = [
       'position:fixed',
       'inset:0',
+      'width:100vw',
+      'height:100vh',
       'pointer-events:none',
       'z-index:133',
-      'display:none',
+      'display:block',
     ].join(';');
-
-    this._pushTrajectoryLine = document.createElement('div');
-    this._pushTrajectoryLine.style.cssText = [
-      'position:absolute',
-      'height:4px',
-      'border-radius:999px',
-      'transform-origin:left center',
-      'box-shadow:0 0 12px rgba(126,235,255,0.6)',
-      'background:linear-gradient(90deg, rgba(114,226,255,0.25), rgba(114,226,255,0.95))',
-    ].join(';');
-
-    this._pushTrajectoryTip = document.createElement('div');
-    this._pushTrajectoryTip.style.cssText = [
-      'position:absolute',
-      'width:12px',
-      'height:12px',
-      'border-radius:999px',
-      'transform:translate(-50%,-50%)',
-      'background:#8de7ff',
-      'border:1px solid rgba(255,255,255,0.65)',
-      'box-shadow:0 0 16px rgba(126,235,255,0.75)',
-    ].join(';');
-
-    this._pushTrajectoryOverlay.append(this._pushTrajectoryLine, this._pushTrajectoryTip);
-    this._hud.appendChild(this._pushTrajectoryOverlay);
+    this._knockbackTrailPaths = new Map();
+    this._hud.appendChild(this._knockbackTrailOverlay);
   }
 
   _createAnnouncementLayer() {
@@ -280,25 +273,50 @@ export class HUD {
       'right:22px',
       'display:flex',
       'flex-direction:column',
-      'align-items:center',
-      'gap:8px',
-      'padding:12px 10px',
-      'border-radius:18px',
+      'align-items:stretch',
+      'justify-content:center',
+      'gap:10px',
+      'padding:12px 14px',
+      'border-radius:20px',
       'background:rgba(10,14,24,0.66)',
       'border:1px solid rgba(255,214,96,0.24)',
       'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
       'backdrop-filter:blur(8px)',
       'z-index:131',
       'pointer-events:none',
+      `min-height:${this._getRoundPanelTargetHeight(total)}px`,
+      'width:360px',
+      'box-sizing:border-box',
     ].join(';');
 
+    const header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px';
+
     const label = document.createElement('div');
-    label.textContent = 'Round Coins';
-    label.style.cssText = 'color:#ffe9a8;font:900 11px/1 system-ui,sans-serif;letter-spacing:1.2px;text-transform:uppercase;margin-bottom:4px';
-    this._roundProgress.appendChild(label);
+    label.textContent = 'Round Attempts';
+    label.style.cssText = 'color:#ffe9a8;font:900 11px/1 system-ui,sans-serif;letter-spacing:1.15px;text-transform:uppercase;white-space:nowrap';
+    header.appendChild(label);
+
+    this._totalAttemptsBadge = document.createElement('div');
+    this._totalAttemptsBadge.style.cssText = [
+      'padding:4px 10px',
+      'border-radius:999px',
+      'border:1px solid rgba(255,225,140,0.35)',
+      'background:rgba(16,18,26,0.7)',
+      'color:#ffe9b0',
+      'font:800 10px/1.1 system-ui,sans-serif',
+      'letter-spacing:0.75px',
+      'text-transform:uppercase',
+      'white-space:nowrap',
+    ].join(';');
+    this._totalAttemptsBadge.textContent = 'Total: 0';
+    header.appendChild(this._totalAttemptsBadge);
+    this._roundProgress.appendChild(header);
 
     this._progressSlots = [];
     this._progressCounts = [];
+    this._roundSlotsRow = document.createElement('div');
+    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;gap:7px';
     for (let index = 0; index < total; index++) {
       const slot = document.createElement('div');
       slot.style.cssText = [
@@ -316,7 +334,7 @@ export class HUD {
       const countBadge = document.createElement('span');
       countBadge.style.cssText = [
         'position:absolute',
-        'right:-7px',
+        'right:-6px',
         'bottom:-5px',
         'min-width:16px',
         'height:16px',
@@ -332,10 +350,12 @@ export class HUD {
         'box-shadow:0 0 14px rgba(255,214,84,0.24)',
       ].join(';');
       slot.appendChild(countBadge);
-      this._roundProgress.appendChild(slot);
+      this._roundSlotsRow.appendChild(slot);
       this._progressSlots.push(slot);
       this._progressCounts.push(countBadge);
     }
+
+    this._roundProgress.appendChild(this._roundSlotsRow);
 
     document.body.appendChild(this._roundProgress);
     this._syncCloudCounterHeight(total);
@@ -359,9 +379,11 @@ export class HUD {
   updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
     if (!this._progressSlots?.length) return;
     this._syncCloudCounterHeight(total);
+    let totalAttempts = 0;
     for (let index = 0; index < this._progressSlots.length; index++) {
       const active = index < completed && index < total;
       const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
+      totalAttempts += count;
       const current = index === Math.min(completed, total - 1);
       this._progressSlots[index].style.opacity = active ? '1' : '0.55';
       this._progressSlots[index].style.transform = active ? 'scale(1)' : 'scale(0.92)';
@@ -382,6 +404,9 @@ export class HUD {
         badge.style.borderColor = current && !active ? 'rgba(255,194,112,0.62)' : 'rgba(255,231,140,0.38)';
         badge.style.color = current && !active ? '#ffd796' : '#ffe8a1';
       }
+    }
+    if (this._totalAttemptsBadge) {
+      this._totalAttemptsBadge.textContent = `Total: ${totalAttempts}`;
     }
   }
 
@@ -404,7 +429,7 @@ export class HUD {
   }
 
   updateCloudDanger(level = 'SAFE', urgency = 0, gap = Infinity) {
-    if (!this._cloudDangerBadge || !this._cloudDangerTier || !this._cloudDangerGap) return;
+    if (!this._cloudDangerBadge || !this._cloudDangerIcon || !this._cloudDangerGap) return;
     if (level === 'SAFE' || !Number.isFinite(gap)) {
       this._cloudDangerBadge.style.display = 'none';
       return;
@@ -417,9 +442,8 @@ export class HUD {
     };
     const style = palette[level] ?? palette.CAUTION;
 
-    this._cloudDangerTier.textContent = level;
-    this._cloudDangerTier.style.color = style.color;
-    this._cloudDangerGap.textContent = `${Math.max(0, gap).toFixed(1)}m from cloud`;
+    this._cloudDangerIcon.style.color = style.color;
+    this._cloudDangerGap.textContent = `${Math.max(0, gap).toFixed(1)} m`;
     this._cloudDangerBadge.style.display = 'flex';
     this._cloudDangerBadge.style.borderColor = style.border;
     this._cloudDangerBadge.style.boxShadow = `0 8px 26px rgba(0,0,0,0.34), 0 0 20px ${style.glow}`;
@@ -462,50 +486,124 @@ export class HUD {
   }
 
   showPushTrajectory(startWorld, endWorld, camera, { danger = false } = {}) {
-    if (!this._pushTrajectoryOverlay || !camera) return;
-    const from = this._worldToScreen(startWorld, camera);
-    const to = this._worldToScreen(endWorld, camera);
-    if (!from || !to) {
-      this.hidePushTrajectory();
-      return;
-    }
-
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const len = Math.hypot(dx, dy);
-    if (len < 16) {
-      this.hidePushTrajectory();
-      return;
-    }
-
-    const angle = Math.atan2(dy, dx) * (180 / Math.PI);
-    const lead = danger
-      ? 'rgba(255,176,120,0.3)'
-      : 'rgba(124,237,255,0.24)';
-    const tail = danger
-      ? 'rgba(255,92,112,0.96)'
-      : 'rgba(124,237,255,0.96)';
-    const glow = danger
-      ? 'rgba(255,88,123,0.72)'
-      : 'rgba(124,237,255,0.72)';
-
-    this._pushTrajectoryOverlay.style.display = 'block';
-    this._pushTrajectoryLine.style.left = `${from.x}px`;
-    this._pushTrajectoryLine.style.top = `${from.y}px`;
-    this._pushTrajectoryLine.style.width = `${len}px`;
-    this._pushTrajectoryLine.style.background = `linear-gradient(90deg, ${lead}, ${tail})`;
-    this._pushTrajectoryLine.style.boxShadow = `0 0 12px ${glow}`;
-    this._pushTrajectoryLine.style.transform = `translateY(-50%) rotate(${angle}deg)`;
-
-    this._pushTrajectoryTip.style.left = `${to.x}px`;
-    this._pushTrajectoryTip.style.top = `${to.y}px`;
-    this._pushTrajectoryTip.style.background = danger ? '#ff6b85' : '#8de7ff';
-    this._pushTrajectoryTip.style.boxShadow = `0 0 16px ${glow}`;
+    this.hidePushTrajectory();
   }
 
   hidePushTrajectory() {
-    if (!this._pushTrajectoryOverlay) return;
-    this._pushTrajectoryOverlay.style.display = 'none';
+    // Legacy push vector visualization intentionally disabled.
+  }
+
+  _syncKnockbackTrailViewport() {
+    if (!this._knockbackTrailOverlay) return;
+    const width = Math.max(1, window.innerWidth || 1);
+    const height = Math.max(1, window.innerHeight || 1);
+    this._knockbackTrailOverlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  }
+
+  _ensureKnockbackTrailPath(entityId) {
+    if (!this._knockbackTrailOverlay) return null;
+    const key = String(entityId);
+    let bundle = this._knockbackTrailPaths.get(key);
+    if (!bundle) {
+      const root = document.createElementNS(SVG_NS, 'g');
+      const haze = document.createElementNS(SVG_NS, 'path');
+      const smoke = document.createElementNS(SVG_NS, 'path');
+      const core = document.createElementNS(SVG_NS, 'path');
+      for (const node of [haze, smoke, core]) {
+        node.setAttribute('fill', 'none');
+        node.setAttribute('stroke-linecap', 'round');
+        node.setAttribute('stroke-linejoin', 'round');
+      }
+      root.append(haze, smoke, core);
+      this._knockbackTrailOverlay.appendChild(root);
+      bundle = { root, haze, smoke, core };
+      this._knockbackTrailPaths.set(key, bundle);
+    }
+    return bundle;
+  }
+
+  _projectTrailPoints(pointsWorld = [], camera) {
+    if (!Array.isArray(pointsWorld) || pointsWorld.length === 0) return [];
+    const points = [];
+    for (const worldPoint of pointsWorld) {
+      const projected = this._worldToScreen(worldPoint, camera);
+      if (!projected) continue;
+      points.push(projected);
+    }
+    return points;
+  }
+
+  _buildSmoothTrailPath(points = []) {
+    if (!Array.isArray(points) || points.length < 2) return '';
+    if (points.length === 2) {
+      return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)} L ${points[1].x.toFixed(1)} ${points[1].y.toFixed(1)}`;
+    }
+
+    let path = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    for (let i = 1; i < points.length - 1; i++) {
+      const midX = (points[i].x + points[i + 1].x) * 0.5;
+      const midY = (points[i].y + points[i + 1].y) * 0.5;
+      path += ` Q ${points[i].x.toFixed(1)} ${points[i].y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
+    }
+    const lastControl = points[points.length - 2];
+    const last = points[points.length - 1];
+    path += ` Q ${lastControl.x.toFixed(1)} ${lastControl.y.toFixed(1)} ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+    return path;
+  }
+
+  upsertKnockbackTrail(entityId, pointsWorld = [], camera, options = {}) {
+    if (!this._knockbackTrailOverlay || !camera) return;
+    this._syncKnockbackTrailViewport();
+    const projected = this._projectTrailPoints(pointsWorld, camera);
+    if (projected.length < 2) {
+      this.clearKnockbackTrail(entityId);
+      return;
+    }
+    const bundle = this._ensureKnockbackTrailPath(entityId);
+    if (!bundle) return;
+
+    const color = options.color ?? '#f4f6ff';
+    const glow = options.glow ?? 'rgba(244,246,255,0.52)';
+    const strokeWidth = Number.isFinite(options.width) ? options.width : 7.0;
+    const d = this._buildSmoothTrailPath(projected);
+    const opacity = `${THREE.MathUtils.clamp(options.opacity ?? 0.94, 0.05, 1)}`;
+
+    bundle.haze.setAttribute('d', d);
+    bundle.haze.setAttribute('stroke', 'rgba(255,255,255,0.2)');
+    bundle.haze.setAttribute('stroke-width', `${strokeWidth * 3.2}`);
+    bundle.haze.style.filter = 'blur(18px)';
+    bundle.haze.style.opacity = `${Math.max(0.09, Number(opacity) * 0.6)}`;
+
+    bundle.smoke.setAttribute('d', d);
+    bundle.smoke.setAttribute('stroke', 'rgba(245,246,255,0.62)');
+    bundle.smoke.setAttribute('stroke-width', `${strokeWidth * 2.2}`);
+    bundle.smoke.style.filter = `drop-shadow(0 0 12px ${glow}) blur(4px)`;
+    bundle.smoke.style.opacity = `${Math.max(0.16, Number(opacity) * 0.86)}`;
+
+    bundle.core.setAttribute('d', d);
+    bundle.core.setAttribute('stroke', color);
+    bundle.core.setAttribute('stroke-width', `${strokeWidth}`);
+    bundle.core.style.filter = `drop-shadow(0 0 14px ${glow})`;
+    bundle.core.style.opacity = opacity;
+
+    bundle.root.style.mixBlendMode = 'screen';
+  }
+
+  clearKnockbackTrail(entityId) {
+    if (!this._knockbackTrailPaths) return;
+    const key = String(entityId);
+    const bundle = this._knockbackTrailPaths.get(key);
+    if (!bundle) return;
+    bundle.root.remove();
+    this._knockbackTrailPaths.delete(key);
+  }
+
+  clearKnockbackTrails() {
+    if (!this._knockbackTrailPaths) return;
+    for (const path of this._knockbackTrailPaths.values()) {
+      path.remove();
+    }
+    this._knockbackTrailPaths.clear();
   }
 
   showDamageNumber(worldPos, amount, type, camera) {
@@ -691,7 +789,7 @@ export class HUD {
       'pointer-events:none',
       'transition:transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
     ].join(';');
-    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 34px/1 system-ui,sans-serif">$</div>';
+    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">TRY</div>';
     document.body.appendChild(coin);
 
     requestAnimationFrame(() => {
@@ -786,13 +884,13 @@ export class HUD {
   hide() {
     this._hud.style.opacity = '0';
     this.hideCloudDanger();
-    this.hidePushTrajectory();
+    this.clearKnockbackTrails();
   }
   show() { this._hud.style.opacity = '1'; }
 
   _worldToScreen(worldPos, camera) {
     if (!camera) return null;
-    const v = worldPos.clone().project(camera);
+    const v = this._tmpProjectedPoint.copy(worldPos).project(camera);
     if (v.z > 1) return null; // behind camera
     return {
       x: (v.x * 0.5 + 0.5) * window.innerWidth,
