@@ -13,6 +13,7 @@ export class HUD {
     this._tmpPopupWorldPos = new THREE.Vector3();
     this._createCloudCounter();
     this._createPointerLockHint();
+    this._createThreatGuidanceLayer();
     this._createAnnouncementLayer();
     this._createRoundProgress();
   }
@@ -148,6 +149,96 @@ export class HUD {
     ].join(';');
     this._pointerLockHint.textContent = 'Click to continue flying';
     this._hud.appendChild(this._pointerLockHint);
+  }
+
+  _createThreatGuidanceLayer() {
+    this._matchTimerBadge = document.createElement('div');
+    this._matchTimerBadge.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'top:26px',
+      'transform:translateX(-50%)',
+      'display:flex',
+      'align-items:center',
+      'justify-content:center',
+      'min-width:122px',
+      'padding:8px 12px',
+      'border-radius:999px',
+      'border:1px solid rgba(170, 218, 255, 0.36)',
+      'background:linear-gradient(135deg, rgba(8,14,24,0.84), rgba(16,10,24,0.8))',
+      'box-shadow:0 10px 28px rgba(0,0,0,0.34)',
+      'backdrop-filter:blur(7px)',
+      'z-index:132',
+      'pointer-events:none',
+      'font:900 16px/1 system-ui,sans-serif',
+      'letter-spacing:1.1px',
+      'color:#c8eeff',
+    ].join(';');
+    this._matchTimerBadge.textContent = '03:00';
+    this._hud.appendChild(this._matchTimerBadge);
+
+    this._cloudDangerBadge = document.createElement('div');
+    this._cloudDangerBadge.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'top:78px',
+      'transform:translateX(-50%)',
+      'display:none',
+      'align-items:center',
+      'gap:10px',
+      'padding:8px 12px',
+      'border-radius:999px',
+      'background:rgba(8,14,22,0.82)',
+      'border:1px solid rgba(255,223,143,0.42)',
+      'box-shadow:0 8px 26px rgba(0,0,0,0.34)',
+      'backdrop-filter:blur(7px)',
+      'z-index:132',
+      'pointer-events:none',
+      'font:900 12px/1.1 system-ui,sans-serif',
+      'letter-spacing:0.9px',
+      'text-transform:uppercase',
+    ].join(';');
+    this._cloudDangerBadge.innerHTML = [
+      '<span data-role="tier" style="color:#ffe5a6">Caution</span>',
+      '<span data-role="gap" style="color:#8fdfff;font:800 11px/1 system-ui,sans-serif;letter-spacing:0.6px"></span>',
+    ].join('');
+    this._cloudDangerTier = this._cloudDangerBadge.querySelector('[data-role="tier"]');
+    this._cloudDangerGap = this._cloudDangerBadge.querySelector('[data-role="gap"]');
+    this._hud.appendChild(this._cloudDangerBadge);
+
+    this._pushTrajectoryOverlay = document.createElement('div');
+    this._pushTrajectoryOverlay.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'pointer-events:none',
+      'z-index:133',
+      'display:none',
+    ].join(';');
+
+    this._pushTrajectoryLine = document.createElement('div');
+    this._pushTrajectoryLine.style.cssText = [
+      'position:absolute',
+      'height:4px',
+      'border-radius:999px',
+      'transform-origin:left center',
+      'box-shadow:0 0 12px rgba(126,235,255,0.6)',
+      'background:linear-gradient(90deg, rgba(114,226,255,0.25), rgba(114,226,255,0.95))',
+    ].join(';');
+
+    this._pushTrajectoryTip = document.createElement('div');
+    this._pushTrajectoryTip.style.cssText = [
+      'position:absolute',
+      'width:12px',
+      'height:12px',
+      'border-radius:999px',
+      'transform:translate(-50%,-50%)',
+      'background:#8de7ff',
+      'border:1px solid rgba(255,255,255,0.65)',
+      'box-shadow:0 0 16px rgba(126,235,255,0.75)',
+    ].join(';');
+
+    this._pushTrajectoryOverlay.append(this._pushTrajectoryLine, this._pushTrajectoryTip);
+    this._hud.appendChild(this._pushTrajectoryOverlay);
   }
 
   _createAnnouncementLayer() {
@@ -312,6 +403,111 @@ export class HUD {
     this._updateDamageNumbers(camera);
   }
 
+  updateCloudDanger(level = 'SAFE', urgency = 0, gap = Infinity) {
+    if (!this._cloudDangerBadge || !this._cloudDangerTier || !this._cloudDangerGap) return;
+    if (level === 'SAFE' || !Number.isFinite(gap)) {
+      this._cloudDangerBadge.style.display = 'none';
+      return;
+    }
+
+    const palette = {
+      CAUTION: { color: '#ffe39d', border: 'rgba(255,218,130,0.62)', glow: 'rgba(255,198,102,0.45)' },
+      DANGER: { color: '#ffb272', border: 'rgba(255,153,93,0.68)', glow: 'rgba(255,126,92,0.5)' },
+      CRITICAL: { color: '#ff7a90', border: 'rgba(255,112,143,0.76)', glow: 'rgba(255,94,128,0.56)' },
+    };
+    const style = palette[level] ?? palette.CAUTION;
+
+    this._cloudDangerTier.textContent = level;
+    this._cloudDangerTier.style.color = style.color;
+    this._cloudDangerGap.textContent = `${Math.max(0, gap).toFixed(1)}m from cloud`;
+    this._cloudDangerBadge.style.display = 'flex';
+    this._cloudDangerBadge.style.borderColor = style.border;
+    this._cloudDangerBadge.style.boxShadow = `0 8px 26px rgba(0,0,0,0.34), 0 0 20px ${style.glow}`;
+    this._cloudDangerBadge.style.opacity = `${Math.min(1, 0.56 + urgency * 0.5)}`;
+  }
+
+  updateMatchTimer(remainingSec = 0, totalSec = 180, overtime = false) {
+    if (!this._matchTimerBadge) return;
+    const safeRemaining = Math.max(0, remainingSec);
+    const minutes = Math.floor(safeRemaining / 60).toString().padStart(2, '0');
+    const seconds = Math.floor(safeRemaining % 60).toString().padStart(2, '0');
+    this._matchTimerBadge.textContent = `${minutes}:${seconds}`;
+
+    if (overtime) {
+      this._matchTimerBadge.style.color = '#ff889d';
+      this._matchTimerBadge.style.borderColor = 'rgba(255,120,152,0.6)';
+      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 22px rgba(255,110,152,0.45)';
+      return;
+    }
+
+    const ratio = totalSec > 0 ? safeRemaining / totalSec : 0;
+    if (ratio <= 0.2) {
+      this._matchTimerBadge.style.color = '#ffb076';
+      this._matchTimerBadge.style.borderColor = 'rgba(255,155,104,0.62)';
+      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 20px rgba(255,145,98,0.36)';
+    } else if (ratio <= 0.45) {
+      this._matchTimerBadge.style.color = '#ffe39f';
+      this._matchTimerBadge.style.borderColor = 'rgba(255,216,134,0.58)';
+      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 16px rgba(255,211,120,0.28)';
+    } else {
+      this._matchTimerBadge.style.color = '#c8eeff';
+      this._matchTimerBadge.style.borderColor = 'rgba(170,218,255,0.36)';
+      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34)';
+    }
+  }
+
+  hideCloudDanger() {
+    if (!this._cloudDangerBadge) return;
+    this._cloudDangerBadge.style.display = 'none';
+  }
+
+  showPushTrajectory(startWorld, endWorld, camera, { danger = false } = {}) {
+    if (!this._pushTrajectoryOverlay || !camera) return;
+    const from = this._worldToScreen(startWorld, camera);
+    const to = this._worldToScreen(endWorld, camera);
+    if (!from || !to) {
+      this.hidePushTrajectory();
+      return;
+    }
+
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 16) {
+      this.hidePushTrajectory();
+      return;
+    }
+
+    const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+    const lead = danger
+      ? 'rgba(255,176,120,0.3)'
+      : 'rgba(124,237,255,0.24)';
+    const tail = danger
+      ? 'rgba(255,92,112,0.96)'
+      : 'rgba(124,237,255,0.96)';
+    const glow = danger
+      ? 'rgba(255,88,123,0.72)'
+      : 'rgba(124,237,255,0.72)';
+
+    this._pushTrajectoryOverlay.style.display = 'block';
+    this._pushTrajectoryLine.style.left = `${from.x}px`;
+    this._pushTrajectoryLine.style.top = `${from.y}px`;
+    this._pushTrajectoryLine.style.width = `${len}px`;
+    this._pushTrajectoryLine.style.background = `linear-gradient(90deg, ${lead}, ${tail})`;
+    this._pushTrajectoryLine.style.boxShadow = `0 0 12px ${glow}`;
+    this._pushTrajectoryLine.style.transform = `translateY(-50%) rotate(${angle}deg)`;
+
+    this._pushTrajectoryTip.style.left = `${to.x}px`;
+    this._pushTrajectoryTip.style.top = `${to.y}px`;
+    this._pushTrajectoryTip.style.background = danger ? '#ff6b85' : '#8de7ff';
+    this._pushTrajectoryTip.style.boxShadow = `0 0 16px ${glow}`;
+  }
+
+  hidePushTrajectory() {
+    if (!this._pushTrajectoryOverlay) return;
+    this._pushTrajectoryOverlay.style.display = 'none';
+  }
+
   showDamageNumber(worldPos, amount, type, camera) {
     const screenPos = this._worldToScreen(worldPos, camera);
     if (!screenPos) return;
@@ -339,8 +535,15 @@ export class HUD {
   showKillFeed(killerName, victimName) {
     const el = document.createElement('div');
     el.className = 'kill-entry';
-    el.innerHTML = `<span style="color:#ff8888">${this._esc(killerName)}</span> → <span style="color:#aaaaaa">${this._esc(victimName)}</span>`;
+    el.innerHTML = [
+      `<span class="kill-killer">${this._esc(killerName)}</span>`,
+      '<span class="kill-arrow">-></span>',
+      `<span class="kill-victim">${this._esc(victimName)}</span>`,
+    ].join(' ');
     this._killFeed.appendChild(el);
+    requestAnimationFrame(() => {
+      el.classList.add('active');
+    });
     setTimeout(() => el.remove(), 3500);
     // trim kill feed
     while (this._killFeed.children.length > 5) {
@@ -580,7 +783,11 @@ export class HUD {
     return d.innerHTML;
   }
 
-  hide() { this._hud.style.opacity = '0'; }
+  hide() {
+    this._hud.style.opacity = '0';
+    this.hideCloudDanger();
+    this.hidePushTrajectory();
+  }
   show() { this._hud.style.opacity = '1'; }
 
   _worldToScreen(worldPos, camera) {

@@ -10,7 +10,9 @@ export class Audio {
     this._ctx = null;
     this._master = null;
     this._initialized = false;
-    this._buffers = {};
+    this._proceduralBuffers = {};
+    this._assetBuffers = {};
+    this._assetManifestPromise = null;
     this._loops = {};
   }
 
@@ -24,6 +26,7 @@ export class Audio {
     this._master.connect(this._ctx.destination);
     this._generateAllSounds();
     this._initialized = true;
+    this._assetManifestPromise = this.loadAssetManifest().catch(() => null);
   }
 
   resume() {
@@ -37,26 +40,87 @@ export class Audio {
   }
 
   _generateAllSounds() {
-    this._buffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
-    this._buffers.charge = this._makeSineSweep(0.3, 220, 880);
-    this._buffers.shoot = this._makeShoot();
-    this._buffers.explosion = this._makeExplosion();
-    this._buffers.hit = this._makeImpact(0.1, 800);
-    this._buffers.damage = this._makeImpact(0.15, 300);
-    this._buffers.pain = this._makePain();
-    this._buffers.water = this._makeSizzle();
-    this._buffers.nectar = this._makeChime();
-    this._buffers.stall = this._makeStallBeep();
-    this._buffers.kill = this._makeKillFanfare();
-    this._buffers.music = this._makeMusic();
-    this._buffers.cloudBeep = this._makeCloudBeep();
-    this._buffers.capture = this._makeCaptureSound();
+    this._proceduralBuffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
+    this._proceduralBuffers.charge = this._makeSineSweep(0.3, 220, 880);
+    this._proceduralBuffers.shoot = this._makeShoot();
+    this._proceduralBuffers.explosion = this._makeExplosion();
+    this._proceduralBuffers.hit = this._makeImpact(0.1, 800);
+    this._proceduralBuffers.damage = this._makeImpact(0.15, 300);
+    this._proceduralBuffers.pain = this._makePain();
+    this._proceduralBuffers.water = this._makeSizzle();
+    this._proceduralBuffers.nectar = this._makeChime();
+    this._proceduralBuffers.stall = this._makeStallBeep();
+    this._proceduralBuffers.kill = this._makeKillFanfare();
+    this._proceduralBuffers.music = this._makeMusic();
+    this._proceduralBuffers.cloudBeep = this._makeCloudBeep();
+    this._proceduralBuffers.capture = this._makeCaptureSound();
+  }
+
+  _resolveBuffer(id) {
+    return this._assetBuffers[id] ?? this._proceduralBuffers[id] ?? null;
+  }
+
+  async loadAssetManifest(manifestUrl = '/audio/manifest.json') {
+    if (!this._ctx || typeof fetch !== 'function') return { loaded: 0, failed: 0 };
+
+    let response;
+    try {
+      response = await fetch(manifestUrl, { cache: 'no-store' });
+    } catch {
+      return { loaded: 0, failed: 0 };
+    }
+    if (!response?.ok) return { loaded: 0, failed: 0 };
+
+    let manifest;
+    try {
+      manifest = await response.json();
+    } catch {
+      return { loaded: 0, failed: 0 };
+    }
+
+    const sounds = manifest?.sounds ?? manifest ?? {};
+    const entries = Object.entries(sounds).filter(([, url]) => typeof url === 'string' && url.length > 0);
+    if (entries.length === 0) return { loaded: 0, failed: 0 };
+
+    let loaded = 0;
+    let failed = 0;
+    for (const [id, url] of entries) {
+      try {
+        const buffer = await this._decodeAssetBuffer(url);
+        if (buffer) {
+          this._assetBuffers[id] = buffer;
+          loaded++;
+        } else {
+          failed++;
+        }
+      } catch {
+        failed++;
+      }
+    }
+
+    return { loaded, failed };
+  }
+
+  async _decodeAssetBuffer(url) {
+    if (!this._ctx || typeof fetch !== 'function') return null;
+    const response = await fetch(url, { cache: 'force-cache' });
+    if (!response.ok) return null;
+    const binary = await response.arrayBuffer();
+    if (typeof this._ctx.decodeAudioData !== 'function') return null;
+
+    if (this._ctx.decodeAudioData.length >= 2) {
+      return new Promise((resolve, reject) => {
+        this._ctx.decodeAudioData(binary, resolve, reject);
+      });
+    }
+    return this._ctx.decodeAudioData(binary);
   }
 
   play(id, volume = 1) {
-    if (!this.isReady || !this._buffers[id]) return;
+    const buffer = this._resolveBuffer(id);
+    if (!this.isReady || !buffer) return;
     const src = this._ctx.createBufferSource();
-    src.buffer = this._buffers[id];
+    src.buffer = buffer;
     const gain = this._ctx.createGain();
     gain.gain.value = volume;
     src.connect(gain).connect(this._master);
@@ -77,10 +141,11 @@ export class Audio {
   }
 
   playLoop(id, volume = 0.3) {
-    if (!this.isReady || !this._buffers[id]) return;
+    const buffer = this._resolveBuffer(id);
+    if (!this.isReady || !buffer) return;
     if (this._loops[id]) return;
     const src = this._ctx.createBufferSource();
-    src.buffer = this._buffers[id];
+    src.buffer = buffer;
     src.loop = true;
     const gain = this._ctx.createGain();
     gain.gain.value = volume;

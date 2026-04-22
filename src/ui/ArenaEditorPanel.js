@@ -5,6 +5,7 @@ import {
   normalizeArenaConfig,
   saveArenaConfigToStorage,
 } from '../core/ArenaConfig.js';
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
 export class ArenaEditorPanel {
   constructor(initialConfig, handlers = {}) {
@@ -12,25 +13,14 @@ export class ArenaEditorPanel {
     this._handlers = handlers;
     this._isOpen = false;
 
+    ensureInternalUiTheme();
     this._root = document.createElement('div');
-    this._root.style.cssText = [
-      'position:fixed',
-      'top:20px',
-      'left:20px',
-      'width:min(420px,calc(100vw - 32px))',
-      'max-height:calc(100vh - 40px)',
-      'overflow:auto',
-      'padding:16px',
-      'border:1px solid rgba(187,227,255,0.24)',
-      'border-radius:18px',
-      'background:rgba(6,10,18,0.95)',
-      'box-shadow:0 22px 64px rgba(0,0,0,0.46)',
-      'color:#e6f3ff',
-      'font:13px/1.45 system-ui,sans-serif',
-      'z-index:10023',
-      'display:none',
-      'pointer-events:auto',
-    ].join(';');
+    this._root.className = 'fa-ui-floating-panel fa-ui-floating-panel--left';
+    this._root.style.width = 'min(420px,calc(100vw - 32px))';
+    this._root.style.maxHeight = 'calc(100vh - 40px)';
+    this._root.style.overflow = 'auto';
+    this._root.style.display = 'none';
+    this._root.style.zIndex = '10023';
     document.body.appendChild(this._root);
 
     this._render();
@@ -49,9 +39,9 @@ export class ArenaEditorPanel {
 
   _render() {
     this._root.innerHTML = [
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">',
-      '<div><div style="font-size:17px;font-weight:800">Arena Editor</div><div style="margin-top:2px;color:#9eb5c8;font-size:12px">F10 toggles. Only geometry and wall or ceiling materials are editable.</div></div>',
-      '<button data-action="close" style="border:0;border-radius:10px;background:#173047;color:#d9eeff;padding:8px 10px;cursor:pointer">Close</button>',
+      '<div class="fa-ui-panel-head">',
+      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Only geometry and wall or ceiling materials are editable.</div></div>',
+      '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._selectMarkup('shape', 'Arena shape', ARENA_SHAPES),
       this._rangeMarkup('width', 'Width', 12, 220, 0.5),
@@ -60,10 +50,10 @@ export class ArenaEditorPanel {
       this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', 2, 120, 0.5),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px">',
-      '<button data-action="reset" style="border:0;border-radius:10px;background:#362121;color:#ffd6cf;padding:9px 10px;cursor:pointer">Reset</button>',
+      '<div class="fa-ui-panel-row">',
+      '<button data-action="reset" class="fa-ui-action fa-ui-action--danger" style="width:auto;margin:0;padding:8px 14px;font-size:13px">Reset</button>',
       '</div>',
-      '<div data-role="status" style="margin-top:10px;color:#8fc7a0;font-size:12px">Ready</div>',
+      '<div data-role="status" class="fa-ui-status">Ready</div>',
     ].join('');
 
     this._statusEl = this._root.querySelector('[data-role="status"]');
@@ -82,18 +72,18 @@ export class ArenaEditorPanel {
 
   _selectMarkup(key, label, options) {
     return [
-      '<label style="display:block;margin-top:10px">',
-      `<div style="margin-bottom:6px">${label}</div>`,
-      `<select data-key="${key}" style="width:100%;border-radius:10px;border:1px solid rgba(170,210,240,0.2);background:#101b28;color:#e6f3ff;padding:9px">${options.map((option) => `<option value="${option}">${option}</option>`).join('')}</select>`,
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row" style="justify-content:flex-start">${label}</div>`,
+      `<select data-key="${key}" class="fa-ui-select">${options.map((option) => `<option value="${option}">${option}</option>`).join('')}</select>`,
       '</label>',
     ].join('');
   }
 
   _rangeMarkup(key, label, min, max, step) {
     return [
-      '<label style="display:block;margin-top:10px">',
-      `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px"><span>${label}</span><span data-out="${key}" style="color:#8fe1ff;font-variant-numeric:tabular-nums"></span></div>`,
-      `<input data-key="${key}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%;accent-color:#7de0ff;cursor:pointer" />`,
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row"><span>${label}</span><span data-out="${key}" class="fa-ui-control-value"></span></div>`,
+      `<input data-key="${key}" class="fa-ui-range" type="range" min="${min}" max="${max}" step="${step}" />`,
       '</label>',
     ].join('');
   }

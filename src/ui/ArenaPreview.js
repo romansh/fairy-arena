@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
 const _raycaster = new THREE.Raycaster();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -22,41 +23,18 @@ export class ArenaPreview {
     this._lastPointer = null;
     this._selectedObjectId = null;
 
+    ensureInternalUiTheme();
     this._root = document.createElement('div');
     this._root.tabIndex = 0;
-    this._root.style.cssText = [
-      'position:fixed',
-      'left:20px',
-      'bottom:20px',
-      'width:min(420px,calc(100vw - 40px))',
-      'height:min(260px,34vh)',
-      'display:none',
-      'border:1px solid rgba(181,224,255,0.28)',
-      'border-radius:18px',
-      'overflow:hidden',
-      'background:rgba(4,8,14,0.94)',
-      'box-shadow:0 24px 60px rgba(0,0,0,0.46)',
-      'z-index:10024',
-      'pointer-events:auto',
-    ].join(';');
+    this._root.className = 'fa-ui-preview-panel';
+    this._root.style.display = 'none';
 
     this._canvas = document.createElement('canvas');
     this._canvas.style.cssText = 'width:100%;height:100%;display:block;cursor:grab';
     this._root.appendChild(this._canvas);
 
     this._label = document.createElement('div');
-    this._label.style.cssText = [
-      'position:absolute',
-      'left:12px',
-      'top:10px',
-      'padding:6px 9px',
-      'border-radius:999px',
-      'background:rgba(8,16,24,0.8)',
-      'color:#d9efff',
-      'font:12px/1.2 system-ui,sans-serif',
-      'letter-spacing:0.2px',
-      'pointer-events:none',
-    ].join(';');
+    this._label.className = 'fa-ui-preview-label';
     this._label.textContent = 'Preview spectator: drag to look, WASD plus Space/Ctrl to fly';
     this._root.appendChild(this._label);
 

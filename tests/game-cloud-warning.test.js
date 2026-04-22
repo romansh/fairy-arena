@@ -7,6 +7,7 @@ function createGameWarningHarness() {
   const game = Object.create(Game.prototype);
   game._cloudBeepCooldown = 0;
   game.audio = { play: vi.fn() };
+  game.hud = { updateCloudDanger: vi.fn(), hideCloudDanger: vi.fn() };
   game.cloud = {
     isActive() { return true; },
     getDangerNodes() {
@@ -60,13 +61,26 @@ describe('Game cloud warning', () => {
     expect(game.audio.play).not.toHaveBeenCalled();
   });
 
-  it('does not warn from half the arena away when only the head is nearby-ish', () => {
+  it('shows a caution warning when the head enters long-range danger radius', () => {
     const game = createGameWarningHarness();
     game.player.position.set(7.5, 0, 0);
 
     game._updateCloudWarning(1 / 60);
 
-    expect(game.audio.play).not.toHaveBeenCalled();
+    expect(game.audio.play).toHaveBeenCalledTimes(1);
+    expect(game.hud.updateCloudDanger).toHaveBeenCalledWith('CAUTION', expect.any(Number), expect.any(Number));
+  });
+
+  it('flags critical danger when the cloud almost overlaps the player', () => {
+    const game = createGameWarningHarness();
+    game.player.position.set(3.2, 0, 0);
+
+    game._updateCloudWarning(1 / 60);
+
+    expect(game.audio.play).toHaveBeenCalledTimes(1);
+    const [, volume] = game.audio.play.mock.calls[0];
+    expect(volume).toBeGreaterThan(0.3);
+    expect(game.hud.updateCloudDanger).toHaveBeenCalledWith('CRITICAL', expect.any(Number), expect.any(Number));
   });
 
   it('plays the dedicated capture sound when the cloud catches the player', () => {
@@ -225,6 +239,57 @@ describe('Game cloud warning', () => {
       '#8b5a2b',
       'capture',
     );
+  });
+
+  it('shows red push trajectory when knockback projection intersects cloud danger', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showPushTrajectory: vi.fn(), hidePushTrajectory: vi.fn() };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(0, 3, 0),
+      velocity: new THREE.Vector3(12, 1.5, 0),
+      knockbackTimer: 1.1,
+      getCloudCaptureRadius: () => 0.5,
+    };
+    game.cloud = {
+      isActive: () => true,
+      getDangerNodes: () => [{ position: new THREE.Vector3(2.4, 3, 0), radius: 2.1 }],
+    };
+    game._distancePointToSegment = Game.prototype._distancePointToSegment;
+    game._isProjectedPathDangerous = Game.prototype._isProjectedPathDangerous;
+
+    game._updatePushTrajectoryPreview();
+
+    expect(game.hud.showPushTrajectory).toHaveBeenCalledTimes(1);
+    const [, , , options] = game.hud.showPushTrajectory.mock.calls[0];
+    expect(options).toEqual(expect.objectContaining({ danger: true }));
+  });
+
+  it('hides push trajectory when knockback has ended', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showPushTrajectory: vi.fn(), hidePushTrajectory: vi.fn() };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(0, 3, 0),
+      velocity: new THREE.Vector3(0.6, 0.2, 0),
+      knockbackTimer: 0,
+      getCloudCaptureRadius: () => 0.5,
+    };
+    game.cloud = {
+      isActive: () => true,
+      getDangerNodes: () => [{ position: new THREE.Vector3(4, 3, 0), radius: 2.1 }],
+    };
+
+    game._updatePushTrajectoryPreview();
+
+    expect(game.hud.showPushTrajectory).not.toHaveBeenCalled();
+    expect(game.hud.hidePushTrajectory).toHaveBeenCalledTimes(1);
   });
 
   it('does not warn for distant tail segments across the arena', () => {

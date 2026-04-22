@@ -1,3 +1,5 @@
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
+
 export class PauseMenu {
   constructor() {
     this._paused = false;
@@ -11,24 +13,20 @@ export class PauseMenu {
   }
 
   _build() {
+    ensureInternalUiTheme();
     const overlay = document.createElement('div');
-    overlay.style.cssText = [
-      'position:fixed', 'inset:0', 'display:none',
-      'align-items:center', 'justify-content:center',
-      'z-index:9000', 'background:rgba(6,8,16,0.55)',
-      'font-family:system-ui,sans-serif', 'text-align:center',
-      'backdrop-filter:blur(4px)',
-    ].join(';');
+    overlay.className = 'fa-ui-modal-overlay';
+    overlay.style.display = 'none';
 
     overlay.innerHTML = [
-      '<div style="padding:32px 48px;border:1px solid rgba(255,255,255,0.15);border-radius:20px;background:rgba(8,12,20,0.82);box-shadow:0 18px 60px rgba(0,0,0,0.4)">',
-      '<div style="color:#f4fbff;font-size:42px;font-weight:900;letter-spacing:3px;margin-bottom:28px">PAUSED</div>',
-      '<div id="pause-round-label" style="margin:-10px 0 18px;color:#9fdfff;font-size:15px;font-weight:800;letter-spacing:1.3px">ROUND 1</div>',
-      '<button id="pause-resume" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#44aaff,#6644ff);color:#fff;cursor:pointer;transition:transform 0.1s">RESUME</button>',
-      '<button id="pause-restart" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#ff6644,#ff4488);color:#fff;cursor:pointer;transition:transform 0.1s">RESTART</button>',
-      '<button id="pause-reset-round" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:16px;font-weight:800;border:none;border-radius:10px;background:linear-gradient(135deg,#ffb347,#ff7a59);color:#fff;cursor:pointer;transition:transform 0.1s">RESET CURRENT ROUND</button>',
-      '<button id="pause-exit" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#3bd6b0,#1578c9);color:#fff;cursor:pointer;transition:transform 0.1s">FREE-FLY SPECTATOR</button>',
-      '<button id="pause-reset-record" style="display:block;width:220px;margin:0 auto;padding:12px 0;font-size:16px;font-weight:800;border:none;border-radius:10px;background:linear-gradient(135deg,#4d5f6f,#21303d);color:#fff;cursor:pointer;transition:transform 0.1s">RESET RECORD</button>',
+      '<div class="fa-ui-modal-card">',
+      '<div class="fa-ui-modal-title">PAUSED</div>',
+      '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
+      '<button id="pause-resume" class="fa-ui-action fa-ui-action--primary">RESUME</button>',
+      '<button id="pause-restart" class="fa-ui-action fa-ui-action--danger">RESTART</button>',
+      '<button id="pause-reset-round" class="fa-ui-action fa-ui-action--amber">RESET CURRENT ROUND</button>',
+      '<button id="pause-exit" class="fa-ui-action fa-ui-action--teal">FREE-FLY SPECTATOR</button>',
+      '<button id="pause-reset-record" class="fa-ui-action fa-ui-action--slate" style="margin-bottom:0">RESET RECORD</button>',
       '</div>',
     ].join('');
 

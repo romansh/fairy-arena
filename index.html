@@ -11,9 +11,59 @@
     #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
     #hud {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-      pointer-events: none; z-index: 10; font-family: 'Segoe UI', sans-serif;
+      pointer-events: none; z-index: 10; font-family: 'Rajdhani', 'Segoe UI', sans-serif;
     }
-    #kill-feed { display: none; }
+    #kill-feed {
+      position: fixed;
+      right: 20px;
+      top: 20px;
+      width: min(360px, 42vw);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      z-index: 140;
+      pointer-events: none;
+    }
+    #kill-feed .kill-entry {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(151, 224, 255, 0.24);
+      background: linear-gradient(130deg, rgba(7, 16, 24, 0.86), rgba(18, 10, 25, 0.82));
+      color: #deeeff;
+      font: 800 13px/1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.35px;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.34);
+      opacity: 0;
+      transform: translateX(10px) scale(0.98);
+      transition: transform 120ms ease, opacity 120ms ease;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+    #kill-feed .kill-entry.active {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+    #kill-feed .kill-killer {
+      color: #ff91b5;
+      text-shadow: 0 0 10px rgba(255,124,170,0.36);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #kill-feed .kill-arrow {
+      color: rgba(186, 231, 255, 0.82);
+      font-weight: 900;
+    }
+    #kill-feed .kill-victim {
+      color: #a7c1da;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .damage-number {
       position: absolute; pointer-events: none; font-weight: 700;
       font-size: 18px; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
@@ -55,9 +105,9 @@
       background: rgba(148,255,230,0.92); border-radius: 2px;
     }
     @keyframes mousePulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
-    #click-prompt .title { color:#ffe38d; font:900 48px/1 system-ui,sans-serif; letter-spacing:1.4px; text-shadow:0 0 24px rgba(122,225,255,0.44), 0 0 48px rgba(255,130,220,0.28); }
-    #click-prompt .text { color: rgba(158,255,207,0.96); font-size: 18px; font-weight:800; letter-spacing:0.4px; }
-    #click-prompt .sub { color: rgba(142,231,255,0.82); font-size: 14px; }
+    #click-prompt .title { color:#ffe38d; font:900 48px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.4px; text-shadow:0 0 24px rgba(122,225,255,0.44), 0 0 48px rgba(255,130,220,0.28); }
+    #click-prompt .text { color: rgba(158,255,207,0.96); font:800 19px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.6px; }
+    #click-prompt .sub { color: rgba(142,231,255,0.82); font:700 14px/1.2 'Rajdhani','Segoe UI',sans-serif; }
     @keyframes promptPulse { 0%,100% { opacity: 0.76; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
     #replay-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -66,7 +116,7 @@
     }
     #replay-overlay.active { display: flex; }
     #replay-text {
-      color: #ffd991; font-size: 48px; font-weight: 900; letter-spacing: 4px;
+      color: #ffd991; font: 900 48px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing: 4px;
       text-shadow: 0 0 20px rgba(255,100,100,0.8), 0 2px 8px rgba(0,0,0,0.9);
       animation: replayPop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
     }
@@ -116,17 +166,17 @@
       text-shadow: 0 1px 4px rgba(0,0,0,0.45);
     }
     #killcam-panel .eyebrow {
-      font: 800 10px/1 system-ui,sans-serif;
+      font: 800 10px/1 'Rajdhani','Segoe UI',sans-serif;
       letter-spacing: 1.4px;
       text-transform: uppercase;
       color: rgba(150, 226, 255, 0.9);
     }
     #killcam-panel .title {
-      font: 900 20px/1 system-ui,sans-serif;
+      font: 900 20px/1 'Orbitron','Rajdhani',sans-serif;
       letter-spacing: 0.4px;
     }
     #killcam-panel .sub {
-      font: 700 12px/1.25 system-ui,sans-serif;
+      font: 700 12px/1.25 'Rajdhani','Segoe UI',sans-serif;
       color: rgba(171, 255, 228, 0.88);
     }
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }

@@ -1,23 +1,16 @@
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
+
 export class RespawnController {
   constructor() {
     this.state = 'inactive';
     this._timer = 0;
+    ensureInternalUiTheme();
     this._overlay = document.createElement('div');
-    this._overlay.style.cssText = [
-      'position:fixed',
-      'inset:0',
-      'display:flex',
-      'align-items:center',
-      'justify-content:center',
-      'pointer-events:none',
-      'z-index:120',
-      'opacity:0',
-      'transition:opacity 160ms ease',
-    ].join(';');
+    this._overlay.className = 'fa-ui-respawn-overlay';
     this._overlay.innerHTML = [
-      '<div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">',
-      '<div data-role="title" style="font:900 clamp(64px,7vw,88px)/1 system-ui,sans-serif;letter-spacing:2.4px;color:#ffe38f;text-shadow:0 0 24px rgba(255,161,214,0.36)"></div>',
-      '<div data-role="sub" style="font:800 clamp(22px,2.1vw,28px)/1.2 system-ui,sans-serif;letter-spacing:0.8px;color:rgba(186,255,222,0.88)"></div>',
+      '<div class="fa-ui-respawn-shell">',
+      '<div data-role="title" class="fa-ui-respawn-title"></div>',
+      '<div data-role="sub" class="fa-ui-respawn-sub"></div>',
       '</div>',
     ].join('');
     document.body.appendChild(this._overlay);

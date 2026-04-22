@@ -41,6 +41,13 @@ import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
 const _playerDebugBox = new THREE.Box3();
+const _trajectoryStart = new THREE.Vector3();
+const _trajectoryEnd = new THREE.Vector3();
+const _closestPointOnSegment = new THREE.Vector3();
+const _hitDirectionWorld = new THREE.Vector3();
+const _hitDirectionCamera = new THREE.Vector3();
+const _cameraInverseQuat = new THREE.Quaternion();
+const _hitSourceFallback = new THREE.Vector3();
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -177,6 +184,9 @@ export class Game {
     this._runtimeTuningReloadPromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
     this._pointerUnlockGraceUntil = 0;
+    this._roundDurationSec = 180;
+    this._roundTimeRemainingSec = this._roundDurationSec;
+    this._overtimeTriggered = false;
     this._roundResetTimer = null;
     this._roundResetPending = false;
     this._roundCommentary = { shown: new Set() };
@@ -516,12 +526,18 @@ export class Game {
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index];
       const gap = node.position.distanceTo(this.player.position) - (node.radius + playerCaptureRadius);
-      const warningDistance = index === 0 ? 4.9 : 1.6;
+      const warningDistance = index === 0 ? 8.0 : 2.35;
       if (gap > warningDistance) continue;
 
       const urgency = THREE.MathUtils.clamp(1 - gap / warningDistance, 0, 1);
-      if (!bestWarning || urgency > bestWarning.urgency) {
-        bestWarning = { gap, urgency, warningDistance, isHead: index === 0 };
+      const level = gap < 2 ? 'CRITICAL' : gap < 5 ? 'DANGER' : 'CAUTION';
+      const levelRank = level === 'CRITICAL' ? 3 : level === 'DANGER' ? 2 : 1;
+      if (
+        !bestWarning
+        || levelRank > bestWarning.levelRank
+        || (levelRank === bestWarning.levelRank && urgency > bestWarning.urgency)
+      ) {
+        bestWarning = { gap, urgency, warningDistance, isHead: index === 0, level, levelRank };
       }
     }
     return bestWarning ?? Infinity;
@@ -530,20 +546,111 @@ export class Game {
   _updateCloudWarning(dt) {
     this._cloudBeepCooldown = Math.max(0, this._cloudBeepCooldown - dt * 1000);
     if (!this.cloud?.isActive() || !this.player || this.player.isDead || this.player.gameState !== 'active') {
+      this.hud?.hideCloudDanger?.();
       return;
     }
 
     const warning = this._getNearestCloudWarning();
-    if (warning === Infinity || this._cloudBeepCooldown > 0) return;
+    if (warning === Infinity) {
+      this.hud?.hideCloudDanger?.();
+      return;
+    }
+    this.hud?.updateCloudDanger?.(warning.level, warning.urgency, warning.gap);
+    if (this._cloudBeepCooldown > 0) return;
 
-    const baseVolume = warning.isHead ? 0.16 : 0.14;
-    const beepVolume = baseVolume + warning.urgency * 0.2;
+    const baseVolume = warning.level === 'CRITICAL'
+      ? 0.24
+      : warning.level === 'DANGER'
+        ? 0.2
+        : (warning.isHead ? 0.16 : 0.14);
+    const beepVolume = baseVolume + warning.urgency * 0.24;
     this.audio.play('cloudBeep', beepVolume);
+    const startCooldown = warning.level === 'CRITICAL'
+      ? (warning.isHead ? 220 : 180)
+      : warning.level === 'DANGER'
+        ? (warning.isHead ? 460 : 360)
+        : (warning.isHead ? 760 : 560);
+    const endCooldown = warning.level === 'CRITICAL'
+      ? (warning.isHead ? 90 : 120)
+      : warning.level === 'DANGER'
+        ? (warning.isHead ? 160 : 190)
+        : (warning.isHead ? 190 : 220);
     this._cloudBeepCooldown = THREE.MathUtils.lerp(
-      warning.isHead ? 760 : 560,
-      warning.isHead ? 170 : 220,
+      startCooldown,
+      endCooldown,
       warning.urgency,
     );
+  }
+
+  _distancePointToSegment(point, start, end) {
+    _closestPointOnSegment.subVectors(end, start);
+    const segmentLengthSq = _closestPointOnSegment.lengthSq();
+    if (segmentLengthSq <= 1e-6) return point.distanceTo(start);
+    const t = THREE.MathUtils.clamp(point.clone().sub(start).dot(_closestPointOnSegment) / segmentLengthSq, 0, 1);
+    _closestPointOnSegment.multiplyScalar(t).add(start);
+    return point.distanceTo(_closestPointOnSegment);
+  }
+
+  _isProjectedPathDangerous(pathStart, pathEnd, extraRadius = 0) {
+    if (!this.cloud?.isActive() || !this.player) return false;
+    const nodes = this.cloud.getDangerNodes?.() ?? [];
+    const playerRadius = this.player.getCloudCaptureRadius?.() ?? this.player.cloudCaptureRadius ?? this.player.radius ?? 0;
+    const threatRadius = playerRadius + extraRadius;
+    for (const node of nodes) {
+      const distance = this._distancePointToSegment(node.position, pathStart, pathEnd);
+      if (distance <= node.radius + threatRadius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _updatePushTrajectoryPreview() {
+    if (
+      !this.hud
+      || !this.player
+      || this.player.isDead
+      || this.player.gameState !== 'active'
+      || !this.renderer?.camera
+      || !this.cloud?.isActive?.()
+    ) {
+      this.hud?.hidePushTrajectory?.();
+      return;
+    }
+
+    const velocity = this.player.velocity;
+    const knockbackTime = this.player.knockbackTimer ?? 0;
+    const speedSq = velocity?.lengthSq?.() ?? 0;
+    if (knockbackTime <= 0.02 || speedSq < 5.5) {
+      this.hud.hidePushTrajectory?.();
+      return;
+    }
+
+    const previewTime = THREE.MathUtils.clamp(0.26 + knockbackTime * 0.38 + Math.sqrt(speedSq) * 0.012, 0.35, 1.25);
+    const floorY = getArenaFloorY(this.player.radius);
+
+    _trajectoryStart.copy(this.player.position).setY(this.player.position.y + this.player.radius * 0.58);
+    _trajectoryEnd.copy(this.player.position).addScaledVector(this.player.velocity, previewTime * 0.42);
+    _trajectoryEnd.y += this.player.velocity.y * previewTime * 0.14 - 1.45 * previewTime * previewTime;
+    _trajectoryEnd.y = Math.max(floorY + this.player.radius * 0.5, _trajectoryEnd.y);
+
+    const danger = this._isProjectedPathDangerous(_trajectoryStart, _trajectoryEnd, this.player.radius * 0.18);
+    this.hud.showPushTrajectory(_trajectoryStart, _trajectoryEnd, this.renderer.camera, { danger });
+  }
+
+  _getDamageFlashDirection(sourcePosition = null) {
+    if (!sourcePosition || !this.player || !this.renderer?.camera) return 'center';
+    _hitDirectionWorld.subVectors(sourcePosition, this.player.position);
+    if (_hitDirectionWorld.lengthSq() <= 1e-6) return 'center';
+
+    _cameraInverseQuat.copy(this.renderer.camera.quaternion).invert();
+    _hitDirectionCamera.copy(_hitDirectionWorld).applyQuaternion(_cameraInverseQuat);
+    const absX = Math.abs(_hitDirectionCamera.x);
+    const absY = Math.abs(_hitDirectionCamera.y);
+    if (absX > absY) {
+      return _hitDirectionCamera.x >= 0 ? 'right' : 'left';
+    }
+    return _hitDirectionCamera.y >= 0 ? 'top' : 'bottom';
   }
 
   _shouldPlayStallWarning(now = performance.now()) {
@@ -910,6 +1017,22 @@ export class Game {
       && !this.respawnFlow.isBlockingGameplay()
       && !this.player.isDead;
 
+    if (roundInteractive && !this._roundResetPending) {
+      this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
+      if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) {
+        this._overtimeTriggered = true;
+        this.runtimeTuning = normalizeRuntimeTuning({
+          ...this.runtimeTuning,
+          cloudAggression: Math.min(0.95, (this.runtimeTuning.cloudAggression ?? 0.6) + 0.08),
+          cloudSpeed: Math.min(3.2, (this.runtimeTuning.cloudSpeed ?? 1.6) + 0.15),
+        });
+        this.applyRuntimeTuning(this.runtimeTuning);
+        this.hud?.showCaptureAlert?.('OVERTIME: cloud aggression increased', '#ffc790', 'commentary');
+        this.audio?.play?.('stall', 0.24);
+      }
+    }
+    this.hud?.updateMatchTimer?.(this._roundTimeRemainingSec, this._roundDurationSec, this._overtimeTriggered);
+
     if (this.startFlow.isGameplayActive() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
     }
@@ -1079,6 +1202,7 @@ export class Game {
     const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, roundInteractive ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
+    this._updatePushTrajectoryPreview();
     if (cloudState.consumedPlayer && !this.player.isDead) {
       this._onPlayerCaughtByCloud();
     }
@@ -1314,8 +1438,11 @@ export class Game {
         this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       }
       if (hit.entity === this.player) {
+        const sourcePos = shot.owner?.position
+          ?? _hitSourceFallback.copy(shot.endPoint).addScaledVector(shot.direction, -2.2);
+        const flashDirection = this._getDamageFlashDirection(sourcePos);
         this.juice.onPlayerHit(hit.damage);
-        this.screenEffects.triggerDamage(clamp(hit.damage / 18, 0.35, 1));
+        this.screenEffects.triggerDamage(clamp(hit.damage / 18, 0.35, 1), flashDirection);
       }
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
@@ -1372,8 +1499,9 @@ export class Game {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
       if (hit.entity === this.player) {
+        const flashDirection = this._getDamageFlashDirection(pos);
         this.juice.onPlayerHit(hit.damage);
-        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.35, 1));
+        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.35, 1), flashDirection);
       }
       this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -1384,8 +1512,9 @@ export class Game {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
       if (hit.entity === this.player) {
+        const flashDirection = this._getDamageFlashDirection(pos);
         this.juice.onPlayerHit(hit.damage);
-        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.3, 0.8));
+        this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.3, 0.8), flashDirection);
       }
       this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -1572,6 +1701,8 @@ export class Game {
     }
     this._respawnTimers?.clear?.();
     this._capturedBotCount = 0;
+    this._roundTimeRemainingSec = this._roundDurationSec;
+    this._overtimeTriggered = false;
     this.cloud?.reset?.(this.bots);
 
     if (resetTeamSize) {
