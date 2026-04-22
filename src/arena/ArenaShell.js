@@ -19,7 +19,7 @@ const TEXTURE_STYLE_PRESETS = Object.freeze({
   'sky-panels': Object.freeze({ color: 0xe6f7ff, roughness: 0.32, metalness: 0.08, emissive: 0x2f5f76, emissiveIntensity: 0.15, opacity: 0.92 }),
   'ion-mesh': Object.freeze({ color: 0xdcf8ff, roughness: 0.28, metalness: 0.15, emissive: 0x2d7ca0, emissiveIntensity: 0.2, opacity: 0.94 }),
   'neon-grid': Object.freeze({ color: 0xd6fbff, roughness: 0.2, metalness: 0.24, emissive: 0x38b7d6, emissiveIntensity: 0.32, opacity: 0.93 }),
-  'glass-grid': Object.freeze({ color: 0xf8f0e0, roughness: 0.7, metalness: 0.02, emissive: 0xb8a08a, emissiveIntensity: 0.1, opacity: 0.24, transparent: true }),
+  'glass-grid': Object.freeze({ color: 0xffffff, roughness: 0.7, metalness: 0.02, emissive: 0xcccccc, emissiveIntensity: 0.1, opacity: 0.24, transparent: true }),
   'hex-grid': Object.freeze({ color: 0xd2edff, roughness: 0.34, metalness: 0.16, emissive: 0x2f6f90, emissiveIntensity: 0.18, opacity: 0.96 }),
   concrete: Object.freeze({ color: 0xbfae95, roughness: 0.92, metalness: 0.02, emissive: 0x2b241d, emissiveIntensity: 0.04, opacity: 1 }),
   brick: Object.freeze({ color: 0xb88562, roughness: 0.86, metalness: 0.02, emissive: 0x3b2418, emissiveIntensity: 0.05, opacity: 1 }),
@@ -316,13 +316,13 @@ function createMaterial(preset, color, options = {}) {
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xf9f2e8,
+      color: 0xffffff,
       roughness: Math.min(0.82, style.roughness + 0.08),
       metalness: style.metalness,
       transparent: true,
       opacity: role === 'ceiling' ? Math.max(0.22, style.opacity - 0.02) : Math.max(0.24, style.opacity),
       side: THREE.DoubleSide,
-      emissive: 0xc4a88a,
+      emissive: 0xdddddd,
       emissiveIntensity: role === 'ceiling' ? 0.09 : 0.08,
       depthWrite: false,
     });
@@ -1070,13 +1070,13 @@ export function buildArenaShell(configValue, options = {}) {
 
   const wallMaterial = options.wallMaterial ?? createMaterial(
     config.wallTexture,
-    options.debug ? 0x2de2ff : 0xe8d4b8,
+    options.debug ? 0x2de2ff : 0xffffff,
     {
       role: 'wall',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
-      emissive: options.debug ? 0x0e6d85 : 0x3a2e21,
+      emissive: options.debug ? 0x0e6d85 : 0xeeeeee,
       emissiveIntensity: options.debug ? 0.75 : 0.16,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
@@ -1085,13 +1085,13 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xf2e8d8,
+    options.debug ? 0xff9866 : 0xffffff,
     {
       role: 'ceiling',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0x4a3a2a,
+      emissive: options.debug ? 0x7b2d08 : 0xf0f0f0,
       emissiveIntensity: options.debug ? 0.7 : 0.14,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
