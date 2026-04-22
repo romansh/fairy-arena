@@ -5,7 +5,6 @@ import { ARENA_GROUND_Y, FAIRY_CLOUD_CAPTURE_RADIUS } from '../src/constants.js'
 import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 
 describe('Greenhouse runtime hazards', () => {
-  const corridor = FAIRY_CLOUD_CAPTURE_RADIUS * 3.2;
   const floorInteriorRadius = getArenaMaxRadiusAtHeight(ARENA_GROUND_Y, 0);
 
   it('does not overlay the visual shell with the collision debug shell by default', () => {
@@ -76,7 +75,7 @@ describe('Greenhouse runtime hazards', () => {
     expect(greenhouse.flowers.getFlowers()).toHaveLength(0);
   });
 
-  it('keeps orb trees clear of arena walls and fans', () => {
+  it('keeps orb trees inside arena floor bounds and outside fans', () => {
     const scene = new THREE.Group();
     const greenhouse = new Greenhouse(scene);
 
@@ -86,7 +85,7 @@ describe('Greenhouse runtime hazards', () => {
     for (const tree of trees) {
       const treeRadius = tree.userData?.placementRadius ?? tree.userData?.radius ?? 0;
       const distFromCenter = Math.hypot(tree.position.x, tree.position.z);
-      expect(distFromCenter + treeRadius + corridor).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
+      expect(distFromCenter + treeRadius).toBeLessThanOrEqual(floorInteriorRadius + 0.001);
       for (const fan of greenhouse.wind.fans) {
         const dx = tree.position.x - fan.position.x;
         const dz = tree.position.z - fan.position.z;

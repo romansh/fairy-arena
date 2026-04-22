@@ -2,6 +2,10 @@ const STORAGE_KEY = 'fairy-arena-editor-map';
 
 export const ARENA_SHAPES = Object.freeze(['spherical', 'cylindrical', 'rectangular']);
 export const ARENA_TEXTURE_PRESETS = Object.freeze(['sky-panels', 'ion-mesh', 'neon-grid', 'glass-grid', 'hex-grid', 'concrete', 'warning-stripes', 'brick', 'cement', 'tiles']);
+export const GLASS_TREE_HEIGHT_MIN = 2;
+export const GLASS_TREE_HEIGHT_MAX = 220;
+export const TRAIL_LENGTH_MIN = 3;
+export const TRAIL_LENGTH_MAX = 30;
 
 export const DEFAULT_ARENA_CONFIG = Object.freeze({
   version: 2,
@@ -14,6 +18,7 @@ export const DEFAULT_ARENA_CONFIG = Object.freeze({
   wallTexture: 'glass-grid',
   ceilingTexture: 'ion-mesh',
   glassTreeHeight: 15,
+  trailLengthMeters: 10,
   visualOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   collisionOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   staticObjects: Object.freeze([]),
@@ -56,6 +61,7 @@ function pickLegacyGeometryFields(value = {}) {
     wallTexture: value.wallTexture,
     ceilingTexture: value.ceilingTexture,
     glassTreeHeight: value.glassTreeHeight,
+    trailLengthMeters: value.trailLengthMeters,
     treeHeightFifths: value.treeHeightFifths,
     glassColumnHeightFifths: value.glassColumnHeightFifths,
   };
@@ -63,7 +69,7 @@ function pickLegacyGeometryFields(value = {}) {
 
 function deriveGlassTreeHeight(value, height) {
   if (Number.isFinite(value.glassTreeHeight)) {
-    return clampValue(value.glassTreeHeight, 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+    return clampValue(value.glassTreeHeight, GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, DEFAULT_ARENA_CONFIG.glassTreeHeight);
   }
 
   const legacyFifths = Number.isFinite(value.treeHeightFifths)
@@ -73,10 +79,10 @@ function deriveGlassTreeHeight(value, height) {
       : null);
 
   if (Number.isFinite(legacyFifths)) {
-    return clampValue(height * (legacyFifths / 5), 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+    return clampValue(height * (legacyFifths / 5), GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, DEFAULT_ARENA_CONFIG.glassTreeHeight);
   }
 
-  return clampValue(DEFAULT_ARENA_CONFIG.glassTreeHeight, 2, height, DEFAULT_ARENA_CONFIG.glassTreeHeight);
+  return clampValue(DEFAULT_ARENA_CONFIG.glassTreeHeight, GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, DEFAULT_ARENA_CONFIG.glassTreeHeight);
 }
 
 export function normalizeArenaConfig(value = {}) {
@@ -91,6 +97,7 @@ export function normalizeArenaConfig(value = {}) {
     Math.min(DEFAULT_ARENA_CONFIG.roundingStartHeight, height),
   );
   const glassTreeHeight = deriveGlassTreeHeight(value, height);
+  const trailLengthMeters = clampValue(value.trailLengthMeters, TRAIL_LENGTH_MIN, TRAIL_LENGTH_MAX, DEFAULT_ARENA_CONFIG.trailLengthMeters);
   const sharedOffset = value.visualOffset != null
     ? normalizeOffset(value.visualOffset, DEFAULT_ARENA_CONFIG.visualOffset)
     : normalizeOffset(value.collisionOffset, DEFAULT_ARENA_CONFIG.collisionOffset);
@@ -106,6 +113,7 @@ export function normalizeArenaConfig(value = {}) {
     wallTexture: ARENA_TEXTURE_PRESETS.includes(value.wallTexture) ? value.wallTexture : DEFAULT_ARENA_CONFIG.wallTexture,
     ceilingTexture: ARENA_TEXTURE_PRESETS.includes(value.ceilingTexture) ? value.ceilingTexture : DEFAULT_ARENA_CONFIG.ceilingTexture,
     glassTreeHeight,
+    trailLengthMeters,
     visualOffset: cloneOffset(sharedOffset),
     collisionOffset: cloneOffset(sharedOffset),
     staticObjects: [],

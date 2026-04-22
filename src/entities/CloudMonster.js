@@ -25,6 +25,11 @@ const _segmentDirA = new THREE.Vector3();
 const _segmentDirB = new THREE.Vector3();
 const _segmentBetween = new THREE.Vector3();
 const _projectedDangerPosition = new THREE.Vector3();
+const _faceLookTarget = new THREE.Vector3();
+const _faceCluster = new THREE.Vector3();
+const _faceDirectionWorld = new THREE.Vector3();
+const _faceDirectionLocal = new THREE.Vector3();
+const _faceMeshInverse = new THREE.Quaternion();
 
 function createSegmentMesh(radius) {
   return createCloudMesh(radius, false);
@@ -78,6 +83,12 @@ export class CloudMonster {
     this.mesh.position.copy(this.position);
     this.scene.add(this.mesh);
     this._lightningMesh = this.mesh.getObjectByName('lightning'); // cache for perf
+    this._facePivot = this.mesh.userData?.facePivot ?? this.mesh.getObjectByName('cloudFacePivot');
+    this._facePupils = this.mesh.userData?.pupils ?? [];
+    for (const pupil of this._facePupils) {
+      if (!pupil?.userData) continue;
+      pupil.userData.basePosition = pupil.position.clone();
+    }
 
     this.tail = [];
     this._applyCaptureDiameter(this._captureDiameter);
@@ -359,6 +370,7 @@ export class CloudMonster {
     this._avoidStaticObstacles(greenhouse);
     this._updateTail(dt);
     this._updateVisuals(dt);
+    this._updateFaceGaze(candidates, dt);
 
     for (const entity of candidates) {
       this._pullEntityTowardDanger(entity, dt, captureScale);
@@ -467,6 +479,57 @@ export class CloudMonster {
     });
 
     this.radius = Math.min(4.2, this.radius + 0.06);
+  }
+
+  _selectFaceLookTarget(candidates = []) {
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+      if (this.velocity.lengthSq() > 0.01) {
+        return _faceLookTarget.copy(this.position).addScaledVector(this.velocity, 0.45);
+      }
+      return _faceLookTarget.copy(this.position).add(new THREE.Vector3(0, 0, 2));
+    }
+
+    let nearest = candidates[0];
+    let nearestDistSq = Infinity;
+    _faceCluster.set(0, 0, 0);
+    for (const entity of candidates) {
+      _faceCluster.add(entity.position);
+      const distSq = this.position.distanceToSquared(entity.position);
+      if (distSq < nearestDistSq) {
+        nearestDistSq = distSq;
+        nearest = entity;
+      }
+    }
+    _faceCluster.multiplyScalar(1 / Math.max(1, candidates.length));
+    return _faceLookTarget
+      .copy(nearest.position)
+      .multiplyScalar(0.68)
+      .addScaledVector(_faceCluster, 0.32);
+  }
+
+  _updateFaceGaze(candidates, dt) {
+    if (!this._facePivot) return;
+
+    const target = this._selectFaceLookTarget(candidates);
+    _faceDirectionWorld.subVectors(target, this.position);
+    if (_faceDirectionWorld.lengthSq() < 1e-6) return;
+
+    _faceMeshInverse.copy(this.mesh.quaternion).invert();
+    _faceDirectionLocal.copy(_faceDirectionWorld.normalize()).applyQuaternion(_faceMeshInverse);
+
+    const yaw = Math.atan2(_faceDirectionLocal.x, Math.max(0.001, _faceDirectionLocal.z));
+    const pitch = Math.atan2(_faceDirectionLocal.y, Math.max(0.001, Math.hypot(_faceDirectionLocal.x, _faceDirectionLocal.z)));
+    this._facePivot.rotation.y += (THREE.MathUtils.clamp(yaw, -0.55, 0.55) - this._facePivot.rotation.y) * Math.min(1, dt * 5.5);
+    this._facePivot.rotation.x += (THREE.MathUtils.clamp(-pitch, -0.32, 0.36) - this._facePivot.rotation.x) * Math.min(1, dt * 5.5);
+
+    const pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.045;
+    const pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.03;
+    for (const pupil of this._facePupils) {
+      const basePosition = pupil?.userData?.basePosition;
+      if (!basePosition) continue;
+      pupil.position.x = basePosition.x + pupilOffsetX;
+      pupil.position.y = basePosition.y + pupilOffsetY;
+    }
   }
 
   reset(bots = []) {

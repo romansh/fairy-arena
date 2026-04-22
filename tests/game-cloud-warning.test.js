@@ -222,6 +222,20 @@ describe('Game cloud warning', () => {
     );
   });
 
+  it('clears all per-round attempt counters on restart progression reset', () => {
+    const game = Object.create(Game.prototype);
+    game._roundClearCounts = [1, 2, 3, 4, 5, 1, 0, 2, 0, 1];
+    game._currentTeamSize = 8;
+    game._getInitialTeamSize = () => 3;
+    game._persistRoundProgress = vi.fn();
+
+    game._resetRoundProgress();
+
+    expect(game._currentTeamSize).toBe(3);
+    expect(game._roundClearCounts).toEqual(Array.from({ length: 10 }, () => 0));
+    expect(game._persistRoundProgress).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the captured bot visual color for the cloud alert when it differs from the default team palette', () => {
     const game = Object.create(Game.prototype);
     game.hud = { showCaptureAlert: vi.fn() };

@@ -22,6 +22,7 @@ describe('ArenaConfig normalization', () => {
       wallTexture: 'bad',
       ceilingTexture: 'bad',
       glassTreeHeight: 999,
+      trailLengthMeters: 999,
       visualOffset: { x: 120, y: -55, z: -120 },
       collisionOffset: { x: -120, y: 55, z: 120 },
       staticObjects: [{ x: 999, y: -999, z: 999, scaleX: 0.01, scaleY: 100, scaleZ: 0.01 }],
@@ -34,7 +35,8 @@ describe('ArenaConfig normalization', () => {
     expect(result.roundingStartHeight).toBe(8);
     expect(result.wallTexture).toBe('glass-grid');
     expect(result.ceilingTexture).toBe('ion-mesh');
-    expect(result.glassTreeHeight).toBe(8);
+    expect(result.glassTreeHeight).toBe(220);
+    expect(result.trailLengthMeters).toBe(30);
     expect(result.visualOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.collisionOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.staticObjects).toEqual([]);

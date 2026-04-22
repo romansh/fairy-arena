@@ -2,6 +2,10 @@ import {
   DEFAULT_ARENA_CONFIG,
   ARENA_SHAPES,
   ARENA_TEXTURE_PRESETS,
+  GLASS_TREE_HEIGHT_MIN,
+  GLASS_TREE_HEIGHT_MAX,
+  TRAIL_LENGTH_MIN,
+  TRAIL_LENGTH_MAX,
   normalizeArenaConfig,
   saveArenaConfigToStorage,
 } from '../core/ArenaConfig.js';
@@ -40,14 +44,15 @@ export class ArenaEditorPanel {
   _render() {
     this._root.innerHTML = [
       '<div class="fa-ui-panel-head">',
-      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Only geometry and wall or ceiling materials are editable.</div></div>',
+      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Geometry, wall/ceiling materials and trail length apply instantly.</div></div>',
       '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._selectMarkup('shape', 'Arena shape', ARENA_SHAPES),
       this._rangeMarkup('width', 'Width', 12, 220, 0.5),
       this._rangeMarkup('depth', 'Depth', 12, 220, 0.5),
       this._rangeMarkup('height', 'Height', 8, 120, 0.5),
-      this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', 2, 120, 0.5),
+      this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, 0.5),
+      this._rangeMarkup('trailLengthMeters', 'Trail length (m)', TRAIL_LENGTH_MIN, TRAIL_LENGTH_MAX, 0.5),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
       '<div class="fa-ui-panel-row">',
@@ -124,8 +129,17 @@ export class ArenaEditorPanel {
         next.roundingStartHeight = next.height;
       }
     }
-    if (Number.isFinite(next.height)) {
-      next.glassTreeHeight = Math.min(next.height, Math.max(2, Number(next.glassTreeHeight ?? 2)));
+    if (Number.isFinite(next.glassTreeHeight)) {
+      next.glassTreeHeight = Math.min(
+        GLASS_TREE_HEIGHT_MAX,
+        Math.max(GLASS_TREE_HEIGHT_MIN, Number(next.glassTreeHeight ?? GLASS_TREE_HEIGHT_MIN)),
+      );
+    }
+    if (Number.isFinite(next.trailLengthMeters)) {
+      next.trailLengthMeters = Math.min(
+        TRAIL_LENGTH_MAX,
+        Math.max(TRAIL_LENGTH_MIN, Number(next.trailLengthMeters ?? TRAIL_LENGTH_MIN)),
+      );
     }
     return next;
   }
@@ -134,9 +148,6 @@ export class ArenaEditorPanel {
     for (const input of this._root.querySelectorAll('input[data-key], select[data-key]')) {
       const key = input.dataset.key;
       const value = this._getByPath(this._value, key);
-      if (key === 'glassTreeHeight' && input.type === 'range') {
-        input.max = `${this._value.height}`;
-      }
       if (input.type === 'range' || input.type === 'text' || input.tagName === 'SELECT') {
         input.value = `${value}`;
       }

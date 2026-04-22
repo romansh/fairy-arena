@@ -12,10 +12,46 @@ describe('CloudMonster targeting', () => {
     const segment = createCloudMesh(1.2, false);
 
     expect(head.getObjectByName('lightning')).toBeTruthy();
+    expect(head.getObjectByName('cloudFacePivot')).toBeTruthy();
+    expect(head.userData.pupils?.length).toBe(2);
     expect(head.userData.puffs?.length).toBeGreaterThan(6);
     expect(head.userData.puffs?.[0]?.userData?.baseScaleX).toBeGreaterThan(0);
     expect(segment.getObjectByName('lightning')).toBeFalsy();
     expect(segment.userData.puffs?.length).toBeGreaterThan(3);
+  });
+
+  it('aims the cloud face toward the nearest target with pupil offset', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+
+    const nearPlayer = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(6.2, 10.2, 1.3),
+    };
+    const farBot = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(-12, 10.2, 5),
+    };
+
+    const pupilL = cloud.mesh.getObjectByName('cloudPupilL');
+    const baseX = pupilL.position.x;
+
+    cloud.update(0.25, nearPlayer, [farBot]);
+
+    expect(Math.abs(cloud._facePivot.rotation.y)).toBeGreaterThan(0.05);
+    expect(Math.abs(pupilL.position.x - baseX)).toBeGreaterThan(0.01);
   });
 
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {

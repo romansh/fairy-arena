@@ -8,7 +8,7 @@ import { SpawnSystem } from './SpawnSystem.js';
 import { WindSystem } from '../systems/WindSystem.js';
 import { ArenaAtmosphere } from './ArenaAtmosphere.js';
 import { randRange, pointInCircle } from '../utils/math.js';
-import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, sampleArenaPointAtHeight } from '../core/Physics.js';
+import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds, sampleArenaPointAtHeight } from '../core/Physics.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { buildArenaShell, createStaticObjectMesh } from './ArenaShell.js';
 
@@ -260,6 +260,27 @@ export class Greenhouse {
     return this._sampleClearFloorPoint({ radius, wallClearance, fanMargin, corridor, occupied, centerClearance, maxAttempts });
   }
 
+  _getDistributedFloorAnchors(count = 0) {
+    if (count <= 0) return [];
+    const anchors = [];
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const offsetX = this._arenaConfig.collisionOffset.x;
+    const offsetZ = this._arenaConfig.collisionOffset.z;
+    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(ARENA_GROUND_Y, 0, this._arenaConfig);
+
+    for (let i = 0; i < count; i++) {
+      const radiusNorm = Math.sqrt((i + 0.5) / count) * 0.96;
+      const jitter = (Math.random() - 0.5) * 0.26;
+      const angle = i * goldenAngle + jitter;
+      anchors.push({
+        x: offsetX + Math.cos(angle) * halfWidth * radiusNorm,
+        z: offsetZ + Math.sin(angle) * halfDepth * radiusNorm,
+      });
+    }
+
+    return anchors;
+  }
+
   _updateShellAudience() {
     for (const spectator of this._shellRoot.userData?.animatedAudience ?? []) {
       if (spectator.material) {
@@ -280,23 +301,40 @@ export class Greenhouse {
   }
 
   _createGrass(count) {
-    const maxTreeHeight = Math.min(this._arenaConfig.glassTreeHeight ?? this._arenaConfig.height, this._arenaConfig.height);
+    const maxTreeHeight = Math.max(2, Number(this._arenaConfig.glassTreeHeight ?? this._arenaConfig.height ?? 15));
+    const occupied = this._getOccupiedFloorCircles();
+    const anchors = this._getDistributedFloorAnchors(Math.max(count * 3, 16));
+    let anchorIndex = 0;
+
     for (let i = 0; i < count; i++) {
-      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * randRange(0.76, 1), 2.4, this._arenaConfig.height);
+      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * randRange(0.76, 1), 2.4, 220);
       const tree = this._buildGlassTree(i, baseHeight);
       const obstacleRadius = tree.radius;
       const placementRadius = tree.placementRadius;
       const collisionLift = tree.clusterHeightBias;
-      const p = this._sampleBalancedFloorPoint({
-        radius: placementRadius,
-        wallClearance: this._getFlightCorridorClearance() + 1.2,
-        fanMargin: 4.6,
-        corridor: this._getFlightCorridorClearance(),
-        occupied: this._getOccupiedFloorCircles(),
-        centerClearance: this._getCloudSightlineClearance() + placementRadius + 1.1,
-        maxAttempts: 14,
-        candidateSamples: 14,
-      });
+      const wallClearance = this._getFlightCorridorClearance() + 1.2;
+      let p = null;
+      while (anchorIndex < anchors.length && !p) {
+        const candidate = anchors[anchorIndex++];
+        if (!isArenaPointInsideBounds(candidate.x, ARENA_GROUND_Y, candidate.z, placementRadius + wallClearance, this._arenaConfig)) continue;
+        if (!this._isClearOfFans(candidate.x, candidate.z, 4.6)) continue;
+        if (!this._isClearOfCloudSightline(candidate.x, candidate.z, this._getCloudSightlineClearance() + placementRadius + 1.1)) continue;
+        if (!this._isClearOfOccupiedCircles(candidate.x, candidate.z, placementRadius, occupied, this._getFlightCorridorClearance())) continue;
+        p = candidate;
+      }
+
+      if (!p) {
+        p = this._sampleBalancedFloorPoint({
+          radius: placementRadius,
+          wallClearance,
+          fanMargin: 4.6,
+          corridor: this._getFlightCorridorClearance(),
+          occupied,
+          centerClearance: this._getCloudSightlineClearance() + placementRadius + 1.1,
+          maxAttempts: 14,
+          candidateSamples: 14,
+        });
+      }
       if (!p) continue;
       tree.group.position.set(p.x, 0.02, p.z);
       tree.group.rotation.y = randRange(0, Math.PI * 2);
@@ -315,6 +353,7 @@ export class Greenhouse {
       this._staticObstacles.push(tree.group);
       this._glassTrees.push(tree);
       this._floorDecorCircles.push({ x: p.x, z: p.z, radius: placementRadius });
+      occupied.push({ x: p.x, z: p.z, radius: placementRadius });
     }
   }
 
@@ -322,9 +361,9 @@ export class Greenhouse {
     const group = new THREE.Group();
     const glowColor = new THREE.Color(GLASS_TREE_GLOW_PALETTE[index % GLASS_TREE_GLOW_PALETTE.length]);
     const crownHue = (0.14 + index * 0.173) % 1;
-    const trunkHeight = THREE.MathUtils.clamp(baseHeight * randRange(0.44, 0.56), 2.8, Math.max(3.6, this._arenaConfig.height * 0.38));
+    const trunkHeight = THREE.MathUtils.clamp(baseHeight * randRange(0.44, 0.56), 2.8, Math.max(3.6, baseHeight * 0.72));
     const trunkRadius = THREE.MathUtils.clamp(0.46 + baseHeight * 0.04 + randRange(-0.04, 0.08), 0.58, 1.14);
-    const crownRadius = THREE.MathUtils.clamp(1.75 + baseHeight * 0.12 + randRange(-0.08, 0.2), 2.05, 4.15);
+    const crownRadius = THREE.MathUtils.clamp(1.75 + baseHeight * 0.12 + randRange(-0.08, 0.2), 2.05, Math.min(9.5, baseHeight * 0.38));
     const crownHeight = crownRadius * randRange(0.78, 0.92);
     const crownY = trunkHeight + crownHeight * 0.58;
 

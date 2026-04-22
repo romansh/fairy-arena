@@ -30,6 +30,8 @@ describe('ScreenEffects directional damage flash', () => {
 
     expect(effects._overlay.style.boxShadow).toContain('inset 220px 0');
     expect(effects._overlay.style.boxShadow).toContain('inset -220px 0');
+    expect(effects._halo.style.background).toContain('radial-gradient');
+    expect(Number(effects._halo.style.opacity)).toBeGreaterThan(0);
   });
 
   it('decays bursts and clears overlay shadow', () => {
@@ -42,5 +44,6 @@ describe('ScreenEffects directional damage flash', () => {
     }
 
     expect(effects._overlay.style.boxShadow).toBe('none');
+    expect(effects._halo.style.opacity).toBe('0');
   });
 });

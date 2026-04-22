@@ -15,6 +15,18 @@ const ARENA_ROLE_COLORS = Object.freeze({
   deckShadow: 0x8b9bab,
 });
 const AUDIENCE_COLORS = [0xdff7ff, 0xffd0ea, 0xaef0ff, 0xffedb0, 0xc6d4ff, 0xd4ffe2, 0xfde0c7];
+const TEXTURE_STYLE_PRESETS = Object.freeze({
+  'sky-panels': Object.freeze({ color: 0xe6f7ff, roughness: 0.32, metalness: 0.08, emissive: 0x2f5f76, emissiveIntensity: 0.15, opacity: 0.92 }),
+  'ion-mesh': Object.freeze({ color: 0xdcf8ff, roughness: 0.28, metalness: 0.15, emissive: 0x2d7ca0, emissiveIntensity: 0.2, opacity: 0.94 }),
+  'neon-grid': Object.freeze({ color: 0xd6fbff, roughness: 0.2, metalness: 0.24, emissive: 0x38b7d6, emissiveIntensity: 0.32, opacity: 0.93 }),
+  'glass-grid': Object.freeze({ color: 0xb9ecff, roughness: 0.66, metalness: 0.02, emissive: 0x2d86ab, emissiveIntensity: 0.16, opacity: 0.28, transparent: true }),
+  'hex-grid': Object.freeze({ color: 0xd2edff, roughness: 0.34, metalness: 0.16, emissive: 0x2f6f90, emissiveIntensity: 0.18, opacity: 0.96 }),
+  concrete: Object.freeze({ color: 0x8b928f, roughness: 0.92, metalness: 0.02, emissive: 0x111413, emissiveIntensity: 0.04, opacity: 1 }),
+  brick: Object.freeze({ color: 0x9f5d49, roughness: 0.86, metalness: 0.02, emissive: 0x2a140d, emissiveIntensity: 0.05, opacity: 1 }),
+  cement: Object.freeze({ color: 0x9ea29d, roughness: 0.9, metalness: 0.03, emissive: 0x141718, emissiveIntensity: 0.04, opacity: 1 }),
+  tiles: Object.freeze({ color: 0xd7ddd6, roughness: 0.64, metalness: 0.04, emissive: 0x1a2120, emissiveIntensity: 0.05, opacity: 1 }),
+  'warning-stripes': Object.freeze({ color: 0xc7853e, roughness: 0.44, metalness: 0.18, emissive: 0x5e3208, emissiveIntensity: 0.22, opacity: 0.96 }),
+});
 
 function createNoise(ctx, width, height, count, palette, minSize = 0.5, maxSize = 3) {
   for (let i = 0; i < count; i++) {
@@ -293,36 +305,50 @@ function getTextureVariant(preset, repeatX = 3, repeatY = 2) {
 }
 
 function createMaterial(preset, color, options = {}) {
+  const style = TEXTURE_STYLE_PRESETS[preset] ?? TEXTURE_STYLE_PRESETS['sky-panels'];
   const isRealistic = REALISTIC_TEXTURE_PRESETS.has(preset);
   const repeatX = options.repeatX ?? 3;
   const repeatY = options.repeatY ?? 2;
   const transparent = options.transparent ?? false;
+  const role = options.role ?? 'wall';
+  const roleBrightness = role === 'ceiling' ? 0.05 : 0;
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
-    return new THREE.MeshStandardMaterial({
-      color: color,
-      roughness: 0.22,
-      metalness: 0.02,
+    const glass = new THREE.MeshStandardMaterial({
+      color: style.color,
+      roughness: style.roughness,
+      metalness: style.metalness,
       transparent: true,
-      opacity: 0.34,
+      opacity: role === 'ceiling' ? Math.max(0.2, style.opacity - 0.06) : style.opacity,
       side: THREE.DoubleSide,
-      emissive: options.emissive ?? 0x14374a,
-      emissiveIntensity: options.emissiveIntensity ?? 0.12,
+      emissive: style.emissive,
+      emissiveIntensity: style.emissiveIntensity,
       depthWrite: false,
     });
+    if (texture) glass.map = texture;
+    return glass;
   }
+
+  const materialColor = new THREE.Color(options.debug ? color : style.color);
+  if (!options.debug && roleBrightness > 0) {
+    materialColor.offsetHSL(0, 0, roleBrightness);
+  }
+
   const material = new THREE.MeshStandardMaterial({
-    color: isRealistic && !options.debug ? 0xffffff : color,
-    roughness: isRealistic ? 0.78 : (options.roughness ?? 0.34),
-    metalness: isRealistic ? 0.05 : (options.metalness ?? 0.1),
-    transparent: isRealistic && !options.debug ? false : transparent,
-    opacity: isRealistic && !options.debug ? 1 : (options.opacity ?? 0.74),
+    color: materialColor,
+    roughness: options.debug ? (options.roughness ?? 0.34) : style.roughness,
+    metalness: options.debug ? (options.metalness ?? 0.1) : style.metalness,
+    transparent: options.debug ? transparent : (style.transparent ?? false),
+    opacity: options.debug ? (options.opacity ?? 0.74) : style.opacity,
     side: THREE.DoubleSide,
-    emissive: isRealistic && !options.debug ? 0x000000 : (options.emissive ?? 0x103244),
-    emissiveIntensity: isRealistic && !options.debug ? 0 : (options.emissiveIntensity ?? 0.11),
+    emissive: options.debug ? (options.emissive ?? 0x103244) : style.emissive,
+    emissiveIntensity: options.debug ? (options.emissiveIntensity ?? 0.11) : style.emissiveIntensity,
     wireframe: options.wireframe ?? false,
-    depthWrite: options.depthWrite ?? !transparent,
+    depthWrite: options.depthWrite ?? !(options.debug ? transparent : (style.transparent ?? false)),
   });
+  if (!options.debug && isRealistic) {
+    material.envMapIntensity = role === 'ceiling' ? 0.8 : 0.65;
+  }
   if (texture) material.map = texture;
   return material;
 }
@@ -947,11 +973,14 @@ function addCircularShell(root, config, wallMaterial, ceilingMaterial) {
     : Math.max(0.25, Math.min(config.roundingStartHeight, config.height));
   const capHeight = Math.max(0, config.height - wallHeight);
 
+  const matteGlassWall = config.wallTexture === 'glass-grid';
+  const matteGlassCeiling = config.ceilingTexture === 'glass-grid';
+
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 48, 1, true), wallMaterial);
   wall.scale.set(halfWidth, wallHeight, halfDepth);
   wall.position.y = wallHeight * 0.5;
-  wall.castShadow = true;
-  wall.receiveShadow = true;
+  wall.castShadow = !matteGlassWall;
+  wall.receiveShadow = !matteGlassWall;
   root.add(wall);
 
   if (capHeight > 0.05 && config.shape !== 'cylindrical') {
@@ -961,15 +990,15 @@ function addCircularShell(root, config, wallMaterial, ceilingMaterial) {
     );
     cap.scale.set(halfWidth, capHeight, halfDepth);
     cap.position.y = wallHeight;
-    cap.castShadow = true;
-    cap.receiveShadow = true;
+    cap.castShadow = !matteGlassCeiling;
+    cap.receiveShadow = !matteGlassCeiling;
     root.add(cap);
   } else {
     const ceiling = new THREE.Mesh(new THREE.CircleGeometry(1, 48), ceilingMaterial);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.scale.set(halfWidth, halfDepth, 1);
     ceiling.position.y = config.height;
-    ceiling.receiveShadow = true;
+    ceiling.receiveShadow = !matteGlassCeiling;
     root.add(ceiling);
   }
 }
@@ -979,37 +1008,40 @@ function addRectangularShell(root, config, wallMaterial, ceilingMaterial) {
   const halfDepth = config.depth * 0.5;
   const wallHeight = config.height;
 
+  const matteGlassWall = config.wallTexture === 'glass-grid';
+  const matteGlassCeiling = config.ceilingTexture === 'glass-grid';
+
   const north = new THREE.Mesh(new THREE.PlaneGeometry(config.width, wallHeight), wallMaterial);
   north.position.set(0, wallHeight * 0.5, -halfDepth);
-  north.receiveShadow = true;
-  north.castShadow = true;
+  north.receiveShadow = !matteGlassWall;
+  north.castShadow = !matteGlassWall;
   root.add(north);
 
   const south = new THREE.Mesh(new THREE.PlaneGeometry(config.width, wallHeight), wallMaterial);
   south.position.set(0, wallHeight * 0.5, halfDepth);
   south.rotation.y = Math.PI;
-  south.receiveShadow = true;
-  south.castShadow = true;
+  south.receiveShadow = !matteGlassWall;
+  south.castShadow = !matteGlassWall;
   root.add(south);
 
   const west = new THREE.Mesh(new THREE.PlaneGeometry(config.depth, wallHeight), wallMaterial);
   west.position.set(-halfWidth, wallHeight * 0.5, 0);
   west.rotation.y = Math.PI * 0.5;
-  west.receiveShadow = true;
-  west.castShadow = true;
+  west.receiveShadow = !matteGlassWall;
+  west.castShadow = !matteGlassWall;
   root.add(west);
 
   const east = new THREE.Mesh(new THREE.PlaneGeometry(config.depth, wallHeight), wallMaterial);
   east.position.set(halfWidth, wallHeight * 0.5, 0);
   east.rotation.y = -Math.PI * 0.5;
-  east.receiveShadow = true;
-  east.castShadow = true;
+  east.receiveShadow = !matteGlassWall;
+  east.castShadow = !matteGlassWall;
   root.add(east);
 
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(config.width, config.depth), ceilingMaterial);
   ceiling.rotation.x = Math.PI * 0.5;
   ceiling.position.y = config.height;
-  ceiling.receiveShadow = true;
+  ceiling.receiveShadow = !matteGlassCeiling;
   root.add(ceiling);
 }
 
@@ -1023,6 +1055,7 @@ export function buildArenaShell(configValue, options = {}) {
     config.wallTexture,
     options.debug ? 0x2de2ff : 0x9fbed3,
     {
+      role: 'wall',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
@@ -1037,6 +1070,7 @@ export function buildArenaShell(configValue, options = {}) {
     config.ceilingTexture,
     options.debug ? 0xff9866 : 0xcdefff,
     {
+      role: 'ceiling',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,

@@ -314,4 +314,30 @@ describe('Bot aggression tuning', () => {
 
     expect(bot.canFire()).toBe(false);
   });
+
+  it('spreads roam altitude targets across a tall arena volume', () => {
+    const bot = new Bot(0xffffff, 'medium');
+    bot.position.set(0, 8, 0);
+
+    const altitudes = [];
+    for (let i = 0; i < 24; i++) {
+      bot._roamTarget.copy(bot.position);
+      bot._doRoam(0.016, { arenaBounds: { height: 40, radius: 22 } });
+      altitudes.push(bot._roamTarget.y);
+    }
+
+    expect(Math.min(...altitudes)).toBeGreaterThanOrEqual(1.9);
+    expect(Math.max(...altitudes)).toBeLessThanOrEqual(38.8);
+    expect(Math.max(...altitudes) - Math.min(...altitudes)).toBeGreaterThan(6);
+  });
+
+  it('nudges bots down when they cluster too high', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 37, 0);
+    bot.velocity.set(0, 0, 0);
+
+    bot._applyVerticalDistribution(0.5, { arenaBounds: { height: 40, radius: 22 } }, 1);
+
+    expect(bot.velocity.y).toBeLessThan(0);
+  });
 });

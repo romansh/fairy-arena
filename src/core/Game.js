@@ -43,6 +43,9 @@ const _playerMoveDir = new THREE.Vector3();
 const _playerDebugBox = new THREE.Box3();
 const _trajectoryStart = new THREE.Vector3();
 const _trajectoryEnd = new THREE.Vector3();
+const _trailSamplePoint = new THREE.Vector3();
+const _trailTrimPoint = new THREE.Vector3();
+const _trailSegment = new THREE.Vector3();
 const _closestPointOnSegment = new THREE.Vector3();
 const _hitDirectionWorld = new THREE.Vector3();
 const _hitDirectionCamera = new THREE.Vector3();
@@ -53,6 +56,11 @@ const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
 const ROUND_SPEED_STEP = 0.15;
 const ROUND_RESET_DELAY_MS = 2800;
+const KNOCKBACK_TRAIL_LIFETIME_MS = 1500;
+const KNOCKBACK_TRAIL_MAX_POINTS = 52;
+const KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS = 10;
+const KNOCKBACK_TRAIL_MIN_LENGTH_METERS = 3;
+const KNOCKBACK_TRAIL_MAX_LENGTH_METERS = 30;
 
 function _pick(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -127,6 +135,11 @@ export class Game {
       cloud: this.cloud,
       onApplied: (config) => {
         this.arenaConfig = config;
+        this._knockbackTrailLengthMeters = clamp(
+          Number(config?.trailLengthMeters ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
+          KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
+          KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
+        );
         this.arenaEditor?.setValue(config);
       },
     });
@@ -195,6 +208,12 @@ export class Game {
       savedPlayerState: null,
     };
     this._roundClearCounts = this._loadRoundClearCounts();
+    this._knockbackTrails = new Map();
+    this._knockbackTrailLengthMeters = clamp(
+      Number(this.arenaConfig?.trailLengthMeters ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
+      KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
+      KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
+    );
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
 
     this.input.onFirstInteraction(() => {
@@ -469,6 +488,7 @@ export class Game {
 
   _resetRoundProgress() {
     this._currentTeamSize = this._getInitialTeamSize();
+    this._roundClearCounts = Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
     this._persistRoundProgress();
   }
 
@@ -636,6 +656,173 @@ export class Game {
 
     const danger = this._isProjectedPathDangerous(_trajectoryStart, _trajectoryEnd, this.player.radius * 0.18);
     this.hud.showPushTrajectory(_trajectoryStart, _trajectoryEnd, this.renderer.camera, { danger });
+  }
+
+  _registerKnockbackTrail(entity, sourcePosition = null) {
+    if (!entity || entity.isDead || entity.gameState !== 'active') return;
+    if (!this.hud || !this.renderer?.camera) return;
+
+    const id = String(entity.id ?? `${entity.type ?? 'entity'}-${Math.random().toString(16).slice(2)}`);
+    const yOffset = (entity.radius ?? 0.45) * 0.58;
+    const points = [];
+
+    if (entity.previousPosition) {
+      points.push(entity.previousPosition.clone().setY(entity.previousPosition.y + yOffset));
+    }
+    points.push(entity.position.clone().setY(entity.position.y + yOffset));
+
+    if (sourcePosition) {
+      points.unshift(sourcePosition.clone());
+    }
+
+    const maxDistance = clamp(
+      Number(this._knockbackTrailLengthMeters ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
+      KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
+      KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
+    );
+    const initial = this._clipTrailFromStart(points, maxDistance);
+    const now = performance.now();
+    this._knockbackTrails.set(id, {
+      id,
+      entity,
+      points: initial.points,
+      yOffset,
+      maxDistance,
+      distanceTravelled: initial.distanceTravelled,
+      completed: initial.completed,
+      lastCollisionAt: entity._lastStaticCollisionTime ?? -Infinity,
+      expiresAt: now + KNOCKBACK_TRAIL_LIFETIME_MS,
+      color: entity.color ?? 0x8de7ff,
+    });
+  }
+
+  _updateKnockbackTrails() {
+    if (!this.hud || !this.renderer?.camera || !this._knockbackTrails?.size) return;
+    const now = performance.now();
+
+    for (const [id, trail] of this._knockbackTrails) {
+      const entity = trail.entity;
+      if (!entity || entity.isDead || entity.gameState !== 'active') {
+        this.hud.clearKnockbackTrail?.(id);
+        this._knockbackTrails.delete(id);
+        continue;
+      }
+
+      const knockbackActive = (entity.knockbackTimer ?? 0) > 0.02;
+      if (knockbackActive && !trail.completed) {
+        trail.expiresAt = Math.max(trail.expiresAt, now + 480);
+      }
+      if (now > trail.expiresAt) {
+        this.hud.clearKnockbackTrail?.(id);
+        this._knockbackTrails.delete(id);
+        continue;
+      }
+
+      const maxDistance = clamp(
+        Number(trail.maxDistance ?? this._knockbackTrailLengthMeters ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
+        KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
+        KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
+      );
+      if (!Number.isFinite(trail.distanceTravelled)) {
+        const clipped = this._clipTrailFromStart(trail.points, maxDistance);
+        trail.points = clipped.points;
+        trail.distanceTravelled = clipped.distanceTravelled;
+        trail.completed = clipped.completed;
+      }
+
+      _trailSamplePoint.copy(entity.position).setY(entity.position.y + trail.yOffset);
+      const lastPoint = trail.points[trail.points.length - 1] ?? null;
+      const staticCollisionAt = entity._lastStaticCollisionTime ?? -Infinity;
+      const bounced = staticCollisionAt > (trail.lastCollisionAt ?? -Infinity);
+      if (!trail.completed && (bounced || !lastPoint || lastPoint.distanceToSquared(_trailSamplePoint) > 0.1)) {
+        if (!lastPoint) {
+          trail.points.push(_trailSamplePoint.clone());
+        } else {
+          const segmentLength = lastPoint.distanceTo(_trailSamplePoint);
+          const remaining = Math.max(0, maxDistance - trail.distanceTravelled);
+          if (segmentLength <= remaining + 0.0001) {
+            trail.points.push(_trailSamplePoint.clone());
+            trail.distanceTravelled += segmentLength;
+          } else if (remaining > 0.0001) {
+            const t = remaining / Math.max(0.0001, segmentLength);
+            trail.points.push(_trailTrimPoint.copy(lastPoint).lerp(_trailSamplePoint, THREE.MathUtils.clamp(t, 0, 1)).clone());
+            trail.distanceTravelled = maxDistance;
+            trail.completed = true;
+          } else {
+            trail.completed = true;
+          }
+        }
+      }
+
+      if (trail.completed) {
+        trail.expiresAt = Math.min(trail.expiresAt, now + 220);
+      }
+      if (trail.points.length > KNOCKBACK_TRAIL_MAX_POINTS) {
+        trail.points.splice(0, trail.points.length - KNOCKBACK_TRAIL_MAX_POINTS);
+      }
+      trail.lastCollisionAt = Math.max(trail.lastCollisionAt ?? -Infinity, staticCollisionAt);
+
+      const opacity = THREE.MathUtils.clamp((trail.expiresAt - now) / KNOCKBACK_TRAIL_LIFETIME_MS, 0.08, 1);
+      this.hud.upsertKnockbackTrail?.(id, trail.points, this.renderer.camera, {
+        color: '#f4f6ff',
+        glow: 'rgba(244,246,255,0.52)',
+        width: 2.2,
+        opacity,
+      });
+    }
+  }
+
+  _clipTrailFromStart(points = [], maxDistance = KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return {
+        points: Array.isArray(points) ? points : [],
+        distanceTravelled: 0,
+        completed: false,
+      };
+    }
+    const limit = clamp(
+      Number(maxDistance ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
+      KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
+      KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
+    );
+    const result = [points[0].clone()];
+    let travelled = 0;
+
+    for (let i = 1; i < points.length; i++) {
+      const prev = result[result.length - 1];
+      const current = points[i];
+      _trailSegment.subVectors(current, prev);
+      const segmentLength = _trailSegment.length();
+      if (segmentLength <= 0.0001) continue;
+
+      const remaining = limit - travelled;
+      if (segmentLength <= remaining + 0.0001) {
+        result.push(current.clone());
+        travelled += segmentLength;
+      } else {
+        const t = remaining / Math.max(0.0001, segmentLength);
+        result.push(_trailTrimPoint.copy(prev).lerp(current, THREE.MathUtils.clamp(t, 0, 1)).clone());
+        travelled = limit;
+        break;
+      }
+    }
+
+    return {
+      points: result,
+      distanceTravelled: travelled,
+      completed: travelled >= limit - 0.0001,
+    };
+  }
+
+  _clearKnockbackTrails() {
+    if (!this._knockbackTrails?.size) {
+      this.hud?.clearKnockbackTrails?.();
+      return;
+    }
+    for (const id of this._knockbackTrails.keys()) {
+      this.hud?.clearKnockbackTrail?.(id);
+    }
+    this._knockbackTrails.clear();
   }
 
   _getDamageFlashDirection(sourcePosition = null) {
@@ -1086,6 +1273,7 @@ export class Game {
       flowers: [],
       hazards: this.arena.getHazardZones(),
       cloud: this.cloud,
+      arenaBounds: this.arena.getBounds?.(),
     };
     for (const bot of this.bots) {
       if (roundInteractive && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
@@ -1109,6 +1297,7 @@ export class Game {
 
     const activeCameraTarget = this.player.isDead || this.respawnFlow.isBlockingGameplay() ? null : this.player;
     this.renderer.updateCamera(rawDt, activeCameraTarget, this.allFairies);
+    this._updateKnockbackTrails();
 
     // momentum weapons
     t0 = performance.now();
@@ -1202,7 +1391,6 @@ export class Game {
     const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, roundInteractive ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
-    this._updatePushTrajectoryPreview();
     if (cloudState.consumedPlayer && !this.player.isDead) {
       this._onPlayerCaughtByCloud();
     }
@@ -1450,6 +1638,7 @@ export class Game {
     }
 
     for (const hit of results.hits) {
+      this._registerKnockbackTrail(hit.entity, shot.endPoint);
       if (hit.damage > 0) {
         this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       }
@@ -1509,6 +1698,7 @@ export class Game {
     // damage feedback
     let isBigHit = false;
     for (const hit of results.directHits) {
+      this._registerKnockbackTrail(hit.entity, pos);
       isBigHit = true;
       this.audio.play('hit', 0.6);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
@@ -1525,6 +1715,7 @@ export class Game {
       this._playLowHealthPain(hit.entity, hit.damage);
     }
     for (const hit of results.splashHits) {
+      this._registerKnockbackTrail(hit.entity, pos);
       this.hud.showDamageNumber(hit.entity.position, hit.damage, 'splash', this.renderer.camera);
       if (rocket.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
@@ -1716,6 +1907,7 @@ export class Game {
     this._roundResetPending = false;
     this._hideRoundOverlay();
     this.weapon?.cleanup?.(this.renderer?.scene);
+    this._clearKnockbackTrails();
     if (this.combat?.recentExplosions) {
       this.combat.recentExplosions.length = 0;
     }

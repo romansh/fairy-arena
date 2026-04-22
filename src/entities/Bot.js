@@ -112,6 +112,7 @@ export class Bot extends Fairy {
     this._aimProfileTimer = 0;
     this._aimTargetId = null;
     this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
     this._supportThreatGap = Infinity;
     this._supportCloudPosition = null;
     this._refreshAimProfile(true);
@@ -160,6 +161,7 @@ export class Bot extends Fairy {
     this._supportCloudPosition = null;
     this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
     this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
+    this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
     this._refreshAimProfile(true);
   }
 
@@ -261,6 +263,22 @@ export class Bot extends Fairy {
     return best;
   }
 
+  _getVerticalBounds(gameState = null) {
+    const arenaHeight = Number.isFinite(gameState?.arenaBounds?.height) ? gameState.arenaBounds.height : 18;
+    const minY = 1.9;
+    const maxY = Math.max(minY + 2.8, arenaHeight - 1.2);
+    return { minY, maxY };
+  }
+
+  _applyVerticalDistribution(dt, gameState, gain = 1) {
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    const mid = (minY + maxY) * 0.5;
+    const span = Math.max(2.4, maxY - minY);
+    const normalized = THREE.MathUtils.clamp((this.position.y - mid) / span, -1, 1);
+    const drift = Math.sin(performance.now() * 0.0014 + this.id * 0.87) * 0.55 * this._verticalDirection;
+    this.velocity.y += (-normalized * 0.9 + drift) * this._scaledThrust(0.24) * dt * gain;
+  }
+
   _executeCurrentState(dt, gameState) {
     // random mistake: do nothing
     if (Math.random() < this._mistakeChance * dt) return;
@@ -270,7 +288,7 @@ export class Bot extends Fairy {
       case 'heal': this._doHeal(dt, gameState); break;
       case 'support': this._doSupport(dt, gameState); break;
       case 'attack': this._doAttack(dt, gameState); break;
-      default: this._doRoam(dt); break;
+      default: this._doRoam(dt, gameState); break;
     }
 
     this._applySeparation(dt, gameState?.entities);
@@ -309,6 +327,7 @@ export class Bot extends Fairy {
 
   _doEvade(dt, gameState) {
     const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
     if (cloud) {
       const nearestThreat = getNearestCloudThreat(this.position, cloud);
       const threatPosition = nearestThreat?.node?.position ?? cloud.position;
@@ -321,8 +340,8 @@ export class Bot extends Fairy {
 
       const edgeRadius = 19.2;
       const escapeAltitude = threatPosition.y >= this.position.y
-        ? THREE.MathUtils.clamp(2.2 + Math.sin(this.id) * 0.4, 1.8, 3.2)
-        : THREE.MathUtils.clamp(this._preferredAltitude - 1.8, 2.2, 9.5);
+        ? THREE.MathUtils.clamp(minY + 0.55 + Math.sin(this.id) * 0.45, minY, Math.min(maxY, minY + 1.7))
+        : THREE.MathUtils.clamp(this._preferredAltitude - 1.8, minY + 0.2, maxY - 0.8);
       const escapeTarget = _desiredAttackPoint.set(
         _tmpDir.x * edgeRadius,
         escapeAltitude,
@@ -351,6 +370,7 @@ export class Bot extends Fairy {
       _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
       this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.5) * dt);
     }
+    this._applyVerticalDistribution(dt, gameState, 1.2);
     this._doThrust(dt);
   }
 
@@ -372,6 +392,7 @@ export class Bot extends Fairy {
 
   _doSupport(dt, gameState) {
     const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
     if (!cloud || !isSupportableTarget(this, this.targetEntity)) {
       this.targetEntity = null;
       this._supportThreatGap = Infinity;
@@ -415,8 +436,8 @@ export class Bot extends Fairy {
 
     const desiredAltitude = THREE.MathUtils.clamp(
       this.targetEntity.position.y + 0.35 + Math.sin(performance.now() * 0.002 + this.id) * 0.65,
-      2.2,
-      16.2,
+      minY,
+      maxY,
     );
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(
@@ -426,6 +447,7 @@ export class Bot extends Fairy {
     );
 
     this.momentum += 10.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 0.95);
     this._doThrust(dt);
   }
 
@@ -436,6 +458,7 @@ export class Bot extends Fairy {
       return;
     }
     const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
     
     // Position to push the target TOWARD the cloud
     if (cloud && cloud.isActive()) {
@@ -489,25 +512,35 @@ export class Bot extends Fairy {
     // Wide altitude variation - bots should fight at many different heights
     const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 2.8;
     const baseAlt = this.targetEntity.position.y * 0.42 + this._preferredAltitude * 0.58 + verticalWave;
-    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 16.8);
+    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, minY, maxY);
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
 
     this.momentum += 12.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 1.05);
 
     this._doThrust(dt);
   }
 
-  _doRoam(dt) {
+  _doRoam(dt, gameState = null) {
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    const arenaRadius = Number.isFinite(gameState?.arenaBounds?.radius) ? gameState.arenaBounds.radius : 20;
+    const roamRadius = Math.max(8, arenaRadius - 1.8);
     const toTarget = _tmpDir.subVectors(this._roamTarget, this.position);
     if (toTarget.length() < 3) {
-      // Spread roam targets across the entire arena volume
-      this._roamTarget.set(randRange(-20, 20), THREE.MathUtils.clamp(this._preferredAltitude + randRange(-2.8, 2.8), 2, 16.8), randRange(-20, 20));
-      // Clamp to arena radius
+      const laneCount = 6;
+      const laneHeight = (maxY - minY) / laneCount;
+      const laneCenter = minY + (((this.id + Math.round(performance.now() * 0.001)) % laneCount) + 0.5) * laneHeight;
+      this._verticalDirection *= -1;
+      this._roamTarget.set(
+        randRange(-roamRadius, roamRadius),
+        THREE.MathUtils.clamp(laneCenter + randRange(-laneHeight * 0.75, laneHeight * 0.75), minY, maxY),
+        randRange(-roamRadius, roamRadius),
+      );
       const r = Math.hypot(this._roamTarget.x, this._roamTarget.z);
-      if (r > 20) {
-        this._roamTarget.x *= 20 / r;
-        this._roamTarget.z *= 20 / r;
+      if (r > roamRadius) {
+        this._roamTarget.x *= roamRadius / r;
+        this._roamTarget.z *= roamRadius / r;
       }
       return;
     }
@@ -519,6 +552,7 @@ export class Bot extends Fairy {
     const roamAltitudeError = roamAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -this._scaledThrust(0.55) * dt, this._scaledThrust(0.7) * dt);
     this.momentum += 8.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 0.9);
     
     this._doThrust(dt);
   }
