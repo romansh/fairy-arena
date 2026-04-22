@@ -138,6 +138,8 @@ function createPatternTexture(preset) {
       ctx.stroke();
     }
   } else if (preset === 'glass-grid') {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = 'rgba(165, 230, 255, 0.45)';
     ctx.lineWidth = 2;
     for (let x = 0; x <= canvas.width; x += 32) {
@@ -322,8 +324,8 @@ function createMaterial(preset, color, options = {}) {
       transparent: true,
       opacity: role === 'ceiling' ? Math.max(0.22, style.opacity - 0.02) : Math.max(0.24, style.opacity),
       side: THREE.DoubleSide,
-      emissive: 0xdddddd,
-      emissiveIntensity: role === 'ceiling' ? 0.09 : 0.08,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
       depthWrite: false,
     });
     if (texture) glass.map = texture;
@@ -1076,8 +1078,8 @@ export function buildArenaShell(configValue, options = {}) {
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
-      emissive: options.debug ? 0x0e6d85 : 0xeeeeee,
-      emissiveIntensity: options.debug ? 0.75 : 0.16,
+      emissive: options.debug ? 0x0e6d85 : 0x000000,
+      emissiveIntensity: options.debug ? 0.75 : 0,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
       repeatY: Math.max(2, config.height / 14),
@@ -1091,8 +1093,8 @@ export function buildArenaShell(configValue, options = {}) {
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0xf0f0f0,
-      emissiveIntensity: options.debug ? 0.7 : 0.14,
+      emissive: options.debug ? 0x7b2d08 : 0x000000,
+      emissiveIntensity: options.debug ? 0.7 : 0,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
       repeatY: Math.max(2, config.depth / 22),
