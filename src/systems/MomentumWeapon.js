@@ -315,10 +315,14 @@ export class MomentumWeapon {
         this._createBeamVisual(start, end, power, scene, fairy.color);
         
         newShots.push({
+          owner: fairy,
+          direction: dir.clone(),
           position: start.clone(),
+          endPoint: end.clone(),
           velocity: dir.clone().multiplyScalar(LASER_PROJECTILE_SPEED),
           shooterId: fairy.id,
           power: power,
+          color: fairy.color,
           isPlayer: fairy.type === 'player',
         });
 } }

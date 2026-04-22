@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
@@ -119,8 +121,12 @@ export class Renderer {
       0.48,
       0.98,
     );
+    this._chromaticPass = new ShaderPass(RGBShiftShader);
+    this._chromaticPass.uniforms.amount.value = 0.00022;
+    this._chromaticPulse = 0;
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
+    this._composer.addPass(this._chromaticPass);
 
     // lights
     this.ambientLight = new THREE.AmbientLight(0xe2edf8, 0.48);
@@ -338,7 +344,18 @@ export class Renderer {
     }
   }
 
+  triggerChromaticPulse(intensity = 1) {
+    this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
+  }
+
+  _updateChromaticPulse(dt) {
+    this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
+    if (!this._chromaticPass?.uniforms?.amount) return;
+    this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
+  }
+
   updateThreatLighting(dt, cloud) {
+    this._updateChromaticPulse(dt);
     const targetIntensity = cloud && cloud.health > 0 ? 1 : 0;
     const cloudPosition = cloud?.position ?? this._cameraTarget;
     this.threatLight.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z), dt * 2.4);

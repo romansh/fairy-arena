@@ -1402,12 +1402,28 @@ export class Game {
       this.combat.applyRecoil(shot.owner, shot.direction, shot.power * 2.8);
       emitLauncherBackblast(this.particles, shot.owner, shot.direction);
     }
+    if (shot.position && shot.direction) {
+      const color = shot.owner?.color ?? 0x88eeff;
+      this.particles.emit('plasmaMuzzle', shot.position, {
+        color,
+        direction: shot.direction,
+        count: 7,
+        scale: 0.85 + shot.power * 0.2,
+      });
+      this.particles.emit('plasmaTrailBurst', shot.position, {
+        color,
+        direction: shot.direction,
+        count: 5,
+        scale: 0.8 + shot.power * 0.2,
+      });
+    }
   }
 
   _onPlasmaImpact(shot) {
     this.particles.emit('laserImpact', shot.endPoint, {
       count: shot.hitEntity || shot.hitCloud ? 7 : 4,
       scale: shot.hitEntity || shot.hitCloud ? 0.95 : 0.72,
+      color: shot.owner?.color ?? 0x88eeff,
       direction: new THREE.Vector3().copy(shot.direction).negate(),
     });
 
@@ -1443,6 +1459,7 @@ export class Game {
         const flashDirection = this._getDamageFlashDirection(sourcePos);
         this.juice.onPlayerHit(hit.damage);
         this.screenEffects.triggerDamage(clamp(hit.damage / 18, 0.35, 1), flashDirection);
+        this.renderer?.triggerChromaticPulse?.(clamp(hit.damage / 24, 0.3, 1));
       }
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
@@ -1502,6 +1519,7 @@ export class Game {
         const flashDirection = this._getDamageFlashDirection(pos);
         this.juice.onPlayerHit(hit.damage);
         this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.35, 1), flashDirection);
+        this.renderer?.triggerChromaticPulse?.(clamp(hit.damage / 28, 0.35, 1));
       }
       this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -1515,6 +1533,7 @@ export class Game {
         const flashDirection = this._getDamageFlashDirection(pos);
         this.juice.onPlayerHit(hit.damage);
         this.screenEffects.triggerDamage(clamp(hit.damage / 24, 0.3, 0.8), flashDirection);
+        this.renderer?.triggerChromaticPulse?.(clamp(hit.damage / 30, 0.25, 0.85));
       }
       this._awardObjectiveHitBonus(hit.entity, rocket.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -1522,6 +1541,7 @@ export class Game {
     if (results.selfDamage > 0 && rocket.owner === this.player) {
       this.hud.showDamageNumber(this.player.position, results.selfDamage, 'self', this.renderer.camera);
       this.screenEffects.triggerDamage(clamp(results.selfDamage / 24, 0.35, 0.9));
+      this.renderer?.triggerChromaticPulse?.(clamp(results.selfDamage / 28, 0.3, 0.9));
     }
 
     // kills

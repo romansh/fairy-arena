@@ -184,6 +184,14 @@ const PARTICLE_PRESETS = {
     count: 6, color: 0x88eeff, speed: 3.6, life: 0.18, size: 0.12,
     spread: 0.08, gravity: -0.5, drag: 0.9, upward: 0.2,
   },
+  plasmaMuzzle: {
+    count: 7, color: 0x8fdfff, speed: 4.6, life: 0.16, size: 0.16,
+    spread: 0.1, gravity: -0.45, drag: 0.9, upward: 0.08,
+  },
+  plasmaTrailBurst: {
+    count: 5, color: 0x66d8ff, speed: 2.8, life: 0.22, size: 0.1,
+    spread: 0.06, gravity: -0.22, drag: 0.92, upward: 0.02,
+  },
   bubblePop: {
     count: 8, color: 0xcceeFF, speed: 3.5, life: 0.4, size: 0.09,
     spread: 0.15, gravity: -1, drag: 0.94, upward: 1.5,

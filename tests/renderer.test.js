@@ -171,4 +171,25 @@ describe('Renderer follow camera', () => {
     expect(renderer.renderer.setScissor).toHaveBeenLastCalledWith(9, 10, 700, 300);
     expect(renderer.renderer.setScissorTest).toHaveBeenLastCalledWith(false);
   });
+
+  it('applies and decays chromatic pulse intensity for hit feedback', () => {
+    const renderer = Object.create(Renderer.prototype);
+    renderer._chromaticPulse = 0;
+    renderer._chromaticPass = {
+      uniforms: {
+        amount: { value: 0 },
+      },
+    };
+
+    renderer.triggerChromaticPulse(0.9);
+    renderer._updateChromaticPulse(1 / 60);
+    const boostedAmount = renderer._chromaticPass.uniforms.amount.value;
+
+    expect(renderer._chromaticPulse).toBeGreaterThan(0.6);
+    expect(boostedAmount).toBeGreaterThan(0.001);
+
+    renderer._updateChromaticPulse(0.5);
+    expect(renderer._chromaticPulse).toBe(0);
+    expect(renderer._chromaticPass.uniforms.amount.value).toBeCloseTo(0.00022, 6);
+  });
 });

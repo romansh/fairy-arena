@@ -215,4 +215,103 @@ describe('Bot aggression tuning', () => {
     expect(direction.x).toBeGreaterThan(0.9);
     expect(direction.z).toBeGreaterThan(0.05);
   });
+
+  it('switches to support mode when an ally is in immediate cloud danger', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.teamId = 1;
+    bot.position.set(10, 5, 0);
+    bot.health = 100;
+
+    const ally = {
+      id: 200,
+      type: 'bot',
+      teamId: 1,
+      isDead: false,
+      gameState: 'active',
+      health: 80,
+      position: new THREE.Vector3(2.2, 5, 0),
+    };
+    const enemy = {
+      id: 201,
+      type: 'player',
+      teamId: 0,
+      isDead: false,
+      gameState: 'active',
+      position: new THREE.Vector3(13, 5, 1),
+    };
+
+    const cloud = {
+      position: new THREE.Vector3(0, 5, 0),
+      radius: 1.8,
+      tail: [],
+      isActive() { return true; },
+      getDangerNodes() {
+        return [{ position: this.position, radius: this.radius }];
+      },
+    };
+
+    bot._decide({
+      hazards: [],
+      flowers: [],
+      entities: [bot, ally, enemy],
+      cloud,
+    });
+
+    expect(bot.aiState).toBe('support');
+    expect(bot.targetEntity).toBe(ally);
+  });
+
+  it('uses support movement to take a cloud-side position behind an ally', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.teamId = 1;
+    bot.aiState = 'support';
+    bot.position.set(9, 5, 0);
+    bot.velocity.set(0, 0, 0);
+    bot._thrustCooldown = 9999;
+
+    bot.targetEntity = {
+      id: 300,
+      type: 'bot',
+      teamId: 1,
+      isDead: false,
+      gameState: 'active',
+      health: 90,
+      position: new THREE.Vector3(4, 5, 0),
+    };
+
+    bot._doSupport(0.5, {
+      cloud: {
+        position: new THREE.Vector3(0, 5, 0),
+        radius: 1.8,
+        tail: [],
+        getDangerNodes() {
+          return [{ position: this.position, radius: this.radius }];
+        },
+      },
+    });
+
+    expect(bot.velocity.x).toBeLessThan(0);
+    expect(bot.aiState).toBe('support');
+  });
+
+  it('prevents support firing when ally health is too low', () => {
+    const bot = new Bot(0xffffff, 'medium');
+    bot.teamId = 1;
+    bot.aiState = 'support';
+    bot.position.set(0, 4, 0);
+    bot.targetEntity = {
+      id: 400,
+      type: 'bot',
+      teamId: 1,
+      isDead: false,
+      gameState: 'active',
+      health: 28,
+      position: new THREE.Vector3(6, 4, 0),
+    };
+    bot._supportThreatGap = 2.2;
+    bot.momentum = 999;
+    bot.lastFireTime = performance.now() - 5000;
+
+    expect(bot.canFire()).toBe(false);
+  });
 });

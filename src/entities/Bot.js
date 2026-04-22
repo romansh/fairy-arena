@@ -49,6 +49,29 @@ function isAttackableTarget(bot, entity) {
     && entity.gameState === 'active';
 }
 
+function inferTeamId(entity) {
+  if (Number.isFinite(entity?.teamId)) return entity.teamId;
+  if (entity?.type === 'player') return 0;
+  return null;
+}
+
+function isEnemyTarget(bot, entity) {
+  if (!isAttackableTarget(bot, entity)) return false;
+  const botTeam = inferTeamId(bot);
+  const targetTeam = inferTeamId(entity);
+  if (botTeam == null || targetTeam == null) return true;
+  return botTeam !== targetTeam;
+}
+
+function isSupportableTarget(bot, entity) {
+  if (!isAttackableTarget(bot, entity)) return false;
+  if (entity.type !== 'bot' && entity.type !== 'player' && entity.type !== 'fairy') return false;
+  const botTeam = inferTeamId(bot);
+  const targetTeam = inferTeamId(entity);
+  if (botTeam == null || targetTeam == null) return false;
+  return botTeam === targetTeam;
+}
+
 const BOT_NAMES = [
   'Luna', 'Zephyr', 'Petal', 'Ivy', 'Bramble', 'Fern', 'Clover', 'Thistle',
   'Moth', 'Dusk', 'Briar', 'Sorrel', 'Aster', 'Maple', 'Willow', 'Sage',
@@ -81,6 +104,7 @@ export class Bot extends Fairy {
     this._mistakeChance = difficulty === 'easy' ? 0.2 : difficulty === 'medium' ? 0.11 : 0.06;
     this._botFireCooldown = difficulty === 'hard' ? 2000 : difficulty === 'medium' ? 2800 : 3500;
     this._engageRange = difficulty === 'hard' ? 13.5 : difficulty === 'medium' ? 12 : 10.5;
+    this._supportRange = this._engageRange + 1.4;
     this._speedMultiplier = 1;
     this._altitudeBias = ALTITUDE_LANES[this.id % ALTITUDE_LANES.length] + randRange(-0.45, 0.45);
     this._preferredAltitude = THREE.MathUtils.clamp(8.4 + this._altitudeBias, 2.4, 16.4);
@@ -88,6 +112,8 @@ export class Bot extends Fairy {
     this._aimProfileTimer = 0;
     this._aimTargetId = null;
     this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._supportThreatGap = Infinity;
+    this._supportCloudPosition = null;
     this._refreshAimProfile(true);
   }
 
@@ -130,6 +156,8 @@ export class Bot extends Fairy {
     this.targetEntity = null;
     this.nextDecisionTime = 0;
     this._thrustCooldown = 0;
+    this._supportThreatGap = Infinity;
+    this._supportCloudPosition = null;
     this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
     this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
     this._refreshAimProfile(true);
@@ -166,6 +194,16 @@ export class Bot extends Fairy {
       return;
     }
 
+    if (cloud && entities && this.health > 35) {
+      const supportTarget = this._pickSupportTarget(entities, cloud);
+      if (supportTarget) {
+        this.targetEntity = supportTarget;
+        this.aiState = 'support';
+        this._refreshAimProfile(this._aimTargetId !== (supportTarget.id ?? null));
+        return;
+      }
+    }
+
     // Priority 2: Low health → heal
     if (this.health < 40 && flowers && flowers.length > 0) {
       this.aiState = 'heal';
@@ -176,7 +214,7 @@ export class Bot extends Fairy {
     if (entities && this.health > 30) {
       let nearest = null, nearestScore = Infinity;
       for (const e of entities) {
-        if (!isAttackableTarget(this, e)) continue;
+        if (!isEnemyTarget(this, e)) continue;
         const d = dist(this.position, e.position);
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
         const selfCloudDistance = cloud ? dist(cloud.position, this.position) : 999;
@@ -197,6 +235,32 @@ export class Bot extends Fairy {
     this.aiState = 'roam';
   }
 
+  _pickSupportTarget(entities, cloud) {
+    if (!entities || !cloud) return null;
+    const dangerThreshold = this.difficulty === 'hard' ? 4.7 : this.difficulty === 'medium' ? 4.2 : 3.7;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const entity of entities) {
+      if (!isSupportableTarget(this, entity)) continue;
+      const health = Number.isFinite(entity.health) ? entity.health : 100;
+      if (health <= 35) continue;
+
+      const threat = getNearestCloudThreat(entity.position, cloud);
+      if (!threat || threat.gap > dangerThreshold) continue;
+
+      const allyDistance = dist(this.position, entity.position);
+      const urgency = Math.max(0, dangerThreshold - threat.gap);
+      const score = allyDistance * 0.56 - urgency * 4.8 + (100 - health) * 0.04;
+      if (score < bestScore) {
+        bestScore = score;
+        best = entity;
+      }
+    }
+
+    return best;
+  }
+
   _executeCurrentState(dt, gameState) {
     // random mistake: do nothing
     if (Math.random() < this._mistakeChance * dt) return;
@@ -204,6 +268,7 @@ export class Bot extends Fairy {
     switch (this.aiState) {
       case 'evade': this._doEvade(dt, gameState); break;
       case 'heal': this._doHeal(dt, gameState); break;
+      case 'support': this._doSupport(dt, gameState); break;
       case 'attack': this._doAttack(dt, gameState); break;
       default: this._doRoam(dt); break;
     }
@@ -305,8 +370,67 @@ export class Bot extends Fairy {
     this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.4) * dt);
   }
 
+  _doSupport(dt, gameState) {
+    const cloud = gameState?.cloud ?? null;
+    if (!cloud || !isSupportableTarget(this, this.targetEntity)) {
+      this.targetEntity = null;
+      this._supportThreatGap = Infinity;
+      this._supportCloudPosition = null;
+      this.aiState = 'roam';
+      return;
+    }
+
+    const targetThreat = getNearestCloudThreat(this.targetEntity.position, cloud);
+    if (!targetThreat || targetThreat.gap > 5.4) {
+      this.targetEntity = null;
+      this._supportThreatGap = Infinity;
+      this._supportCloudPosition = null;
+      this.aiState = 'roam';
+      return;
+    }
+
+    const selfThreat = getNearestCloudThreat(this.position, cloud);
+    if (selfThreat && selfThreat.gap < 2.3) {
+      this.aiState = 'evade';
+      return;
+    }
+
+    this._supportThreatGap = targetThreat.gap;
+    this._supportCloudPosition = targetThreat.node?.position ?? cloud.position;
+
+    _tmpDir.subVectors(this.targetEntity.position, this._supportCloudPosition);
+    if (_tmpDir.lengthSq() < 0.0001) {
+      _tmpDir.set(Math.sin(this.id * 0.7), 0, Math.cos(this.id * 0.9));
+    }
+    _tmpDir.normalize();
+
+    const supportDistance = this.difficulty === 'hard' ? 4.0 : this.difficulty === 'medium' ? 4.5 : 5.1;
+    const supportPoint = _desiredAttackPoint.copy(this.targetEntity.position).addScaledVector(_tmpDir, -supportDistance);
+    const toSupportPoint = _separationDir.subVectors(supportPoint, this.position);
+    const supportGap = toSupportPoint.length();
+    if (supportGap > 0.001) {
+      toSupportPoint.normalize();
+      this.velocity.addScaledVector(toSupportPoint, this._scaledThrust(supportGap > 2 ? 0.94 : 0.28) * dt);
+    }
+
+    const desiredAltitude = THREE.MathUtils.clamp(
+      this.targetEntity.position.y + 0.35 + Math.sin(performance.now() * 0.002 + this.id) * 0.65,
+      2.2,
+      16.2,
+    );
+    const altitudeError = desiredAltitude - this.position.y;
+    this.velocity.y += THREE.MathUtils.clamp(
+      altitudeError * dt * 3.6,
+      -this._scaledThrust(0.45) * dt,
+      this._scaledThrust(0.58) * dt,
+    );
+
+    this.momentum += 10.0 * dt;
+    this._doThrust(dt);
+  }
+
   _doAttack(dt, gameState) {
-    if (!isAttackableTarget(this, this.targetEntity)) {
+    if (!isEnemyTarget(this, this.targetEntity)) {
       this.targetEntity = null;
       this.aiState = 'roam';
       return;
@@ -409,7 +533,17 @@ export class Bot extends Fairy {
   }
 
   canFire() {
-    if (!isAttackableTarget(this, this.targetEntity)) return false;
+    if (this.aiState === 'support') {
+      if (!isSupportableTarget(this, this.targetEntity)) return false;
+      if (this._supportThreatGap > 5.6) return false;
+      if ((this.targetEntity.health ?? 100) <= 35) return false;
+      const supportDistance = dist(this.position, this.targetEntity.position);
+      if (supportDistance < 3.6 || supportDistance > this._supportRange) return false;
+      if (performance.now() - this.lastFireTime < this._botFireCooldown * 0.82) return false;
+      return super.canFire();
+    }
+
+    if (!isEnemyTarget(this, this.targetEntity)) return false;
     const distance = dist(this.position, this.targetEntity.position);
     if (distance < 4.5 || distance > this._engageRange) return false;
     if (performance.now() - this.lastFireTime < this._botFireCooldown) return false;
@@ -435,13 +569,15 @@ export class Bot extends Fairy {
     _botAimPoint.copy(this.targetEntity.position);
     if (this.targetEntity.velocity) {
       const distance = this.position.distanceTo(this.targetEntity.position);
-      const leadTime = THREE.MathUtils.clamp(distance / 36, 0, 0.28);
+      const leadTime = this.aiState === 'support'
+        ? THREE.MathUtils.clamp(distance / 60, 0, 0.12)
+        : THREE.MathUtils.clamp(distance / 36, 0, 0.28);
       _botTargetVelocity.copy(this.targetEntity.velocity);
       _botAimPoint.addScaledVector(_botTargetVelocity, leadTime);
     }
 
     const dir = _botAimDirection.subVectors(_botAimPoint, this.position).normalize();
-    dir.add(this._aimError);
+    dir.addScaledVector(this._aimError, this.aiState === 'support' ? 0.45 : 1);
     return dir.normalize();
   }
 }
