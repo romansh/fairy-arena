@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
-import { recolorFairyMesh } from '../utils/ProceduralModels.js';
+import { createCloudMesh, recolorFairyMesh } from '../utils/ProceduralModels.js';
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
@@ -26,73 +26,8 @@ const _segmentDirB = new THREE.Vector3();
 const _segmentBetween = new THREE.Vector3();
 const _projectedDangerPosition = new THREE.Vector3();
 
-// --- Volumetric cloud puff mesh (fluffy cumulus look) ---
-function createCloudPuffMesh(radius, isHead = false) {
-  const group = new THREE.Group();
-  const puffCount = isHead ? 8 : 4;
-  const puffMat = new THREE.MeshStandardMaterial({
-    color: 0xe7f1ff,
-    emissive: 0x21384a,
-    emissiveIntensity: 0.16,
-    transparent: true,
-    opacity: 0.92,
-    roughness: 0.9,
-    depthWrite: false,
-  });
-
-  const puffGeo = new THREE.SphereGeometry(1, 7, 6);
-  for (let i = 0; i < 3; i++) {
-    const corePuff = new THREE.Mesh(puffGeo, puffMat.clone());
-    corePuff.position.set(
-      (Math.random() - 0.5) * radius * 0.22,
-      (Math.random() - 0.5) * radius * 0.18,
-      (Math.random() - 0.5) * radius * 0.22,
-    );
-    const scale = radius * (0.58 + Math.random() * 0.12);
-    corePuff.scale.set(scale * 1.1, scale * 0.88, scale);
-    corePuff.userData.phase = Math.random() * Math.PI * 2;
-    corePuff.userData.baseY = corePuff.position.y;
-    corePuff.userData.baseScaleX = corePuff.scale.x;
-    corePuff.userData.baseScaleZ = corePuff.scale.z;
-    group.add(corePuff);
-  }
-
-  for (let i = 0; i < puffCount; i++) {
-    const puff = new THREE.Mesh(puffGeo, puffMat.clone());
-    const angle = (i / puffCount) * Math.PI * 2 + Math.random() * 0.5;
-    const r = radius * (0.45 + Math.random() * 0.3);
-    const yOff = (Math.random() - 0.5) * radius * 0.5;
-    puff.position.set(Math.cos(angle) * r, yOff, Math.sin(angle) * r);
-    const s = radius * (0.4 + Math.random() * 0.25);
-    puff.scale.set(s * (0.85 + Math.random() * 0.3), s * (0.7 + Math.random() * 0.2), s * (0.85 + Math.random() * 0.3));
-    puff.userData.phase = Math.random() * Math.PI * 2;
-    puff.userData.baseY = puff.position.y;
-    puff.userData.baseScaleX = puff.scale.x;
-    puff.userData.baseScaleZ = puff.scale.z;
-    group.add(puff);
-  }
-
-  // Lightning glow core for head
-  if (isHead) {
-    const lightningMat = new THREE.MeshBasicMaterial({
-      color: 0x75d9ff,
-      transparent: true,
-      opacity: 0.18,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const lightningGeo = new THREE.SphereGeometry(1, 8, 6);
-    const lightning = new THREE.Mesh(lightningGeo, lightningMat);
-    lightning.scale.set(radius * 0.7, radius * 0.45, radius * 0.7);
-    lightning.name = 'lightning';
-    group.add(lightning);
-  }
-
-  return group;
-}
-
 function createSegmentMesh(radius) {
-  return createCloudPuffMesh(radius, false);
+  return createCloudMesh(radius, false);
 }
 
 export class CloudMonster {
@@ -138,7 +73,7 @@ export class CloudMonster {
     this._minAltitude = 2.3;
     this._maxAltitude = Math.max(15.5, ARENA_HEIGHT - 4.2);
 
-    this.mesh = createCloudPuffMesh(this.radius, true);
+    this.mesh = createCloudMesh(this.radius, true);
     this.setArenaConfig(this._arenaConfig);
     this.mesh.position.copy(this.position);
     this.scene.add(this.mesh);
@@ -710,6 +645,12 @@ export class CloudMonster {
 
       node.segmentMesh.position.copy(node.segmentPosition);
       node.segmentMesh.rotation.y += dt * (0.8 + i * 0.05);
+      for (const child of node.segmentMesh.userData.puffs ?? []) {
+        child.position.y = child.userData.baseY + Math.sin(now * 0.0022 + child.userData.phase + i * 0.4) * 0.08;
+        const breath = 1 + Math.sin(now * 0.0034 + child.userData.phase + i * 0.5) * 0.04;
+        child.scale.x = child.userData.baseScaleX * breath;
+        child.scale.z = child.userData.baseScaleZ * breath;
+      }
       anchor = node.segmentPosition;
     }
   }
@@ -717,7 +658,7 @@ export class CloudMonster {
   _updateVisuals(dt) {
     const now = performance.now();
     // Animate puff breathing
-    for (const child of this.mesh.children) {
+    for (const child of this.mesh.userData.puffs ?? this.mesh.children) {
       if (child.userData.phase !== undefined) {
         child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.12;
         const breath = 1 + Math.sin(now * 0.003 + child.userData.phase) * 0.06;

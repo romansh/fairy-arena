@@ -346,11 +346,11 @@ describe('Game pause on pointer unlock', () => {
 
       expect(TEAM_COLORS.slice(0, 2)).toEqual(DEFAULT_TEAM_COLORS);
       expect(game.player.color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(playerMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(playerMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[0].color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(allyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
+      expect(allyMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[1].color).toBe(DEFAULT_TEAM_COLORS[1]);
-      expect(enemyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[1]);
+      expect(enemyMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[1]);
       expect(game.hud.updateCloudCatchSummary).toHaveBeenCalled();
     } finally {
       TEAM_COLORS[0] = originalColors[0];

@@ -10,6 +10,7 @@ import {
   isArenaPointInsideBounds,
   sampleArenaPointAtHeight,
 } from '../core/Physics.js';
+import { createFanMesh } from '../utils/ProceduralModels.js';
 
 const _tmpForce = new THREE.Vector3();
 const _tmpDiff = new THREE.Vector3();
@@ -246,74 +247,47 @@ export class WindSystem {
   }
 
   _createFan(x, y, z, directionY, strength) {
-    const group = new THREE.Group();
+    const group = createFanMesh();
     group.position.set(x, y, z);
+    if (directionY < 0) group.rotation.x = Math.PI;
 
-    const mount = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.45, 2.65, 0.2, 20),
-      new THREE.MeshStandardMaterial({ color: 0x395064, emissive: 0x14212e, emissiveIntensity: 0.08, metalness: 0.58, roughness: 0.42, flatShading: true }),
-    );
-    mount.position.y = directionY > 0 ? 0.14 : -0.14;
-    mount.renderOrder = 3;
-    group.add(mount);
-
-    // Fan housing
-    const housing = new THREE.Mesh(this._fanGeo, this._fanBladeMat);
-    if (directionY < 0) housing.rotation.x = Math.PI; // flip ceiling fans
-    housing.position.y = directionY > 0 ? 0.52 : -0.52;
-    housing.renderOrder = 4;
-    group.add(housing);
-
-    // Glowing center — brighter for visibility
-    const glow = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.7, 0.7, 0.55, 8),
-      this._fanGlowMat.clone(),
-    );
-    glow.position.y = directionY > 0 ? 0.52 : -0.52;
-    glow.renderOrder = 5;
-    group.add(glow);
-
-    const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.12, 10, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0x4de2ff,
-        transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    halo.rotation.x = Math.PI / 2;
-    halo.position.y = directionY > 0 ? 0.8 : -0.8;
-    halo.renderOrder = 5;
-    group.add(halo);
-
-    // Fan blades: offset each blade from the hub so the silhouette reads as a propeller, not a thick cross.
-    const bladeGroup = new THREE.Group();
-    const bladeGeo = new THREE.BoxGeometry(1.3, 0.04, 0.2);
-    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xe5fbff, emissive: 0x2f8daa, emissiveIntensity: 0.06, metalness: 0.64, roughness: 0.22, flatShading: true });
-    for (let i = 0; i < 4; i++) {
-      const blade = new THREE.Mesh(bladeGeo, bladeMat);
-      blade.rotation.y = (i / 4) * Math.PI * 2;
-      blade.position.x = 0.78;
-      bladeGroup.add(blade);
+    const ribbons = [];
+    const ribbonColors = [0xff70c8, 0x72f6ff, 0xc1ff76];
+    const ribbonBaseY = directionY > 0 ? 0.24 : -0.24;
+    for (let index = 0; index < ribbonColors.length; index++) {
+      const ribbon = new THREE.Mesh(
+        new THREE.TorusGeometry(2.18 + index * 0.05, 0.03, 8, 40),
+        new THREE.MeshBasicMaterial({
+          color: ribbonColors[index],
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      ribbon.rotation.x = Math.PI * 0.5;
+      ribbon.position.y = ribbonBaseY + index * 0.045 * directionY;
+      group.add(ribbon);
+      ribbons.push(ribbon);
     }
-    bladeGroup.position.y = directionY > 0 ? 0.82 : -0.82;
-    group.add(bladeGroup);
-
-    const cage = new THREE.Mesh(
-      new THREE.TorusGeometry(2.05, 0.08, 8, 24),
-      new THREE.MeshStandardMaterial({ color: 0xbcd5e3, emissive: 0x1e3745, emissiveIntensity: 0.08, metalness: 0.75, roughness: 0.24, flatShading: true }),
-    );
-    cage.rotation.x = Math.PI / 2;
-    cage.position.y = directionY > 0 ? 0.86 : -0.86;
-    group.add(cage);
 
     this.scene.add(group);
+
+    let bladeGroup = group.userData.bladeGroup ?? group.getObjectByName('fanBladeGroup');
+    const coreGlow = group.userData.coreGlow ?? group.getObjectByName('fanCoreGlow');
+    if (!bladeGroup) {
+      // Ensure a bladeGroup exists so runtime update loop can safely rotate it.
+      bladeGroup = new THREE.Group();
+      bladeGroup.name = 'fanBladeGroup';
+      group.add(bladeGroup);
+      group.userData.bladeGroup = bladeGroup;
+    }
 
     const fan = {
       mesh: group,
       bladeGroup,
+      coreGlow,
+      ribbons,
       position: new THREE.Vector3(x, y, z),
       directionY,
       strength,
@@ -337,15 +311,14 @@ export class WindSystem {
 
     // Spin fan blades
     for (const fan of this.fans) {
-      fan.bladeGroup.rotation.y += dt * fan.spinSpeed;
-      // Pulsing glow
-      const glowChild = fan.mesh.children[1];
-      if (glowChild?.material) {
-        glowChild.material.opacity = 0.2 + Math.sin(this._time * 2 + fan.position.x) * 0.1;
+      if (fan.bladeGroup) fan.bladeGroup.rotation.y += dt * fan.spinSpeed;
+      if (fan.coreGlow?.material) {
+        fan.coreGlow.material.opacity = 0.26 + Math.sin(this._time * 2 + fan.position.x) * 0.12;
       }
-      const haloChild = fan.mesh.children[2];
-      if (haloChild?.material) {
-        haloChild.material.opacity = 0.25 + Math.sin(this._time * 2.4 + fan.position.z) * 0.12;
+      for (let index = 0; index < (fan.ribbons?.length ?? 0); index++) {
+        const ribbon = fan.ribbons[index];
+        if (!ribbon?.material) continue;
+        ribbon.material.opacity = 0.28 + Math.sin(this._time * (2.1 + index * 0.3) + fan.position.z + index) * 0.14;
       }
     }
 

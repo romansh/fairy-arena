@@ -13,6 +13,9 @@ loader.setMeshoptDecoder(MeshoptDecoder);
 
 const MODEL_URLS = {
   fairy: '/models/fairy.glb',
+  'cloud-head': '/models/cloud-head.glb',
+  'cloud-segment': '/models/cloud-segment.glb',
+  fan: '/models/fan.glb',
   rocket: '/models/rocket.glb',
   'flower-daisy': '/models/flower-daisy.glb',
   'flower-lavender': '/models/flower-lavender.glb',
@@ -109,6 +112,22 @@ function attachRuntimeHandles(key, root) {
 
   if (key === 'rocket') {
     root.userData.exhaust = root.getObjectByName('rocketExhaust') ?? null;
+  }
+
+  if (key === 'fan') {
+    root.userData.bladeGroup = root.getObjectByName('fanBladeGroup') ?? null;
+    root.userData.coreGlow = root.getObjectByName('fanCoreGlow') ?? null;
+  }
+
+  if (key === 'cloud-head' || key === 'cloud-segment') {
+    const puffs = [];
+    root.traverse((node) => {
+      if (node?.isMesh && node.name.startsWith('cloudPuff')) {
+        puffs.push(node);
+      }
+    });
+    root.userData.puffs = puffs;
+    root.userData.lightning = root.getObjectByName('lightning') ?? null;
   }
 
   if (key === 'dome') {

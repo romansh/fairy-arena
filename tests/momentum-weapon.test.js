@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection, getPlayerVisualOrigin } from '../src/systems/MomentumWeapon.js';
 import { buildFollowCameraPose } from '../src/core/Renderer.js';
 import { Rocket } from '../src/entities/Rocket.js';
+import { FAIRY_AIM_COLLISION_RADIUS } from '../src/constants.js';
 import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 
 describe('MomentumWeapon ricochets', () => {
@@ -210,6 +211,180 @@ describe('MomentumWeapon ricochets', () => {
     };
 
     weapon.update([shooter, target], 1 / 60, scene, arena, null, camera);
+
+    const hits = weapon.collectHitscanShots();
+    expect(hits).toHaveLength(1);
+    expect(hits[0].hitEntity).toBe(target);
+  });
+
+  it('counts a wing-graze hit for default fairy aim radius instead of requiring a center-body shot', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
+    camera.position.set(0, 1.5, 6);
+    camera.lookAt(new THREE.Vector3(0, 1.5, -10));
+    camera.updateMatrixWorld(true);
+
+    const shooter = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      intentToFire: true,
+      gameState: 'active',
+      position: new THREE.Vector3(0, 1.2, 0),
+      mesh: { userData: {} },
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(0, 0, -1); },
+      color: 0xff5f9f,
+    };
+    const target = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      gameState: 'active',
+      radius: 0.42,
+      aimCollisionRadius: FAIRY_AIM_COLLISION_RADIUS,
+      position: new THREE.Vector3(0.87, 1.5, -10),
+      previousPosition: new THREE.Vector3(0.87, 1.5, -10),
+      canFire() { return false; },
+    };
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() { return []; },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, camera);
+
+    const hits = weapon.collectHitscanShots();
+    expect(hits).toHaveLength(1);
+    expect(hits[0].hitEntity).toBe(target);
+  });
+
+  it('keeps player hitscan on a target that crosses the sightline laterally within the frame', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
+    camera.position.set(0, 1.5, 6);
+    camera.lookAt(new THREE.Vector3(0, 1.5, -10));
+    camera.updateMatrixWorld(true);
+
+    const shooter = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      intentToFire: true,
+      gameState: 'active',
+      position: new THREE.Vector3(0, 1.2, 0),
+      mesh: { userData: {} },
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(0, 0, -1); },
+      color: 0xff5f9f,
+    };
+    const target = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      gameState: 'active',
+      radius: 0.45,
+      position: new THREE.Vector3(0.95, 1.5, -9),
+      previousPosition: new THREE.Vector3(-0.95, 1.5, -9),
+      canFire() { return false; },
+    };
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() { return []; },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, camera);
+
+    const hits = weapon.collectHitscanShots();
+    expect(hits).toHaveLength(1);
+    expect(hits[0].hitEntity).toBe(target);
+  });
+
+  it('registers a point-blank hitscan hit when the shot starts inside the target aim volume', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const shooter = {
+      id: 1,
+      type: 'bot',
+      isDead: false,
+      intentToFire: true,
+      gameState: 'active',
+      position: new THREE.Vector3(0, 1, 0),
+      mesh: { userData: {} },
+      targetEntity: null,
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(1, 0, 0); },
+      color: 0xff5f9f,
+    };
+    const target = {
+      id: 2,
+      type: 'player',
+      isDead: false,
+      gameState: 'active',
+      radius: 0.42,
+      aimCollisionRadius: 0.7,
+      position: new THREE.Vector3(1.2, 1, 0),
+      previousPosition: new THREE.Vector3(1.2, 1, 0),
+      canFire() { return false; },
+    };
+    shooter.targetEntity = target;
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() { return []; },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, null);
+
+    const hits = weapon.collectHitscanShots();
+    expect(hits).toHaveLength(1);
+    expect(hits[0].hitEntity).toBe(target);
+    expect(hits[0].distance).toBe(0);
+  });
+
+  it('adds a small close-range forgiveness bonus so air shove shots still connect', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const shooter = {
+      id: 1,
+      type: 'bot',
+      isDead: false,
+      intentToFire: true,
+      gameState: 'active',
+      position: new THREE.Vector3(0, 1, 0),
+      mesh: { userData: {} },
+      targetEntity: null,
+      canFire() { return true; },
+      onFire() {},
+      getAimDirection() { return new THREE.Vector3(1, 0, 0); },
+      color: 0xff5f9f,
+    };
+    const target = {
+      id: 2,
+      type: 'player',
+      isDead: false,
+      gameState: 'active',
+      radius: 0.42,
+      aimCollisionRadius: 0.78,
+      position: new THREE.Vector3(1.95, 1, 0.86),
+      previousPosition: new THREE.Vector3(1.95, 1, 0.86),
+      canFire() { return false; },
+    };
+    shooter.targetEntity = target;
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() { return []; },
+    };
+
+    weapon.update([shooter, target], 1 / 60, scene, arena, null, null);
 
     const hits = weapon.collectHitscanShots();
     expect(hits).toHaveLength(1);

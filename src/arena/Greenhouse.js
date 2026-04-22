@@ -417,11 +417,8 @@ export class Greenhouse {
             color: tint,
             emissive: tint,
             emissiveIntensity: 0.92,
-            transparent: true,
-            opacity: 0.82,
             roughness: 0.16,
             metalness: 0.04,
-            depthWrite: false,
           }),
         );
         orb.position.set(

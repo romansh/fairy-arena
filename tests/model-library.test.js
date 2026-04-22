@@ -47,8 +47,9 @@ describe('Dome shell filtering', () => {
     recolorFairyMesh(second, 0x4ee46f);
 
     expect(first.getObjectByName('fairyTorso').material).not.toBe(second.getObjectByName('fairyTorso').material);
-    expect(first.getObjectByName('fairyTorso').material.color.getHex()).toBe(0xff5f9f);
-    expect(second.getObjectByName('fairyTorso').material.color.getHex()).toBe(0x4ee46f);
+    expect(first.getObjectByName('fairyTorso').material.color.getHex()).not.toBe(second.getObjectByName('fairyTorso').material.color.getHex());
+    expect(first.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(0xff5f9f);
+    expect(second.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(0x4ee46f);
   });
 
   it('recolors nameless loaded fairy palette materials when node names are unavailable', () => {
@@ -62,5 +63,23 @@ describe('Dome shell filtering', () => {
 
     expect(namelessMesh.material.color.getHex()).toBe(0x4ee46f);
     expect(namelessMesh.material.emissive.getHex()).toBe(0x4ee46f);
+  });
+
+  it('strips baked palette texture maps before applying runtime team colors', () => {
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff });
+    material.name = 'PaletteMaterial001';
+    material.map = new THREE.Texture();
+    material.emissiveMap = new THREE.Texture();
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    torso.name = 'fairyTorso';
+    const fairyRoot = new THREE.Group();
+    fairyRoot.add(torso);
+
+    recolorFairyMesh(fairyRoot, 0x4ee46f);
+
+    expect(torso.material.map).toBe(null);
+    expect(torso.material.emissiveMap).toBe(null);
+    expect(torso.material.emissive.getHex()).toBe(0x4ee46f);
   });
 });

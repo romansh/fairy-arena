@@ -72,6 +72,88 @@ describe('Bot aggression tuning', () => {
     expect(bot.targetEntity).toBe(activeFairy);
   });
 
+  it('switches to evade when any cloud tail segment is too close even if the head is farther away', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 5, 0);
+    bot.health = 100;
+
+    bot._decide({
+      hazards: [],
+      flowers: [],
+      entities: [],
+      cloud: {
+        position: new THREE.Vector3(12, 5, 0),
+        radius: 1.8,
+        tail: [{ segmentPosition: new THREE.Vector3(2.8, 5, 0), radius: 1.2 }],
+        getDangerNodes() {
+          return [
+            { position: this.position, radius: this.radius },
+            { position: this.tail[0].segmentPosition, radius: this.tail[0].radius },
+          ];
+        },
+        isActive() { return true; },
+      },
+    });
+
+    expect(bot.aiState).toBe('evade');
+  });
+
+  it('dives and accelerates away toward the arena edge while evading a nearby cloud above it', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(1, 7, 0);
+    bot.velocity.set(0, 0, 0);
+    bot._thrustCooldown = 9999;
+
+    bot._doEvade(0.5, {
+      cloud: {
+        position: new THREE.Vector3(0, 10, 0),
+        radius: 1.8,
+        tail: [],
+        getDangerNodes() {
+          return [{ position: this.position, radius: this.radius }];
+        },
+      },
+    });
+
+    expect(bot.velocity.x).toBeGreaterThan(0.5);
+    expect(bot.velocity.y).toBeLessThan(0);
+  });
+
+  it('penalizes attacking targets that keep the bot too close to the cloud', () => {
+    const bot = new Bot(0xffffff, 'hard');
+    bot.position.set(0, 5, 0);
+    bot.health = 100;
+
+    const riskyTarget = {
+      id: 1,
+      isDead: false,
+      type: 'player',
+      gameState: 'active',
+      position: new THREE.Vector3(3, 5, 0),
+    };
+    const saferTarget = {
+      id: 2,
+      isDead: false,
+      type: 'player',
+      gameState: 'active',
+      position: new THREE.Vector3(8, 5, 8),
+    };
+
+    bot._decide({
+      hazards: [],
+      flowers: [],
+      entities: [bot, riskyTarget, saferTarget],
+      cloud: {
+        position: new THREE.Vector3(9, 5, 0),
+        tail: [],
+        isActive() { return true; },
+      },
+    });
+
+    expect(bot.aiState).toBe('attack');
+    expect(bot.targetEntity).toBe(saferTarget);
+  });
+
   it('uses runtime speed multiplier for its own thrust movement', () => {
     const slowBot = new Bot(0xffffff, 'medium');
     const fastBot = new Bot(0xffffff, 'medium');

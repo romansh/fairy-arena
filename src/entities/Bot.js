@@ -16,6 +16,31 @@ const _botTargetVelocity = new THREE.Vector3();
 const _botAimPoint = new THREE.Vector3();
 const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
 
+function getCloudDangerNodes(cloud) {
+  if (!cloud) return [];
+  if (typeof cloud.getDangerNodes === 'function') return cloud.getDangerNodes();
+  const nodes = [];
+  if (cloud.position) {
+    nodes.push({ position: cloud.position, radius: cloud.radius ?? 1.8, isHead: true });
+  }
+  for (const node of cloud.tail ?? []) {
+    nodes.push({ position: node.segmentPosition ?? node.position, radius: node.radius ?? cloud.segmentRadius ?? 1.2, isHead: false });
+  }
+  return nodes.filter((node) => node.position);
+}
+
+function getNearestCloudThreat(position, cloud) {
+  let best = null;
+  for (const node of getCloudDangerNodes(cloud)) {
+    const radius = Math.max(0.5, node.radius ?? 1);
+    const gap = position.distanceTo(node.position) - radius;
+    if (!best || gap < best.gap) {
+      best = { gap, node };
+    }
+  }
+  return best;
+}
+
 function isAttackableTarget(bot, entity) {
   return !!entity
     && entity !== bot
@@ -127,9 +152,9 @@ export class Bot extends Fairy {
     const { hazards, flowers, entities, cloud } = gameState;
 
     if (cloud) {
-      const cloudDist = dist(this.position, cloud.position);
-      const panicRadius = 5.8 + cloud.tail.length * 0.28;
-      if (cloudDist < panicRadius) {
+      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const panicRadius = 6.4 + (cloud.tail?.length ?? 0) * 0.42;
+      if (nearestThreat && nearestThreat.gap < panicRadius) {
         this.aiState = 'evade';
         return;
       }
@@ -154,7 +179,10 @@ export class Bot extends Fairy {
         if (!isAttackableTarget(this, e)) continue;
         const d = dist(this.position, e.position);
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
-        const pushScore = d * 0.45 + cloudDistance * 0.95;
+        const selfCloudDistance = cloud ? dist(cloud.position, this.position) : 999;
+        if (cloud && selfCloudDistance < 12 && cloudDistance < 7) continue;
+        const cloudPenalty = Math.max(0, 13 - cloudDistance) * 2.9 + Math.max(0, 11 - selfCloudDistance) * 1.8;
+        const pushScore = d * 0.45 + cloudDistance * 0.95 + cloudPenalty;
         if (pushScore < nearestScore) { nearestScore = pushScore; nearest = e; }
       }
       if (nearest) {
@@ -217,23 +245,43 @@ export class Bot extends Fairy {
   _doEvade(dt, gameState) {
     const cloud = gameState?.cloud ?? null;
     if (cloud) {
-      _tmpDir.subVectors(this.position, cloud.position);
+      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const threatPosition = nearestThreat?.node?.position ?? cloud.position;
+      _tmpDir.subVectors(this.position, threatPosition);
+      if (_tmpDir.lengthSq() < 0.0001) {
+        _tmpDir.set(this.position.x || 1, 0, this.position.z || 0.5);
+      }
       const panicDist = Math.max(0.5, _tmpDir.length());
-      // Full 3D evasion — flee in all axes
       _tmpDir.normalize();
-      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.8 + Math.max(0, 1.2 - panicDist * 0.14)) * dt);
 
-      // add lateral + vertical panic drift so bots scatter in all directions
+      const edgeRadius = 19.2;
+      const escapeAltitude = threatPosition.y >= this.position.y
+        ? THREE.MathUtils.clamp(2.2 + Math.sin(this.id) * 0.4, 1.8, 3.2)
+        : THREE.MathUtils.clamp(this._preferredAltitude - 1.8, 2.2, 9.5);
+      const escapeTarget = _desiredAttackPoint.set(
+        _tmpDir.x * edgeRadius,
+        escapeAltitude,
+        _tmpDir.z * edgeRadius,
+      );
+      const escapeDir = _separationDir.subVectors(escapeTarget, this.position);
+      if (escapeDir.lengthSq() > 0.0001) {
+        escapeDir.normalize();
+      }
+
+      const panicBoost = 1.05 + Math.max(0, 1.7 - panicDist * 0.16);
+      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.9 * panicBoost) * dt);
+      this.velocity.addScaledVector(escapeDir, this._scaledThrust(1.15 * panicBoost) * dt);
+
       const sideX = -_tmpDir.z;
       const sideZ = _tmpDir.x;
       const sideLen = Math.hypot(sideX, sideZ) || 1;
       const phaseH = Math.sin(performance.now() * 0.0016 + this.id) > 0 ? 1 : -1;
-      const phaseV = Math.cos(performance.now() * 0.0021 + this.id * 1.3) > 0 ? 1 : -1;
-      const sideMul = this._scaledThrust(0.6) * dt * phaseH;
+      const sideMul = this._scaledThrust(0.72) * dt * phaseH;
       this.velocity.x += (sideX / sideLen) * sideMul;
       this.velocity.z += (sideZ / sideLen) * sideMul;
-      // vertical scatter — prevents bots clumping at same altitude
-      this.velocity.y += this._scaledThrust(0.45) * dt * phaseV;
+
+      const verticalBias = threatPosition.y >= this.position.y ? -1.2 : 0.55;
+      this.velocity.y += this._scaledThrust(0.52) * dt * verticalBias;
     } else {
       _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
       this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.5) * dt);
@@ -270,7 +318,8 @@ export class Bot extends Fairy {
       // Get between target and away-from-cloud direction
       _desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
       if (_desiredAttackPoint.lengthSq() > 0.0001) {
-        _desiredAttackPoint.normalize().multiplyScalar(8).add(this.targetEntity.position);
+        const standoff = this.position.distanceTo(cloud.position) < 10 ? 10.5 : 8;
+        _desiredAttackPoint.normalize().multiplyScalar(standoff).add(this.targetEntity.position);
       } else {
         _desiredAttackPoint.copy(this.targetEntity.position);
       }
@@ -280,6 +329,7 @@ export class Bot extends Fairy {
 
     const toTarget = _tmpDir.subVectors(_desiredAttackPoint, this.position);
     const distance = toTarget.length();
+    const cloudGap = cloud ? this.position.distanceTo(cloud.position) : Infinity;
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
 
@@ -292,6 +342,17 @@ export class Bot extends Fairy {
     } else {
       toTarget.normalize();
       this.velocity.addScaledVector(toTarget, this._scaledThrust(0.3 * kbFactor) * dt);
+    }
+
+    if (cloud && cloudGap < 8.5) {
+      const fleeDir = _botAimDirection.subVectors(this.position, cloud.position);
+      if (fleeDir.lengthSq() > 0.0001) {
+        fleeDir.normalize();
+        this.velocity.addScaledVector(fleeDir, this._scaledThrust((8.5 - cloudGap) * 0.18) * dt);
+      }
+      if (cloud.position.y >= this.position.y) {
+        this.velocity.y -= this._scaledThrust(0.28) * dt;
+      }
     }
 
     // strafe sideways for orbiting

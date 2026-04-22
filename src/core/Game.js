@@ -447,12 +447,13 @@ export class Game {
 
   _persistRoundProgress() {
     const storage = globalThis?.localStorage;
-    if (!storage?.setItem) return;
-    storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
-      currentTeamSize: this._getCurrentTeamSize(),
-      completedRounds: this._getCompletedRoundCount(),
-      roundClearCounts: this._roundClearCounts,
-    }));
+    if (storage?.setItem) {
+      storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
+        currentTeamSize: this._getCurrentTeamSize(),
+        completedRounds: this._getCompletedRoundCount(),
+        roundClearCounts: this._roundClearCounts,
+      }));
+    }
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
   }
 
@@ -565,12 +566,49 @@ export class Game {
     this._updateTeamObjectivesUI();
   }
 
+  _getTeamActiveCount(teamId) {
+    let count = 0;
+    let knownMembers = 0;
+    const expectedMembers = teamId === 0
+      ? Math.max(0, this._getCurrentTeamSize() - 1) + (this.player ? 1 : 0)
+      : Math.max(0, this._getCurrentTeamSize());
+    if (teamId === 0 && this.player && !this.player.isDead && (this.player.gameState == null || this.player.gameState === 'active')) {
+      count += 1;
+      knownMembers += 1;
+    } else if (teamId === 0 && this.player) {
+      knownMembers += 1;
+    }
+    for (const bot of this.bots ?? []) {
+      if (bot.teamId !== teamId) continue;
+      knownMembers += 1;
+      if (bot.isDead || (bot.gameState != null && bot.gameState !== 'active')) continue;
+      count += 1;
+    }
+    if (knownMembers >= expectedMembers && knownMembers > 0) return count;
+    return Math.max(0, this._getCurrentTeamSize() - this._getTeamCapturedCount(teamId));
+  }
+
+  _getTeamCapturedCount(teamId) {
+    return Math.max(0, Math.round(this.teamCloudCaptures?.[teamId] ?? 0));
+  }
+
+  _registerTeamCloudCapture(teamId, count = 1) {
+    if (teamId !== 0 && teamId !== 1) return;
+    const safeCount = Math.max(0, Math.round(count));
+    this.teamCloudCaptures[teamId] = Math.min(
+      this._getCurrentTeamSize(),
+      this._getTeamCapturedCount(teamId) + safeCount,
+    );
+  }
+
   _updateTeamObjectivesUI() {
     this.hud?.updateCloudCatchSummary?.({
-      enemyCaptured: this.teamCloudCaptures[1] ?? 0,
+      enemyCaptured: this._getTeamCapturedCount(1),
       enemyTotal: this._getCurrentTeamSize(),
-      playerCaptured: this.teamCloudCaptures[0] ?? 0,
+      enemyAlive: this._getTeamActiveCount(1),
+      playerCaptured: this._getTeamCapturedCount(0),
       playerTotal: this._getCurrentTeamSize(),
+      playerAlive: this._getTeamActiveCount(0),
       enemyColor: TEAM_COLORS[1],
       playerColor: TEAM_COLORS[0],
     });
@@ -587,12 +625,12 @@ export class Game {
   }
 
   _getTeamColorHex(entity) {
+    if (typeof entity?.color === 'number') {
+      return `#${entity.color.toString(16).padStart(6, '0')}`;
+    }
     const teamId = entity?.teamId;
     if (teamId != null && TEAM_COLORS[teamId] != null) {
       return `#${TEAM_COLORS[teamId].toString(16).padStart(6, '0')}`;
-    }
-    if (typeof entity?.color === 'number') {
-      return `#${entity.color.toString(16).padStart(6, '0')}`;
     }
     return '#ffd978';
   }
@@ -616,14 +654,11 @@ export class Game {
     if (!bot || !this.hud) return;
     const isPlayerTeam = bot.teamId === 0;
     const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
-    const captured = this.teamCloudCaptures[bot.teamId] ?? 0;
-    const remaining = Math.max(0, this._getCurrentTeamSize() - captured);
+    const remaining = this._getTeamActiveCount(bot.teamId);
     const remainingLabel = isPlayerTeam
       ? (remaining === 1 ? 'ally still in' : 'allies still in')
       : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
-    const message = isPlayerTeam
-      ? `${label} got scooped. ${remaining} ${remainingLabel}.`
-      : `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    const message = `${label} got scooped. ${remaining} ${remainingLabel}.`;
     this.hud.showCaptureAlert(message, this._getTeamColorHex(bot), 'capture');
   }
 
@@ -639,8 +674,8 @@ export class Game {
     if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
 
     const elapsed = this.scoring?.roundTime ?? 0;
-    const enemyRemaining = Math.max(0, this._getCurrentTeamSize() - (this.teamCloudCaptures[1] ?? 0));
-    const allyRemaining = Math.max(0, this._getCurrentTeamSize() - (this.teamCloudCaptures[0] ?? 0));
+    const enemyRemaining = this._getTeamActiveCount(1);
+    const allyRemaining = this._getTeamActiveCount(0);
     const halfThreshold = Math.ceil(this._getCurrentTeamSize() * 0.5);
 
     if (elapsed >= 8) {
@@ -661,19 +696,19 @@ export class Game {
   }
 
   _isTeamFullyCaptured(teamId) {
-    return (this.teamCloudCaptures[teamId] ?? 0) >= this._getCurrentTeamSize();
+    return this._getTeamCapturedCount(teamId) >= this._getCurrentTeamSize();
   }
 
   _handleFullTeamCapture(teamId) {
     const teamLabel = teamId === 0 ? 'Your team' : 'Enemy team';
     const teamColor = teamId === 0 ? this._getTeamColorHex({ teamId: 0 }) : this._getTeamColorHex({ teamId: 1 });
     this.hud?.showKillFeed?.('Arena', `${teamLabel} fully on the cloud`);
+    this._recordRoundClear(this._getRoundIndex());
+    this._persistRoundProgress();
     if (teamId === 1) {
       const earnedCoins = this._getCompletedRoundCount() + 1;
       const reachedMastery = earnedCoins >= ROUND_PROGRESS_MAX_WINS;
       const nextRound = this._getRoundNumber() + 1;
-      this._recordRoundClear(earnedCoins - 1);
-      this._persistRoundProgress();
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
       this.hud?.playCoinAward?.(earnedCoins - 1, ROUND_PROGRESS_MAX_WINS, reachedMastery, this._roundClearCounts);
       this._scheduleRoundReset(
@@ -734,10 +769,7 @@ export class Game {
     if (!bot) return;
 
     if (bot.teamId === 0 || bot.teamId === 1) {
-      this.teamCloudCaptures[bot.teamId] = Math.min(
-        this._getCurrentTeamSize(),
-        (this.teamCloudCaptures[bot.teamId] ?? 0) + 1,
-      );
+      this._registerTeamCloudCapture(bot.teamId);
     }
     if (this.player && !this.player.isDead) {
       const distanceToPlayer = bot.position.distanceTo(this.player.position);
@@ -1499,6 +1531,7 @@ export class Game {
   }
 
   _onPlayerCaughtByCloud() {
+    this._registerTeamCloudCapture(0);
     this.player.onDeath();
     this.weapon?.cleanup?.(this.renderer?.scene);
     emitFairyDeathEffects(this.particles, this.player);
@@ -1510,6 +1543,11 @@ export class Game {
     this.audio.play('capture', 0.9);
     this.audio.play('explosion', 0.28);
     this.juice.addScreenShake(0.5);
+    this.hud?.showCaptureAlert?.('You got scooped. Your team is down one flyer.', this._getTeamColorHex(this.player), 'capture');
+    this._updateTeamObjectivesUI();
+    if (this._isTeamFullyCaptured(0)) {
+      this._handleFullTeamCapture(0);
+    }
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
     this.respawnFlow?.beginDeathBeat?.({

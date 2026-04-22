@@ -38,13 +38,16 @@ export class HUD {
       'letter-spacing:0.6px',
       'backdrop-filter:blur(8px)',
       'pointer-events:none',
+      `height:${this._getRoundPanelTargetHeight()}px`,
+      'box-sizing:border-box',
     ].join(';');
     const title = document.createElement('div');
     title.textContent = 'Teams Alive';
     title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.25px';
     this._cloudCounter.appendChild(title);
     const teams = document.createElement('div');
-    teams.style.cssText = 'display:flex;align-items:flex-start;gap:12px';
+    teams.style.cssText = 'display:flex;align-items:stretch;gap:12px;flex:1;min-height:0;width:100%';
+    this._cloudTeams = teams;
     this._cloudCounter.appendChild(teams);
     this._cloudAlly = this._createTeamCounterRow('Allies');
     this._cloudEnemy = this._createTeamCounterRow('Enemies');
@@ -52,16 +55,31 @@ export class HUD {
     this._hud.appendChild(this._cloudCounter);
   }
 
+  _getRoundPanelTargetHeight(total = 10) {
+    return 24 + 15 + total * 26 + total * 8;
+  }
+
+  _syncCloudCounterHeight(total = 10) {
+    if (!this._cloudCounter || !this._cloudTeams) return;
+    const measuredHeight = Math.max(
+      Math.round(this._roundProgress?.getBoundingClientRect?.().height ?? 0),
+      Math.round(this._roundProgress?.offsetHeight ?? 0),
+    );
+    const targetHeight = Math.max(this._getRoundPanelTargetHeight(total), measuredHeight);
+    this._cloudCounter.style.height = `${targetHeight}px`;
+    this._cloudTeams.style.height = `${Math.max(0, targetHeight - 46)}px`;
+  }
+
   _createTeamCounterRow(label) {
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px;min-width:56px';
+    row.style.cssText = 'display:flex;flex:1;flex-direction:column;align-items:center;gap:6px;min-width:56px;min-height:0';
 
     const name = document.createElement('span');
     name.textContent = label;
     name.style.cssText = 'font:800 11px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:0.5px';
 
     const chips = document.createElement('div');
-    chips.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:5px;min-height:18px';
+    chips.style.cssText = 'display:flex;flex:1;flex-direction:column;justify-content:space-between;align-items:center;gap:5px;min-height:0;width:100%';
 
     const count = document.createElement('span');
     count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums';
@@ -76,12 +94,14 @@ export class HUD {
     target.name.style.color = color;
     target.count.textContent = `${alive}/${total}`;
     target.count.style.color = color;
+    target.chips.style.justifyContent = total > 2 ? 'space-between' : 'center';
 
     while (target.chips.children.length < total) {
       const chip = document.createElement('div');
       chip.style.cssText = [
         'width:18px',
         'height:18px',
+        'flex:0 0 auto',
         'border-radius:999px',
         'border:1px solid rgba(255,255,255,0.18)',
         'transition:opacity 180ms ease, transform 180ms ease, background 180ms ease, box-shadow 180ms ease',
@@ -227,6 +247,7 @@ export class HUD {
     }
 
     document.body.appendChild(this._roundProgress);
+    this._syncCloudCounterHeight(total);
     this.updateRoundProgress(0, total, []);
   }
 
@@ -236,8 +257,8 @@ export class HUD {
     const allyTotal = Math.max(0, summary.playerTotal ?? 0);
     const enemyCaptured = Math.max(0, summary.enemyCaptured ?? 0);
     const allyCaptured = Math.max(0, summary.playerCaptured ?? 0);
-    const enemyAlive = Math.max(0, enemyTotal - (summary.enemyCaptured ?? 0));
-    const allyAlive = Math.max(0, allyTotal - (summary.playerCaptured ?? 0));
+    const enemyAlive = Math.max(0, Math.round(summary.enemyAlive ?? (enemyTotal - enemyCaptured)));
+    const allyAlive = Math.max(0, Math.round(summary.playerAlive ?? (allyTotal - allyCaptured)));
     const enemyColor = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
     const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
     this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
@@ -246,8 +267,11 @@ export class HUD {
 
   updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
     if (!this._progressSlots?.length) return;
+    this._syncCloudCounterHeight(total);
     for (let index = 0; index < this._progressSlots.length; index++) {
       const active = index < completed && index < total;
+      const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
+      const current = index === Math.min(completed, total - 1);
       this._progressSlots[index].style.opacity = active ? '1' : '0.55';
       this._progressSlots[index].style.transform = active ? 'scale(1)' : 'scale(0.92)';
       this._progressSlots[index].style.borderColor = active ? 'rgba(255,233,136,0.96)' : 'rgba(255,223,132,0.3)';
@@ -256,12 +280,16 @@ export class HUD {
         : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
       this._progressSlots[index].style.boxShadow = active
         ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
-        : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
+        : (current && count > 0)
+          ? '0 0 16px rgba(255,192,94,0.22), inset 0 0 0 1px rgba(255,255,255,0.08)'
+          : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
       const badge = this._progressCounts?.[index] ?? null;
       if (badge) {
-        const count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
         badge.style.display = count > 0 ? 'flex' : 'none';
         badge.textContent = count > 0 ? `${count}` : '';
+        badge.style.background = current && !active ? 'rgba(36,22,10,0.96)' : 'rgba(12,18,28,0.92)';
+        badge.style.borderColor = current && !active ? 'rgba(255,194,112,0.62)' : 'rgba(255,231,140,0.38)';
+        badge.style.color = current && !active ? '#ffd796' : '#ffe8a1';
       }
     }
   }

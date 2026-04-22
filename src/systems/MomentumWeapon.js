@@ -26,9 +26,23 @@ const _movingBetween = new THREE.Vector3();
 const _movingClosestA = new THREE.Vector3();
 const _movingClosestB = new THREE.Vector3();
 const _staticHitPoint = new THREE.Vector3();
+const CLOSE_RANGE_AIM_FALLOFF = 2.25;
+const CLOSE_RANGE_AIM_BONUS = 0.12;
 
-function getEntityAimRadius(entity) {
-  return entity?.getAimCollisionRadius?.() ?? entity?.aimCollisionRadius ?? entity?.radius ?? 0;
+function isFairyLikeTarget(entity) {
+  return entity?.type === 'fairy' || entity?.type === 'player' || entity?.type === 'bot';
+}
+
+function getEntityAimRadius(entity, rayOrigin = null) {
+  const baseRadius = entity?.getAimCollisionRadius?.() ?? entity?.aimCollisionRadius ?? entity?.radius ?? 0;
+  if (!rayOrigin || !entity?.position || !isFairyLikeTarget(entity)) return baseRadius;
+
+  const separation = rayOrigin.distanceTo(entity.position);
+  const fadeDistance = baseRadius + CLOSE_RANGE_AIM_FALLOFF;
+  if (separation >= fadeDistance) return baseRadius;
+
+  const bonusRatio = 1 - THREE.MathUtils.clamp((separation - baseRadius) / CLOSE_RANGE_AIM_FALLOFF, 0, 1);
+  return baseRadius + CLOSE_RANGE_AIM_BONUS * bonusRatio;
 }
 
 export function getRocketSpawnPosition(fairy, direction, target = new THREE.Vector3()) {
@@ -57,7 +71,14 @@ export function getPlayerShotDirection(origin, camera, fallbackDirection, target
 
   for (const entity of targets) {
     if (!entity || entity === owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
-    const t = intersectRaySphere(camera.position, _cameraAimDir, entity.position, getEntityAimRadius(entity), hitDistance);
+    const t = intersectRayMovingSphere(
+      camera.position,
+      _cameraAimDir,
+      entity.previousPosition ?? entity.position,
+      entity.position,
+      getEntityAimRadius(entity, camera.position),
+      hitDistance,
+    );
     if (t !== null && t < hitDistance) {
       hitDistance = t;
       hitFound = true;
@@ -99,15 +120,75 @@ export function getPlayerVisualOrigin(fairy, camera, direction, target = new THR
 
 function intersectRaySphere(origin, direction, center, radius, maxDist) {
   _targetOffset.subVectors(center, origin);
+  const r2 = radius * radius;
+  const offsetLenSq = _targetOffset.lengthSq();
+  if (offsetLenSq <= r2) return 0;
+
   const tca = _targetOffset.dot(direction);
   if (tca < 0 || tca > maxDist) return null;
-  const d2 = _targetOffset.lengthSq() - tca * tca;
-  const r2 = radius * radius;
+  const d2 = offsetLenSq - tca * tca;
   if (d2 > r2) return null;
   const thc = Math.sqrt(r2 - d2);
-  const t = tca - thc;
-  if (t < 0 || t > maxDist) return null;
-  return t;
+  const entry = tca - thc;
+  if (entry >= 0 && entry <= maxDist) return entry;
+  const exit = tca + thc;
+  if (exit >= 0 && exit <= maxDist) return 0;
+  return null;
+}
+
+function intersectRayMovingSphere(origin, direction, centerStart, centerEnd, radius, maxDist) {
+  const currentHit = intersectRaySphere(origin, direction, centerEnd, radius, maxDist);
+  if (currentHit !== null) return currentHit;
+
+  const previousHit = intersectRaySphere(origin, direction, centerStart, radius, maxDist);
+  if (previousHit !== null) return previousHit;
+
+  _movingAStart.copy(origin);
+  _movingAEnd.copy(origin).addScaledVector(direction, maxDist);
+  _movingBStart.copy(centerStart);
+  _movingBEnd.copy(centerEnd);
+  _movingDirA.subVectors(_movingAEnd, _movingAStart);
+  _movingDirB.subVectors(_movingBEnd, _movingBStart);
+  _movingBetween.subVectors(_movingAStart, _movingBStart);
+
+  const a = _movingDirA.dot(_movingDirA);
+  const e = _movingDirB.dot(_movingDirB);
+  const f = _movingDirB.dot(_movingBetween);
+
+  let s = 0;
+  let t = 0;
+
+  if (a <= 1e-6 && e <= 1e-6) {
+    return _movingAStart.distanceTo(_movingBStart) <= radius ? 0 : null;
+  }
+
+  if (a <= 1e-6) {
+    t = THREE.MathUtils.clamp(f / e, 0, 1);
+  } else {
+    const c = _movingDirA.dot(_movingBetween);
+    if (e <= 1e-6) {
+      s = THREE.MathUtils.clamp(-c / a, 0, 1);
+    } else {
+      const b = _movingDirA.dot(_movingDirB);
+      const denom = a * e - b * b;
+      if (denom !== 0) {
+        s = THREE.MathUtils.clamp((b * f - c * e) / denom, 0, 1);
+      }
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = THREE.MathUtils.clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = THREE.MathUtils.clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+
+  _movingClosestA.copy(_movingDirA).multiplyScalar(s).add(_movingAStart);
+  _movingClosestB.copy(_movingDirB).multiplyScalar(t).add(_movingBStart);
+  if (_movingClosestA.distanceTo(_movingClosestB) > radius) return null;
+  return s * maxDist;
 }
 
 function reflectRocket(rocket, normal) {
@@ -171,16 +252,34 @@ export class MomentumWeapon {
         fairy.onFire(); // instant recharge implies we still call fire to reset but we should change cooldown
         
         let hit = null;
+        let hitCloud = false;
         let hitDistance = LASER_RANGE;
         
         for (let i = 0; i < fairies.length; i++) {
           const target = fairies[i];
-          if (target === fairy || target.isDead) continue;
+          if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
 
-          const distance = this._intersectSphere(origin, dir, target.position, getEntityAimRadius(target), hitDistance);
+          const distance = intersectRayMovingSphere(
+            origin,
+            dir,
+            target.previousPosition ?? target.position,
+            target.position,
+            getEntityAimRadius(target, origin),
+            hitDistance,
+          );
           if (distance !== null && distance < hitDistance) {
             hitDistance = distance;
             hit = target;
+            hitCloud = false;
+          }
+        }
+
+        if (cloud && cloud.health > 0) {
+          const cloudDistance = this._intersectSphere(origin, dir, cloud.position, cloud.radius, hitDistance);
+          if (cloudDistance !== null && cloudDistance < hitDistance) {
+            hitDistance = cloudDistance;
+            hit = null;
+            hitCloud = true;
           }
         }
 
@@ -188,9 +287,10 @@ export class MomentumWeapon {
         if (staticHit && staticHit.distance < hitDistance) {
           hitDistance = staticHit.distance;
           hit = null;
+          hitCloud = false;
         }
         
-        if (hit) {
+        if (hit || hitCloud) {
           const hitPoint = origin.clone().addScaledVector(dir, hitDistance);
           this._hitscanHits.push({
            type: 'plasma',
@@ -200,7 +300,7 @@ export class MomentumWeapon {
            position: hitPoint.clone(),
            endPoint: hitPoint,
            hitEntity: hit,
-           hitCloud: false,
+           hitCloud,
            sideSign: Math.sign((-dir.z) + dir.x) || 1,
            distance: hitDistance,
           });
@@ -312,7 +412,14 @@ export class MomentumWeapon {
     // Raycast against entities
     for (const entity of fairies) {
       if (entity === fairy || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
-      const t = this._intersectSphere(origin, direction, entity.position, getEntityAimRadius(entity), hitDistance);
+      const t = intersectRayMovingSphere(
+        origin,
+        direction,
+        entity.previousPosition ?? entity.position,
+        entity.position,
+        getEntityAimRadius(entity, origin),
+        hitDistance,
+      );
       if (t !== null && t < hitDistance) {
         hitDistance = t;
         hitEntity = entity;
@@ -483,7 +590,7 @@ export class MomentumWeapon {
           bolt.position,
           entity.previousPosition ?? entity.position,
           entity.position,
-          getEntityAimRadius(entity),
+          getEntityAimRadius(entity, bolt.previousPosition),
         );
         if (distance !== null && distance < hitDistance) {
           hitDistance = distance;
@@ -751,7 +858,7 @@ export class MomentumWeapon {
       let proximityHit = false;
       for (const e of entities) {
         if (e.isDead || e === r.owner || e.type === 'rocket') continue;
-        const aimRadius = getEntityAimRadius(e);
+        const aimRadius = getEntityAimRadius(e, r.position);
 
         const sweptHit = this._intersectSegmentMovingSphere(
           r.previousPosition ?? r.position,

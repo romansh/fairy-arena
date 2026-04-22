@@ -3,7 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import {
+  createCloudMesh,
   createFairyMesh,
+  createFanMesh,
   createRocketMesh,
   createFlowerMesh,
   createDomeMesh,
@@ -50,6 +52,9 @@ async function exportBinary(object3d) {
 
 const models = [
   ['fairy', () => createFairyMesh()],
+  ['cloud-head', () => createCloudMesh(1, true)],
+  ['cloud-segment', () => createCloudMesh(1, false)],
+  ['fan', () => createFanMesh()],
   ['rocket', () => createRocketMesh()],
   ['flower-daisy', () => createFlowerMesh('daisy', 10)],
   ['flower-lavender', () => createFlowerMesh('lavender', 9)],

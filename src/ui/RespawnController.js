@@ -16,8 +16,8 @@ export class RespawnController {
     ].join(';');
     this._overlay.innerHTML = [
       '<div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">',
-      '<div data-role="title" style="font:900 54px/1 system-ui,sans-serif;letter-spacing:2px;color:#ffe38f;text-shadow:0 0 24px rgba(255,161,214,0.36)"></div>',
-      '<div data-role="sub" style="font:700 18px/1.2 system-ui,sans-serif;letter-spacing:0.6px;color:rgba(186,255,222,0.88)"></div>',
+      '<div data-role="title" style="font:900 clamp(64px,7vw,88px)/1 system-ui,sans-serif;letter-spacing:2.4px;color:#ffe38f;text-shadow:0 0 24px rgba(255,161,214,0.36)"></div>',
+      '<div data-role="sub" style="font:800 clamp(22px,2.1vw,28px)/1.2 system-ui,sans-serif;letter-spacing:0.8px;color:rgba(186,255,222,0.88)"></div>',
       '</div>',
     ].join('');
     document.body.appendChild(this._overlay);
@@ -28,7 +28,7 @@ export class RespawnController {
   }
 
   beginDeathBeat(cause = {}) {
-    const title = cause.kind === 'caught' ? 'The cloud got you' : 'You were pushed';
+    const title = cause.kind === 'caught' ? 'The Cloud Got You' : 'You Were Pushed';
     this.state = 'death-beat';
     this._timer = cause.duration ?? 0.46;
     this._pendingRejoin = false;
@@ -48,7 +48,7 @@ export class RespawnController {
       this._timer = Math.max(0, this._timer - dt);
       if (this._timer <= 0) {
         this.state = 'prompt';
-        this._titleEl.textContent = this._promptTitle || 'You were pushed';
+        this._titleEl.textContent = this._promptTitle || 'You Were Pushed';
         this._subEl.textContent = 'Click to rejoin';
         this._overlay.style.opacity = '1';
       }
@@ -84,7 +84,7 @@ export class RespawnController {
     this._timer = 0;
     this._pendingRejoin = false;
     this._deathFocus = null;
-    this._promptTitle = 'You were pushed';
+    this._promptTitle = 'You Were Pushed';
     this._overlay.style.opacity = '0';
   }
 }

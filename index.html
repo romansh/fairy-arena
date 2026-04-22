@@ -24,13 +24,14 @@
     @keyframes dmgFloat { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-60px); } }
     #crosshair {
       position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
-      width: 30px; height: 30px; opacity: 0.72;
+      width: 38px; height: 38px; opacity: 0.84;
+      filter: drop-shadow(0 0 8px rgba(255,255,255,0.28));
     }
     #crosshair::before, #crosshair::after {
       content: ''; position: absolute; background: #fff;
     }
-    #crosshair::before { width: 3px; height: 100%; left: 50%; transform: translateX(-50%); }
-    #crosshair::after { height: 3px; width: 100%; top: 50%; transform: translateY(-50%); }
+    #crosshair::before { width: 4px; height: 100%; left: 50%; transform: translateX(-50%); }
+    #crosshair::after { height: 4px; width: 100%; top: 50%; transform: translateY(-50%); }
     #intro-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;

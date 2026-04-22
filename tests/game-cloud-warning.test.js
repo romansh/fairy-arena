@@ -169,6 +169,64 @@ describe('Game cloud warning', () => {
     );
   });
 
+  it('records an attempt for the cleared round before advancing', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn(), playCoinAward: vi.fn() };
+    game._roundClearCounts = Array.from({ length: 10 }, () => 0);
+    game._getTeamColorHex = () => '#ffeeaa';
+    game._getRoundIndex = () => 2;
+    game._getCompletedRoundCount = () => 2;
+    game._getRoundNumber = () => 3;
+    game._persistRoundProgress = Game.prototype._persistRoundProgress;
+    game._recordRoundClear = Game.prototype._recordRoundClear;
+    game._getCurrentTeamSize = () => 5;
+    game._scheduleRoundReset = vi.fn();
+
+    game._handleFullTeamCapture(1);
+
+    expect(game._roundClearCounts[2]).toBe(1);
+    expect(game.hud.playCoinAward).toHaveBeenCalledWith(2, 10, false, expect.arrayContaining([0, 0, 1]));
+  });
+
+  it('records an attempt for the current round when the player team loses', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
+    game._roundClearCounts = Array.from({ length: 10 }, () => 0);
+    game._getTeamColorHex = () => '#ff88aa';
+    game._getRoundIndex = () => 4;
+    game._persistRoundProgress = Game.prototype._persistRoundProgress;
+    game._recordRoundClear = Game.prototype._recordRoundClear;
+    game._scheduleRoundReset = vi.fn();
+
+    game._handleFullTeamCapture(0);
+
+    expect(game._roundClearCounts[4]).toBe(1);
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Your team fully on the cloud. Try again from this round.',
+      '#ff88aa',
+      'round-loss',
+    );
+  });
+
+  it('uses the captured bot visual color for the cloud alert when it differs from the default team palette', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn() };
+    game._getTeamActiveCount = () => 2;
+    game._getTeamColorHex = Game.prototype._getTeamColorHex;
+
+    Game.prototype._showCloudCaptureAlert.call(game, {
+      teamId: 1,
+      name: 'Enemy Ace',
+      color: 0x8b5a2b,
+    });
+
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Enemy Ace got scooped. 2 enemies still flying.',
+      '#8b5a2b',
+      'capture',
+    );
+  });
+
   it('does not warn for distant tail segments across the arena', () => {
     const game = createGameWarningHarnessWithNodes([
       { position: new THREE.Vector3(-20, 0, 0), radius: 2 },

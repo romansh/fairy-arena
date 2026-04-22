@@ -4,8 +4,20 @@ import { CloudMonster } from '../src/entities/CloudMonster.js';
 import { Fairy } from '../src/entities/Fairy.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 import { ARENA_HEIGHT } from '../src/constants.js';
+import { createCloudMesh } from '../src/utils/ProceduralModels.js';
 
 describe('CloudMonster targeting', () => {
+  it('builds head and segment cloud meshes with runtime animation handles', () => {
+    const head = createCloudMesh(1.8, true);
+    const segment = createCloudMesh(1.2, false);
+
+    expect(head.getObjectByName('lightning')).toBeTruthy();
+    expect(head.userData.puffs?.length).toBeGreaterThan(6);
+    expect(head.userData.puffs?.[0]?.userData?.baseScaleX).toBeGreaterThan(0);
+    expect(segment.getObjectByName('lightning')).toBeFalsy();
+    expect(segment.userData.puffs?.length).toBeGreaterThan(3);
+  });
+
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
