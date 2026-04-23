@@ -20,7 +20,7 @@ describe('CloudMonster targeting', () => {
     expect(segment.userData.puffs?.length).toBeGreaterThan(3);
   });
 
-  it('aims the cloud face toward the nearest target with pupil offset', () => {
+  it('keeps the cloud face anchored while pupils track the nearest target', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
@@ -50,7 +50,8 @@ describe('CloudMonster targeting', () => {
 
     cloud.update(0.25, nearPlayer, [farBot]);
 
-    expect(Math.abs(cloud._facePivot.rotation.y)).toBeGreaterThan(0.05);
+    expect(Math.abs(cloud._facePivot.rotation.y)).toBeLessThan(0.01);
+    expect(Math.abs(cloud._facePivot.rotation.x)).toBeLessThan(0.01);
     expect(Math.abs(pupilL.position.x - baseX)).toBeGreaterThan(0.01);
   });
 

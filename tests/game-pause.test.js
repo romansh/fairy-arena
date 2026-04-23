@@ -177,7 +177,7 @@ describe('Game pause on pointer unlock', () => {
     expect(pauseMenu._overlay.style.display).toBe('none');
   });
 
-  it('passes current round info and a reset-current-round action into the pause menu', () => {
+  it('passes current round info into the pause menu without reset-current-round action', () => {
     const game = Object.create(Game.prototype);
     game._freeSpectatorState = { active: false };
     game.pauseMenu = { pause: vi.fn() };
@@ -194,8 +194,7 @@ describe('Game pause on pointer unlock', () => {
     const options = game.pauseMenu.pause.mock.calls[0][4];
     expect(options.roundLabel).toContain('ROUND 4');
     expect(options.roundLabel).toContain('6 PER TEAM');
-    options.onResetCurrentRound();
-    expect(game._resetRound).toHaveBeenCalledWith({ rebuildBots: true });
+    expect(options.onResetCurrentRound).toBeUndefined();
   });
 
   it('resets the arena state before handing the player back in on rejoin', () => {

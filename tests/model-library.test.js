@@ -82,4 +82,22 @@ describe('Dome shell filtering', () => {
     expect(torso.material.emissiveMap).toBe(null);
     expect(torso.material.emissive.getHex()).toBe(0x4ee46f);
   });
+
+  it('recolors unnamed lower wing meshes under wing groups', () => {
+    const wingMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff });
+    const wingGroup = new THREE.Group();
+    wingGroup.name = 'fairyWingL';
+
+    const lowerWingMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), wingMaterial);
+    lowerWingMesh.name = 'lowerWingSegment';
+    wingGroup.add(lowerWingMesh);
+
+    const fairyRoot = new THREE.Group();
+    fairyRoot.add(wingGroup);
+
+    recolorFairyMesh(fairyRoot, 0xff6600);
+
+    expect(lowerWingMesh.material.color.getHex()).not.toBe(0xffffff);
+    expect(lowerWingMesh.material.emissive.getHex()).not.toBe(0xffffff);
+  });
 });
