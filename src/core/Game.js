@@ -67,8 +67,8 @@ function _pick(arr) {
 }
 
 function getShotPowerMultiplier(setting = 5) {
-  const normalized = THREE.MathUtils.clamp((setting - 1) / 9, 0, 1);
-  return THREE.MathUtils.lerp(0.5, 10, normalized);
+  const normalized = THREE.MathUtils.clamp((setting - 1) / 19, 0, 1);
+  return THREE.MathUtils.lerp(0.5, 20, normalized);
 }
 
 export function getAvailableObjectiveTeams(bots) {
@@ -250,7 +250,6 @@ export class Game {
       }
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
-    const onResetCurrentRound = () => { this._resetRound({ rebuildBots: true }); };
     const onExit = () => { this._enterFreeSpectatorMode(); };
     const onResetRecord = () => {
       if (!window.confirm('Reset the saved best score?')) return;
@@ -260,7 +259,6 @@ export class Game {
     };
     const pauseOptions = {
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
-      onResetCurrentRound,
     };
     if (toggle) {
       this.pauseMenu.toggle(onResume, onRestart, onExit, onResetRecord, pauseOptions);
@@ -1040,6 +1038,12 @@ export class Game {
   _handleFullTeamCapture(teamId) {
     const teamLabel = teamId === 0 ? 'Your team' : 'Enemy team';
     const teamColor = teamId === 0 ? this._getTeamColorHex({ teamId: 0 }) : this._getTeamColorHex({ teamId: 1 });
+
+    if (this.startFlow?.isGameplayActive?.() === false) {
+      this._scheduleRoundReset('', '', 900, { rebuildBots: true }, null, { showOverlay: false });
+      return;
+    }
+
     this.hud?.showKillFeed?.('Arena', `${teamLabel} fully on the cloud`);
     this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
@@ -1203,7 +1207,7 @@ export class Game {
 
   async refreshRuntimeTuningFromFile() {
     if (this._runtimeTuningReloadPromise) return this._runtimeTuningReloadPromise;
-    this._runtimeTuningReloadPromise = loadRuntimeTuning()
+    this._runtimeTuningReloadPromise = loadRuntimeTuning({ preferFile: true })
       .then((nextTuning) => {
         this.applyRuntimeTuning(nextTuning);
         return nextTuning;
@@ -1241,12 +1245,19 @@ export class Game {
     }
     const dt = Math.max(0.0001, rawDt * timeScale);
 
+    if (this.startFlow?.shouldSpectate?.() && this.input.wasClicked) {
+      this._resetCombatLoop({ rebuildBots: true });
+    }
     this.startFlow.update(rawDt, this.input);
     this.respawnFlow.update(rawDt, this.input);
     const roundInteractive = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
       && !this.player.isDead;
+    const attractBattle = this.startFlow.shouldSpectate()
+      && !this._freeSpectatorState.active
+      && !this.respawnFlow.isBlockingGameplay()
+      && !this._roundResetPending;
 
     if (roundInteractive && !this._roundResetPending) {
       this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
@@ -1320,7 +1331,7 @@ export class Game {
       arenaBounds: this.arena.getBounds?.(),
     };
     for (const bot of this.bots) {
-      if (roundInteractive && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
+      if ((roundInteractive || attractBattle) && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
         bot.updateAI(dt, gameState);
       }
     }
@@ -1351,7 +1362,7 @@ export class Game {
       this.player.intentToFire = false;
     }
     const shotCamera = this.renderer.camera;
-    const newShots = roundInteractive
+    const newShots = (roundInteractive || attractBattle)
       ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera)
       : [];
     for (const shot of newShots) {
@@ -1365,20 +1376,20 @@ export class Game {
       }
     }
 
-    const hitTargets = roundInteractive && this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
+    const hitTargets = (roundInteractive || attractBattle) && this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
     for (const shot of hitTargets) {
       if (shot) this._onPlasmaImpact(shot);
     }
     
     let trailBursts = 0;
     for (const r of this.weapon.rockets) {
-      if (roundInteractive && emitRocketFlightEffects(this.particles, r, dt)) {
+      if ((roundInteractive || attractBattle) && emitRocketFlightEffects(this.particles, r, dt)) {
         trailBursts++;
       }
     }
 
     // check rocket hits (direct entity collisions)
-    if (roundInteractive) {
+    if (roundInteractive || attractBattle) {
       this.weapon.checkHits(this.allFairies, this.cloud);
     }
 
@@ -1387,8 +1398,10 @@ export class Game {
       if (r.hasExploded) continue;
       for (const f of physicsEntities) {
         if (f === r.owner || f.isDead) continue;
-        const dist = r.position.distanceTo(f.position);
-        if (dist > f.radius * 2.0 && dist < f.radius * 6.0) {
+        const distSq = r.position.distanceToSquared(f.position);
+        const minDistSq = (f.radius * 2.0) * (f.radius * 2.0);
+        const maxDistSq = (f.radius * 6.0) * (f.radius * 6.0);
+        if (distSq > minDistSq && distSq < maxDistSq) {
           // Graze detected
           r._grazed = r._grazed || new Set();
           if (!r._grazed.has(f.id)) {
@@ -1432,7 +1445,7 @@ export class Game {
     }
 
     // cloud monster logic
-    const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, roundInteractive ? this.bots : [], this.arena);
+    const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, (roundInteractive || attractBattle) ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
     this._updateCloudAudio(dt);
@@ -1465,12 +1478,12 @@ export class Game {
 
         if (f.speed > 3 && f._wingTrailCooldown <= 0) {
           this.particles.emit('wingTrail', f.position);
-          f._wingTrailCooldown = 0.045;
+          f._wingTrailCooldown = 0.065;
         }
 
         if (f.chargeLevel > 0.5 && f._chargeGlowCooldown <= 0) {
           this.particles.emit('chargeGlow', f.position);
-          f._chargeGlowCooldown = 0.07;
+          f._chargeGlowCooldown = 0.1;
         }
 
         if (f.type === 'bot' && f.isObjective && f._objectiveGlowCooldown <= 0) {
@@ -1484,7 +1497,7 @@ export class Game {
             scale: 1.2,
             color: f.color,
           });
-          f._objectiveGlowCooldown = 0.12;
+          f._objectiveGlowCooldown = 0.18;
         }
       }
 
@@ -1600,7 +1613,6 @@ export class Game {
   }
 
   _spawnPlayer() {
-    this.refreshRuntimeTuningFromFile();
     const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena);
     this.player.respawn(spawnPos);
     this.player.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
@@ -1893,7 +1905,6 @@ export class Game {
   }
 
   _doRespawn(entity) {
-    this.refreshRuntimeTuningFromFile();
     const spawnPos = this.arena.spawnSystem.selectSpawn(
       this.allFairies.filter(f => f !== entity),
       this.combat.recentExplosions,
@@ -1934,11 +1945,11 @@ export class Game {
     this.audio.play('capture', 0.9);
     this.audio.play('explosion', 0.28);
     this.juice.addScreenShake(0.5);
-    this.hud?.showCaptureAlert?.('You got scooped. Your team is down one flyer.', this._getTeamColorHex(this.player), 'capture');
     this._updateTeamObjectivesUI();
-    
-    // The player being caught by the cloud is an instant round loss.
-    this._handleFullTeamCapture(0);
+
+    this._recordRoundClear(this._getRoundIndex());
+    this._persistRoundProgress();
+    this._scheduleRoundReset('', '', 2200, { rebuildBots: true, resetScore: true }, null, { showOverlay: false });
 
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
@@ -2026,12 +2037,13 @@ export class Game {
     this._setPointerUnlockGrace(1800);
   }
 
-  _scheduleRoundReset(title, subtitle, delayMs = ROUND_RESET_DELAY_MS, resetOptions = {}, beforeReset = null) {
+  _scheduleRoundReset(title, subtitle, delayMs = ROUND_RESET_DELAY_MS, resetOptions = {}, beforeReset = null, options = {}) {
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
     }
     this._roundResetPending = true;
-    this._showRoundOverlay(title, subtitle);
+    if (options.showOverlay !== false) this._showRoundOverlay(title, subtitle);
+    else this._hideRoundOverlay();
     this._roundResetTimer = setTimeout(() => {
       this._roundResetTimer = null;
       this._roundResetPending = false;
@@ -2055,11 +2067,12 @@ export class Game {
         'justify-content:center',
         'z-index:9999',
         'pointer-events:none',
-        'background:rgba(6,8,16,0.28)',
+        'background:radial-gradient(120% 96% at 50% 6%, rgba(112, 180, 215, 0.12), transparent 52%), radial-gradient(90% 76% at 50% 100%, rgba(205, 96, 78, 0.12), transparent 48%), rgba(8,10,16,0.28)',
         'font-family:system-ui,sans-serif',
         'text-align:center',
         'opacity:0',
         'transition:opacity 180ms ease',
+        'backdrop-filter:blur(10px) saturate(114%)',
       ].join(';');
       document.body.appendChild(overlay);
       this._roundOverlay = overlay;
@@ -2069,22 +2082,22 @@ export class Game {
     const titleFontSize = isMajorRoundWin ? 74 : (title === 'ROUND LOST' ? 56 : 48);
     const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
     const panelBackground = isMajorRoundWin
-      ? 'linear-gradient(180deg, rgba(32,22,8,0.9), rgba(8,12,20,0.84))'
-      : 'rgba(8,12,20,0.78)';
+      ? 'linear-gradient(145deg, rgba(62,46,24,0.74), rgba(18,26,38,0.62), rgba(74,32,24,0.52))'
+      : 'linear-gradient(145deg, rgba(54, 40, 26, 0.6), rgba(16, 26, 38, 0.56), rgba(74, 28, 26, 0.46))';
 
     const scoreCard = stats ? [
       '<div style="margin-top:18px;padding:18px 22px;border-radius:18px;background:linear-gradient(180deg, rgba(255,230,150,0.14), rgba(255,255,255,0.04));border:1px solid rgba(255,230,150,0.22)">',
-      `<div style="color:#ffe08a;font-size:18px;font-weight:800;letter-spacing:1.4px">ROUND SCORE</div>`,
-      `<div style="margin-top:4px;color:#fff7d1;font-size:56px;font-weight:900;line-height:1">${stats.score}</div>`,
-      `<div style="margin-top:10px;color:#d7e6f4;font-size:18px;line-height:1.4">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
+      `<div style="color:#ffe8b1;font-size:20px;font-weight:800;letter-spacing:1.4px;text-shadow:0 0 10px rgba(0,0,0,0.4)">ROUND SCORE</div>`,
+      `<div style="margin-top:4px;color:#fff7d1;font-size:56px;font-weight:900;line-height:1;text-shadow:0 0 14px rgba(0,0,0,0.4)">${stats.score}</div>`,
+      `<div style="margin-top:10px;color:#d7e6f4;font-size:18px;line-height:1.4;text-shadow:0 0 10px rgba(0,0,0,0.4)">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
       stats.isRecord ? '<div style="margin-top:12px;color:#9ff6a9;font-size:24px;font-weight:900;letter-spacing:1.1px">NEW BEST SCORE</div>' : '',
       '</div>',
     ].join('') : '';
 
     this._roundOverlay.innerHTML = [
-      `<div style="padding:28px 34px;border:1px solid rgba(255,255,255,0.18);border-radius:24px;background:${panelBackground};box-shadow:0 18px 60px rgba(0,0,0,0.35)">`,
-      `<div style="color:#f4fbff;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 0 24px rgba(160,220,255,0.32)">${title}</div>`,
-      `<div style="margin-top:10px;color:#c6d6e8;font-size:20px;max-width:720px;line-height:1.35">${subtitle}</div>`,
+      `<div style="padding:30px 38px;border:1px solid rgba(240,221,182,0.22);border-radius:28px;background:${panelBackground};box-shadow:0 18px 60px rgba(0,0,0,0.35);backdrop-filter:blur(18px) saturate(118%)">`,
+      `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 0 18px rgba(255,208,134,0.34), 0 0 22px rgba(117,193,230,0.24)">${title}</div>`,
+      `<div style="margin-top:10px;color:#d9e6ef;font-size:22px;max-width:720px;line-height:1.35;text-shadow:0 0 10px rgba(0,0,0,0.44)">${subtitle}</div>`,
       scoreCard,
       '</div>',
     ].join('');

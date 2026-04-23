@@ -50,7 +50,7 @@ export function normalizeRuntimeTuning(value = {}) {
     playerFlightSpeed: clampValue(value.playerFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.playerFlightSpeed),
     botFlightSpeed: clampValue(value.botFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.botFlightSpeed),
     pointBlankPushRadii: clampValue(value.pointBlankPushRadii, 0, 50, DEFAULT_RUNTIME_TUNING.pointBlankPushRadii),
-    shotPower: clampValue(value.shotPower, 1, 10, DEFAULT_RUNTIME_TUNING.shotPower),
+    shotPower: clampValue(value.shotPower, 1, 20, DEFAULT_RUNTIME_TUNING.shotPower),
     freezeDuration: clampValue(value.freezeDuration, 0.2, 3.0, DEFAULT_RUNTIME_TUNING.freezeDuration),
     crystalSpeedMul: clampValue(value.crystalSpeedMul, 1.0, 3.0, DEFAULT_RUNTIME_TUNING.crystalSpeedMul),
     crystalDuration: clampValue(value.crystalDuration, 1.0, 15.0, DEFAULT_RUNTIME_TUNING.crystalDuration),
@@ -73,25 +73,47 @@ function safeParse(json) {
   }
 }
 
-export async function loadRuntimeTuning() {
+function readStoredRuntimeTuning(storage = globalThis?.localStorage) {
+  if (!storage?.getItem) return null;
+  const raw = safeParse(storage.getItem(STORAGE_KEY) || 'null');
+  if (!raw) return null;
+  return normalizeRuntimeTuning(raw);
+}
+
+function writeStoredRuntimeTuning(value, storage = globalThis?.localStorage) {
+  if (!storage?.setItem) return;
+  storage.setItem(STORAGE_KEY, JSON.stringify(value));
+}
+
+export async function loadRuntimeTuning({ preferFile = false } = {}) {
+  const stored = readStoredRuntimeTuning();
+  if (!preferFile && stored) {
+    return stored;
+  }
+
   try {
     const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
     if (response.ok) {
       const data = normalizeRuntimeTuning(await response.json());
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      writeStoredRuntimeTuning(data);
       return data;
     }
   } catch {
     // fall back to local storage below
   }
 
-  const stored = safeParse(localStorage.getItem(STORAGE_KEY) || 'null');
-  return normalizeRuntimeTuning(stored || DEFAULT_RUNTIME_TUNING);
+  if (stored) {
+    return stored;
+  }
+
+  const fallback = normalizeRuntimeTuning(DEFAULT_RUNTIME_TUNING);
+  writeStoredRuntimeTuning(fallback);
+  return fallback;
 }
 
 export async function saveRuntimeTuning(value) {
   const normalized = normalizeRuntimeTuning(value);
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+  writeStoredRuntimeTuning(normalized);
 
   try {
     await fetch(SAVE_URL, {

@@ -28,6 +28,14 @@ const MODEL_URLS = {
   grass: '/models/grass.glb',
 };
 
+const DEV_MODEL_CACHE_TAG = import.meta.env?.DEV ? `${Date.now()}` : '';
+
+function withCacheTag(url) {
+  if (!DEV_MODEL_CACHE_TAG) return url;
+  const delimiter = url.includes('?') ? '&' : '?';
+  return `${url}${delimiter}v=${DEV_MODEL_CACHE_TAG}`;
+}
+
 const templates = new Map();
 let preloadPromise = null;
 
@@ -152,7 +160,7 @@ export async function preloadModelLibrary() {
 
   preloadPromise = Promise.all(Object.entries(MODEL_URLS).map(async ([key, url]) => {
     try {
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.loadAsync(withCacheTag(url));
       const template = gltf.scene;
       applyShadowProfile(key, template);
       templates.set(key, template);
