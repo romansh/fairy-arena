@@ -6,7 +6,7 @@
   "playerFlightSpeed": 1.3,
   "botFlightSpeed": 1.3,
   "pointBlankPushRadii": 50,
-  "shotPower": 10,
+  "shotPower": 18,
   "freezeDuration": 0.5,
   "crystalSpeedMul": 1.5,
   "crystalDuration": 5,
