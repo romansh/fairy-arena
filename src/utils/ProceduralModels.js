@@ -12,13 +12,15 @@ function getSharedGeo(key, factory) {
 
 function buildFairyPalette(color) {
   const accent = new THREE.Color(color);
+  const warmCandy = new THREE.Color(0xffd6ae);
+  const pearl = new THREE.Color(0xfff5ec);
   return {
     accent,
-    dress: accent.clone().lerp(new THREE.Color(0xffffff), 0.14),
-    body: accent.clone().lerp(new THREE.Color(0xffffff), 0.18),
-    hair: accent.clone().lerp(new THREE.Color(0xffffff), 0.14),
-    wing: accent.clone().lerp(new THREE.Color(0xffffff), 0.42),
-    glow: accent.clone().lerp(new THREE.Color(0xffffff), 0.02),
+    dress: accent.clone().lerp(warmCandy, 0.18).lerp(pearl, 0.08),
+    body: accent.clone().lerp(warmCandy, 0.14).lerp(pearl, 0.12),
+    hair: accent.clone().lerp(warmCandy, 0.16).lerp(pearl, 0.08),
+    wing: accent.clone().lerp(pearl, 0.5),
+    glow: accent.clone().lerp(warmCandy, 0.12).lerp(pearl, 0.06),
     boot: accent.clone().offsetHSL(0, -0.04, -0.08),
   };
 }
@@ -71,9 +73,143 @@ function applyCloudRuntimeProfile(group, radius, isHead) {
   });
   group.userData.puffs = puffs;
   group.userData.lightning = group.getObjectByName('lightning') ?? null;
-  group.userData.facePivot = group.getObjectByName('cloudFacePivot') ?? null;
-  group.userData.pupils = [group.getObjectByName('cloudPupilL'), group.getObjectByName('cloudPupilR')].filter(Boolean);
+  if (isHead) {
+    const existingFace = group.getObjectByName('cloudFacePivot');
+    existingFace?.removeFromParent?.();
+
+    const eyeWhiteMat = new THREE.MeshBasicMaterial({
+      color: 0xf3dcc0,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const pupilMat = new THREE.MeshBasicMaterial({
+      color: 0x4f6f89,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const smileMat = new THREE.MeshBasicMaterial({
+      color: 0x7a654f,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      depthTest: false,
+    });
+
+    const facePivot = new THREE.Group();
+    facePivot.name = 'cloudFacePivot';
+    facePivot.position.set(0, 0.2, 1.48);
+
+    const eyeGeo = getSharedGeo('cloudEyeBall3d', () => new THREE.SphereGeometry(0.2, 18, 14));
+    const pupilGeo = getSharedGeo('cloudPupil3d', () => new THREE.SphereGeometry(0.09, 14, 12));
+    const smileGeo = getSharedGeo('cloudSmile3d', () => new THREE.TorusGeometry(0.19, 0.024, 8, 28, Math.PI));
+
+    const eyeL = new THREE.Mesh(eyeGeo, eyeWhiteMat);
+    eyeL.name = 'cloudEyeL';
+    eyeL.position.set(-0.34, 0.12, 0.03);
+    eyeL.scale.set(1, 0.88, 0.46);
+    eyeL.renderOrder = 14;
+    facePivot.add(eyeL);
+
+    const eyeR = eyeL.clone();
+    eyeR.name = 'cloudEyeR';
+    eyeR.position.x *= -1;
+    facePivot.add(eyeR);
+
+    const pupilL = new THREE.Mesh(pupilGeo, pupilMat);
+    pupilL.name = 'cloudPupilL';
+    pupilL.position.set(-0.34, 0.1, 0.12);
+    pupilL.scale.set(0.92, 1.08, 0.74);
+    pupilL.renderOrder = 15;
+    facePivot.add(pupilL);
+
+    const pupilR = pupilL.clone();
+    pupilR.name = 'cloudPupilR';
+    pupilR.position.x *= -1;
+    facePivot.add(pupilR);
+
+    const smile = new THREE.Mesh(smileGeo, smileMat);
+    smile.name = 'cloudSmile';
+    smile.rotation.z = Math.PI;
+    smile.position.set(0, -0.2, 0.04);
+    smile.scale.set(1, 0.82, 0.42);
+    smile.renderOrder = 14;
+    facePivot.add(smile);
+
+    const cheekGeo = getSharedGeo('cloudCheek3d', () => new THREE.SphereGeometry(0.07, 12, 10));
+    const cheekMat = new THREE.MeshBasicMaterial({
+      color: 0xf1b8a1,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      depthTest: false,
+    });
+    const cheekL = new THREE.Mesh(cheekGeo, cheekMat);
+    cheekL.name = 'cloudCheekL';
+    cheekL.position.set(-0.56, -0.04, 0.06);
+    cheekL.scale.set(1.5, 0.84, 0.5);
+    cheekL.renderOrder = 14;
+    facePivot.add(cheekL);
+
+    const cheekR = cheekL.clone();
+    cheekR.name = 'cloudCheekR';
+    cheekR.position.x *= -1;
+    facePivot.add(cheekR);
+
+    group.add(facePivot);
+    group.userData.facePivot = facePivot;
+    group.userData.pupils = [pupilL, pupilR];
+  } else {
+    group.userData.facePivot = null;
+    group.userData.pupils = [];
+  }
   return group;
+}
+
+function isNodeUnderNamedParent(node, matcher) {
+  let current = node?.parent ?? null;
+  while (current) {
+    if (matcher(current)) return true;
+    current = current.parent ?? null;
+  }
+  return false;
+}
+
+function isFairyWingNode(node) {
+  const name = typeof node?.name === 'string' ? node.name : '';
+  if (name.startsWith('fairyWing')) return true;
+  return isNodeUnderNamedParent(node, (parent) => typeof parent?.name === 'string' && parent.name.startsWith('fairyWing'));
+}
+
+function collectFairyWingMaterials(group) {
+  const materials = [];
+  const seen = new Set();
+  group.traverse((node) => {
+    if (!node?.isMesh || !node.material || !isFairyWingNode(node)) return;
+    const bucket = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of bucket) {
+      if (!material || seen.has(material)) continue;
+      seen.add(material);
+      materials.push(material);
+    }
+  });
+  return materials;
+}
+
+function applyFairyWingProfile(group) {
+  if (group.userData?.fairyWingProfileApplied) return;
+  const leftWing = group.getObjectByName('fairyWingL');
+  const rightWing = group.getObjectByName('fairyWingR');
+  for (const wing of [leftWing, rightWing]) {
+    if (!wing) continue;
+    wing.position.x *= 0.72;
+    wing.position.z *= 0.72;
+    wing.scale.multiplyScalar(0.76);
+  }
+  group.userData.fairyWingProfileApplied = true;
 }
 
 export function createCloudMesh(radius = 1, isHead = false) {
@@ -201,6 +337,7 @@ export function createCloudMesh(radius = 1, isHead = false) {
 export function createFairyMesh(color = COLOR_PLAYER) {
   const loaded = createModelInstance('fairy');
   if (loaded) {
+    applyFairyWingProfile(loaded);
     recolorFairyMesh(loaded, color);
     loaded.traverse((node) => {
       if (!node?.isMesh) return;
@@ -665,6 +802,8 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   group.userData.groundOffsetY = FAIRY_VISUAL_GROUND_OFFSET;
   group.userData.ceilingClearanceY = 1.9;
   group.userData.domeCollisionRadius = 1.02;
+  applyFairyWingProfile(group);
+  group.userData.wingMaterials = collectFairyWingMaterials(group);
 
   group.traverse((node) => {
     if (!node?.isMesh) return;
@@ -1393,6 +1532,7 @@ function enrichMushroomMesh(group) {
 }
 
 export function recolorFairyMesh(group, color) {
+  applyFairyWingProfile(group);
   const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
   const palette = buildFairyPalette(color);
   const torso = group.getObjectByName('fairyTorso');
@@ -1411,6 +1551,19 @@ export function recolorFairyMesh(group, color) {
   const launcherBarrel = group.getObjectByName('fairyLauncherBarrel');
   const hasNamedFairyParts = !!(torso || skirt || hair || wingL || wingR || wingLMesh || wingRMesh || star || glow || launcher || launcherBarrel);
   let torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : fallbackDressColor;
+
+  if (!group.userData.__isolatedRecolorMaterials) {
+    group.traverse((node) => {
+      if (!node?.isMesh || !node.material) return;
+      if (Array.isArray(node.material)) {
+        node.material = node.material.map((material) => material?.clone?.() ?? material);
+        return;
+      }
+      node.material = node.material.clone?.() ?? node.material;
+    });
+    group.userData.__isolatedRecolorMaterials = true;
+    torsoBaseColor = torso?.material?.color ? torso.material.color.clone() : fallbackDressColor;
+  }
 
   const stripBakedPaletteMaps = (material) => {
     if (!material) return;
@@ -1456,7 +1609,7 @@ export function recolorFairyMesh(group, color) {
     material.color.copy(palette.body);
     if (material.emissive) material.emissive.copy(palette.glow);
     if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 1.04);
+      material.emissiveIntensity = Math.max(material.emissiveIntensity, 1.28);
     }
   };
 
@@ -1465,20 +1618,33 @@ export function recolorFairyMesh(group, color) {
     material.color.copy(palette.hair);
     if (material.emissive) material.emissive.copy(palette.glow);
     if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.48);
+      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.62);
     }
   };
 
   const recolorWingMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.wing).addScalar(0.4);
-    if (material.emissive) material.emissive.copy(palette.glow).addScalar(0.2);
+    material.color.copy(palette.wing).lerp(new THREE.Color(0xffffff), 0.18);
+    if (material.emissive) material.emissive.copy(palette.glow).lerp(new THREE.Color(0xffffff), 0.06);
     if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.38);
+      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.44);
     }
     material.transparent = true;
-    material.opacity = 0.5;
+    material.opacity = 0.64;
     material.depthWrite = false;
+    material.side = THREE.DoubleSide;
+  };
+
+  const recolorAccentMaterial = (material, { warm = false } = {}) => {
+    if (!material?.color) return;
+    const accentColor = warm
+      ? palette.accent.clone().lerp(new THREE.Color(0xffd0a6), 0.24)
+      : palette.accent.clone().lerp(new THREE.Color(0xffffff), 0.12);
+    material.color.copy(accentColor);
+    if (material.emissive) material.emissive.copy(palette.glow);
+    if (typeof material.emissiveIntensity === 'number') {
+      material.emissiveIntensity = Math.max(material.emissiveIntensity, warm ? 0.72 : 0.54);
+    }
   };
 
   const recolorBootMaterial = (material) => {
@@ -1503,6 +1669,8 @@ export function recolorFairyMesh(group, color) {
     if (material.emissive) material.emissive.setHex(color);
   };
 
+  const isPaletteMaterial = (material) => typeof material?.name === 'string' && material.name.startsWith('PaletteMaterial');
+
   if (torso?.material) recolorDressMaterial(torso.material);
   if (skirt?.material) recolorDressMaterial(skirt.material);
   if (head?.material) recolorBodyMaterial(head.material);
@@ -1519,9 +1687,9 @@ export function recolorFairyMesh(group, color) {
   if (glow?.material) {
     glow.material.color.copy?.(palette.glow);
     glow.material.emissive?.copy?.(palette.glow);
-    glow.material.emissiveIntensity = Math.max(glow.material.emissiveIntensity ?? 0, 1.16);
+    glow.material.emissiveIntensity = Math.max(glow.material.emissiveIntensity ?? 0, 1.36);
     if (typeof glow.material.opacity === 'number') {
-      glow.material.opacity = Math.max(glow.material.opacity, 0.42);
+      glow.material.opacity = Math.max(glow.material.opacity, 0.56);
     }
   }
   if (halo?.material?.color) {
@@ -1533,7 +1701,7 @@ export function recolorFairyMesh(group, color) {
   if (backAura?.material?.color) {
     backAura.material.color.copy(palette.accent);
     if (typeof backAura.material.opacity === 'number') {
-      backAura.material.opacity = Math.max(backAura.material.opacity, 0.48);
+      backAura.material.opacity = Math.max(backAura.material.opacity, 0.68);
     }
   }
 
@@ -1553,8 +1721,16 @@ export function recolorFairyMesh(group, color) {
       recolorBootMaterial(node.material);
       return;
     }
-    if (node.name.startsWith('fairyWing')) {
+    if (isFairyWingNode(node)) {
       recolorWingMaterial(node.material);
+      return;
+    }
+    if (node.name === 'fairyMantle' || node.name === 'fairyVest' || node.name === 'fairyCollar' || node.name === 'fairyWaistRing') {
+      recolorAccentMaterial(node.material, { warm: true });
+      return;
+    }
+    if (node.name.startsWith('fairyWingVein') || node.name.startsWith('fairyWingGem')) {
+      recolorAccentMaterial(node.material);
       return;
     }
     if (node.name === 'fairyHalo') {
@@ -1575,9 +1751,19 @@ export function recolorFairyMesh(group, color) {
     }
     if (Array.isArray(node.material)) {
       for (const material of node.material) {
+        if (isPaletteMaterial(material)) {
+          if (hasNamedFairyParts) recolorDressMaterial(material);
+          else recolorNamelessPaletteMaterial(material);
+          continue;
+        }
         if (hasNamedFairyParts) recolorIfDressLike(material);
         else recolorNamelessPaletteMaterial(material);
       }
+      return;
+    }
+    if (isPaletteMaterial(node.material)) {
+      if (hasNamedFairyParts) recolorDressMaterial(node.material);
+      else recolorNamelessPaletteMaterial(node.material);
       return;
     }
     if (hasNamedFairyParts) recolorIfDressLike(node.material);
@@ -1587,6 +1773,7 @@ export function recolorFairyMesh(group, color) {
   group.userData.wings = [wingL, wingR].filter(Boolean);
   group.userData.bodyMat = torso?.material ?? null;
   group.userData.wingMat = wingLMesh?.material ?? null;
+  group.userData.wingMaterials = collectFairyWingMaterials(group);
   group.userData.star = star ?? null;
   group.userData.glow = glow ?? null;
   group.userData.halo = halo ?? null;

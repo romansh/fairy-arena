@@ -179,12 +179,17 @@ export class Fairy extends Entity {
     if (!this.mesh) return;
 
     // wing glow based on charge
-    const wingMat = this.mesh.userData.wingMat;
-    if (wingMat) {
-      wingMat.emissiveIntensity = (0.16 + this.chargeLevel * 0.26 + (this.isObjective ? 0.18 : 0)) * 0.5;
+    const wingMaterials = this.mesh.userData.wingMaterials?.length
+      ? this.mesh.userData.wingMaterials
+      : (this.mesh.userData.wingMat ? [this.mesh.userData.wingMat] : []);
+    for (const wingMat of wingMaterials) {
+      if (!wingMat) continue;
+      wingMat.emissiveIntensity = 0.34 + this.chargeLevel * 0.34 + (this.isObjective ? 0.14 : 0);
       wingMat.transparent = true;
-      wingMat.opacity = 0.5;
-      wingMat.depthWrite = false;
+      wingMat.opacity = THREE.MathUtils.clamp(0.58 - this.chargeLevel * 0.06 - this._fireVisual * 0.04, 0.42, 0.62);
+      wingMat.depthWrite = true;
+      wingMat.depthTest = true;
+      wingMat.side = THREE.DoubleSide;
     }
 
     // body glow on invulnerability
@@ -193,10 +198,10 @@ export class Fairy extends Entity {
       const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
       glow.material.emissiveIntensity = (this.isInvulnerable
         ? 1.45
-        : (0.34 + this.chargeLevel * 0.34 + this._fireVisual * 0.45 + objectivePulse)) * 0.5;
+        : (0.56 + this.chargeLevel * 0.46 + this._fireVisual * 0.56 + objectivePulse)) * 0.62;
       const scale = this.isInvulnerable
         ? 1.32
-        : (0.96 + this.chargeLevel * 0.16 + this._fireVisual * 0.1 + (this.isObjective ? 0.24 : 0));
+        : (1.04 + this.chargeLevel * 0.2 + this._fireVisual * 0.14 + (this.isObjective ? 0.24 : 0));
       glow.scale.setScalar(scale);
     }
 
@@ -230,7 +235,7 @@ export class Fairy extends Entity {
     if (bodyMat && this.isInvulnerable) {
       bodyMat.emissiveIntensity = (0.46 + Math.sin(performance.now() * 0.01) * 0.22) * 0.5;
     } else if (bodyMat) {
-      bodyMat.emissiveIntensity = (0.26 + this.chargeLevel * 0.24 + (this.isObjective ? 0.34 : 0)) * 0.5;
+      bodyMat.emissiveIntensity = (0.42 + this.chargeLevel * 0.34 + (this.isObjective ? 0.38 : 0)) * 0.62;
     }
   }
 

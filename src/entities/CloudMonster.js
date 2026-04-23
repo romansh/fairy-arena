@@ -517,10 +517,8 @@ export class CloudMonster {
     _faceMeshInverse.copy(this.mesh.quaternion).invert();
     _faceDirectionLocal.copy(_faceDirectionWorld.normalize()).applyQuaternion(_faceMeshInverse);
 
-    const yaw = Math.atan2(_faceDirectionLocal.x, Math.max(0.001, _faceDirectionLocal.z));
-    const pitch = Math.atan2(_faceDirectionLocal.y, Math.max(0.001, Math.hypot(_faceDirectionLocal.x, _faceDirectionLocal.z)));
-    this._facePivot.rotation.y += (THREE.MathUtils.clamp(yaw, -0.55, 0.55) - this._facePivot.rotation.y) * Math.min(1, dt * 5.5);
-    this._facePivot.rotation.x += (THREE.MathUtils.clamp(-pitch, -0.32, 0.36) - this._facePivot.rotation.x) * Math.min(1, dt * 5.5);
+  this._facePivot.rotation.y += (0 - this._facePivot.rotation.y) * Math.min(1, dt * 6.5);
+  this._facePivot.rotation.x += (0 - this._facePivot.rotation.x) * Math.min(1, dt * 6.5);
 
     const pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.045;
     const pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.03;
