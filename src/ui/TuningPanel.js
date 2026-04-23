@@ -42,7 +42,7 @@ export class TuningPanel {
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '0.8', '4.4', '0.1'),
       this._controlMarkup('cloudSpeed', 'Cloud Speed', '0.6', '3.2', '0.1'),
       this._controlMarkup('fanLift', 'Fan Lift Force', '0.4', '8.0', '0.1'),
-      this._controlMarkup('shotPower', 'Shot Power', '1', '10', '1'),
+      this._controlMarkup('shotPower', 'Shot Power', '1', '20', '1'),
       this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('botFlightSpeed', 'Bot Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('pointBlankPushRadii', 'Push Radius (fairy radii)', '0', '50', '1'),

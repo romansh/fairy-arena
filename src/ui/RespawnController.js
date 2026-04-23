@@ -42,7 +42,7 @@ export class RespawnController {
       if (this._timer <= 0) {
         this.state = 'prompt';
         this._titleEl.textContent = this._promptTitle || 'You Were Pushed';
-        this._subEl.textContent = 'Click to rejoin';
+        this._subEl.textContent = this._promptTitle === 'The Cloud Got You' ? '' : 'Click to rejoin';
         this._overlay.style.opacity = '1';
       }
       return;

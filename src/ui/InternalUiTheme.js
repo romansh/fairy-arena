@@ -20,13 +20,13 @@ export function ensureInternalUiTheme() {
 :root {
   --fa-ui-font-head: "Orbitron", "Rajdhani", "Segoe UI", sans-serif;
   --fa-ui-font-body: "Rajdhani", "Segoe UI", sans-serif;
-  --fa-ui-border: rgba(163, 228, 255, 0.34);
-  --fa-ui-border-strong: rgba(255, 213, 132, 0.55);
-  --fa-ui-ink: #e7f6ff;
-  --fa-ui-muted: #9ec7df;
+  --fa-ui-border: rgba(240, 221, 182, 0.34);
+  --fa-ui-border-strong: rgba(255, 213, 142, 0.62);
+  --fa-ui-ink: #f7f0e2;
+  --fa-ui-muted: #d9ccb7;
   --fa-ui-panel-shadow: 0 26px 72px rgba(0, 0, 0, 0.45);
-  --fa-ui-surface: linear-gradient(150deg, rgba(7, 18, 29, 0.95), rgba(17, 11, 29, 0.9));
-  --fa-ui-overlay: radial-gradient(110% 88% at 50% 8%, rgba(41, 104, 130, 0.25), transparent 56%), rgba(4, 8, 15, 0.74);
+  --fa-ui-surface: linear-gradient(145deg, rgba(46, 33, 20, 0.78), rgba(18, 26, 38, 0.72) 48%, rgba(54, 18, 18, 0.68));
+  --fa-ui-overlay: radial-gradient(120% 96% at 50% 6%, rgba(112, 180, 215, 0.18), transparent 52%), radial-gradient(90% 76% at 50% 100%, rgba(205, 96, 78, 0.18), transparent 48%), rgba(8, 10, 16, 0.56);
 }
 
 .fa-ui-modal-overlay {
@@ -39,7 +39,7 @@ export function ensureInternalUiTheme() {
   background: var(--fa-ui-overlay);
   font-family: var(--fa-ui-font-body);
   text-align: center;
-  backdrop-filter: blur(8px) saturate(118%);
+  backdrop-filter: blur(12px) saturate(118%);
 }
 
 .fa-ui-modal-card {
@@ -49,23 +49,25 @@ export function ensureInternalUiTheme() {
   border-radius: 22px;
   background: var(--fa-ui-surface);
   box-shadow: var(--fa-ui-panel-shadow);
+  backdrop-filter: blur(18px) saturate(118%);
 }
 
 .fa-ui-modal-title {
-  color: #f2fcff;
+  color: #fff2d7;
   font: 900 clamp(30px, 3.2vw, 44px) / 1 var(--fa-ui-font-head);
   letter-spacing: 2.4px;
   text-transform: uppercase;
-  text-shadow: 0 0 22px rgba(145, 220, 255, 0.34);
+  text-shadow: 0 0 18px rgba(255, 210, 134, 0.32), 0 0 22px rgba(106, 190, 222, 0.24);
   margin-bottom: 16px;
 }
 
 .fa-ui-modal-subtitle {
   margin: 0 0 20px;
-  color: #9fdfff;
-  font: 800 14px / 1.2 var(--fa-ui-font-body);
+  color: #cddfed;
+  font: 800 16px / 1.2 var(--fa-ui-font-body);
   letter-spacing: 1.1px;
   text-transform: uppercase;
+  text-shadow: 0 0 10px rgba(0,0,0,0.5);
 }
 
 .fa-ui-action {
@@ -92,11 +94,11 @@ export function ensureInternalUiTheme() {
   transform: translateY(0);
 }
 
-.fa-ui-action--primary { background: linear-gradient(135deg, #50b8ff, #4f5dff); }
-.fa-ui-action--danger { background: linear-gradient(135deg, #ff7f5d, #ff4d87); }
-.fa-ui-action--amber { background: linear-gradient(135deg, #ffbb58, #ff7d4f); }
-.fa-ui-action--teal { background: linear-gradient(135deg, #44dbbc, #177fcb); }
-.fa-ui-action--slate { background: linear-gradient(135deg, #597289, #2b3b4a); }
+.fa-ui-action--primary { background: linear-gradient(135deg, #6db8ff, #3a88dd); }
+.fa-ui-action--danger { background: linear-gradient(135deg, #e97b6f, #c84949); }
+.fa-ui-action--amber { background: linear-gradient(135deg, #f2ca7c, #d79c49); }
+.fa-ui-action--teal { background: linear-gradient(135deg, #89cce4, #477fab); }
+.fa-ui-action--slate { background: linear-gradient(135deg, #7e8ea0, #4d5a6a); }
 
 .fa-ui-respawn-overlay {
   position: fixed;
@@ -115,24 +117,25 @@ export function ensureInternalUiTheme() {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 16px 20px;
-  border-radius: 20px;
-  background: linear-gradient(150deg, rgba(12, 16, 28, 0.6), rgba(18, 12, 24, 0.54));
-  border: 1px solid rgba(190, 233, 255, 0.24);
+  padding: 18px 24px;
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(58, 42, 26, 0.54), rgba(18, 26, 38, 0.5), rgba(72, 28, 26, 0.48));
+  border: 1px solid rgba(246, 223, 176, 0.3);
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(18px) saturate(118%);
 }
 
 .fa-ui-respawn-title {
   font: 900 clamp(52px, 6.3vw, 84px) / 1 var(--fa-ui-font-head);
   letter-spacing: 1.8px;
-  color: #ffe7a0;
-  text-shadow: 0 0 24px rgba(255, 180, 108, 0.34), 0 0 34px rgba(124, 226, 255, 0.25);
+  color: #ffedc9;
+  text-shadow: 0 0 24px rgba(255, 194, 128, 0.38), 0 0 30px rgba(119, 189, 224, 0.24);
 }
 
 .fa-ui-respawn-sub {
   font: 800 clamp(18px, 2vw, 26px) / 1.2 var(--fa-ui-font-body);
   letter-spacing: 0.65px;
-  color: rgba(183, 255, 222, 0.92);
+  color: rgba(206, 224, 239, 0.92);
 }
 
 .fa-ui-floating-panel {
@@ -147,6 +150,7 @@ export function ensureInternalUiTheme() {
   font: 13px / 1.42 var(--fa-ui-font-body);
   z-index: 10020;
   pointer-events: auto;
+  backdrop-filter: blur(18px) saturate(118%);
 }
 
 .fa-ui-floating-panel--right {
@@ -192,22 +196,22 @@ export function ensureInternalUiTheme() {
 }
 
 .fa-ui-control-value {
-  color: #8fe1ff;
+  color: #a9d7ef;
   font-variant-numeric: tabular-nums;
 }
 
 .fa-ui-range {
   width: 100%;
   cursor: pointer;
-  accent-color: #7bd9ff;
+  accent-color: #d9b36d;
 }
 
 .fa-ui-select {
   width: 100%;
   border-radius: 10px;
-  border: 1px solid rgba(170, 210, 240, 0.24);
-  background: rgba(10, 22, 35, 0.92);
-  color: #e6f3ff;
+  border: 1px solid rgba(216, 193, 150, 0.24);
+  background: rgba(26, 24, 28, 0.72);
+  color: #f3ead8;
   padding: 9px;
   font: 700 13px/1 var(--fa-ui-font-body);
 }
@@ -221,12 +225,12 @@ export function ensureInternalUiTheme() {
 }
 
 .fa-ui-status {
-  color: #8ac6a2;
+  color: #d3d0a1;
   font-size: 12px;
 }
 
 .fa-ui-footnote {
-  color: #7e97b0;
+  color: #bbaea0;
   font-size: 12px;
   text-align: right;
 }
@@ -240,10 +244,11 @@ export function ensureInternalUiTheme() {
   border: 1px solid var(--fa-ui-border);
   border-radius: 18px;
   overflow: hidden;
-  background: rgba(4, 8, 14, 0.95);
+  background: rgba(24, 20, 22, 0.78);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46);
   z-index: 10024;
   pointer-events: auto;
+  backdrop-filter: blur(18px) saturate(118%);
 }
 
 .fa-ui-preview-label {
@@ -252,9 +257,9 @@ export function ensureInternalUiTheme() {
   top: 10px;
   padding: 6px 9px;
   border-radius: 999px;
-  background: rgba(8, 16, 24, 0.8);
-  border: 1px solid rgba(175, 225, 255, 0.22);
-  color: #d9efff;
+  background: rgba(38, 30, 24, 0.64);
+  border: 1px solid rgba(232, 212, 178, 0.22);
+  color: #f0e2ca;
   font: 700 12px / 1.2 var(--fa-ui-font-body);
   letter-spacing: 0.2px;
   pointer-events: none;
@@ -269,8 +274,8 @@ export function ensureInternalUiTheme() {
   pointer-events: none;
   font: 900 112px / 1 var(--fa-ui-font-head);
   letter-spacing: 6px;
-  color: #f5fbff;
-  text-shadow: 0 0 24px rgba(122, 225, 255, 0.5), 0 0 56px rgba(255, 130, 220, 0.22);
+  color: #fff1d1;
+  text-shadow: 0 0 24px rgba(255, 205, 134, 0.42), 0 0 48px rgba(117, 190, 226, 0.24);
   opacity: 0;
   transition: opacity 120ms ease;
 }

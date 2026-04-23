@@ -8,7 +8,6 @@ export class PauseMenu {
     this._onRestart = null;
     this._onExit = null;
     this._onResetRecord = null;
-    this._onResetCurrentRound = null;
     this._build();
   }
 
@@ -24,7 +23,6 @@ export class PauseMenu {
       '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
       '<button id="pause-resume" class="fa-ui-action fa-ui-action--primary">RESUME</button>',
       '<button id="pause-restart" class="fa-ui-action fa-ui-action--danger">RESTART</button>',
-      '<button id="pause-reset-round" class="fa-ui-action fa-ui-action--amber">RESET CURRENT ROUND</button>',
       '<button id="pause-exit" class="fa-ui-action fa-ui-action--teal">FREE-FLY SPECTATOR</button>',
       '<button id="pause-reset-record" class="fa-ui-action fa-ui-action--slate" style="margin-bottom:0">RESET RECORD</button>',
       '</div>',
@@ -40,11 +38,6 @@ export class PauseMenu {
     overlay.querySelector('#pause-restart').addEventListener('click', (e) => {
       e.stopPropagation();
       if (this._onRestart) this._onRestart();
-      this.resume();
-    });
-    overlay.querySelector('#pause-reset-round').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._onResetCurrentRound) this._onResetCurrentRound();
       this.resume();
     });
     overlay.querySelector('#pause-exit').addEventListener('click', (e) => {
@@ -82,7 +75,6 @@ export class PauseMenu {
     this._onRestart = onRestart;
     this._onExit = onExit;
     this._onResetRecord = onResetRecord;
-    this._onResetCurrentRound = options.onResetCurrentRound ?? null;
     const roundLabel = this._overlay?.querySelector?.('#pause-round-label');
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
     this._overlay.style.display = 'flex';

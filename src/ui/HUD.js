@@ -30,7 +30,7 @@ export class HUD {
       'top:22px',
       'left:22px',
       'z-index:131',
-      'display:flex',
+      'display:none',
       'flex-direction:column',
       'align-items:stretch',
       'justify-content:center',
@@ -70,15 +70,15 @@ export class HUD {
   }
 
   _syncCloudCounterHeight(total = 10) {
-    if (!this._cloudCounter || !this._roundProgress) return;
+    if (!this._roundProgress) return;
     const measured = Math.max(
       this._getRoundPanelTargetHeight(total),
-      Math.round(this._roundProgress?.getBoundingClientRect?.().height ?? 0),
+      Math.round(this._teamScoreBadge?.getBoundingClientRect?.().height ?? 0),
     );
     this._roundProgress.style.minHeight = `${measured}px`;
-    this._cloudCounter.style.minHeight = `${measured}px`;
-    this._cloudCounter.style.height = `${measured}px`;
-    this._cloudCounter.style.alignItems = 'center';
+    if (this._teamScoreBadge) {
+      this._teamScoreBadge.style.minHeight = `${Math.max(76, measured - 20)}px`;
+    }
   }
 
   _createTeamCounterRow(label) {
@@ -169,35 +169,43 @@ export class HUD {
     this._teamScoreBadge.style.cssText = [
       'position:fixed',
       'left:50%',
-      'top:18px',
+      'top:116px',
       'transform:translateX(-50%)',
       'display:flex',
+      'flex-direction:column',
       'align-items:center',
-      'gap:12px',
-      'padding:10px 14px',
-      'border-radius:18px',
-      'background:rgba(0,0,0,0.4)',
-      'border:2px solid rgba(136,204,255,0.42)',
-      'box-shadow:0 10px 28px rgba(0,0,0,0.3)',
-      'backdrop-filter:blur(8px)',
+      'gap:10px',
+      'padding:12px 16px 14px',
+      'border-radius:26px',
+      'background:linear-gradient(145deg, rgba(54, 40, 26, 0.34), rgba(16, 26, 38, 0.26), rgba(74, 28, 26, 0.24))',
+      'border:1px solid rgba(240,221,182,0.16)',
+      'box-shadow:0 12px 32px rgba(0,0,0,0.18)',
+      'backdrop-filter:blur(14px) saturate(116%)',
       'z-index:132',
       'pointer-events:none',
       'transition:border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease',
+      'width:min(700px,calc(100vw - 24px))',
+      'box-sizing:border-box',
     ].join(';');
     this._teamScoreBadge.innerHTML = [
-      '<span data-role="left" style="display:flex;align-items:center;gap:12px;color:#00ffff"></span>',
-      '<span data-role="versus" style="color:#ffffff;font:900 20px/1 system-ui,sans-serif;letter-spacing:0.8px">vs</span>',
-      '<span data-role="right" style="display:flex;align-items:center;gap:12px;color:#ff6600"></span>',
+      '<div data-role="title" style="color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 14px rgba(255,208,134,0.36)">TEAMMATES LEFT</div>',
+      '<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;width:100%;min-width:0">',
+      '<span data-role="leftDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-end"></span>',
+      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 0 12px rgba(0,0,0,0.95), 0 0 18px rgba(255,255,255,0.28)">0 vs 0</span>',
+      '<span data-role="rightDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-start"></span>',
+      '</div>',
     ].join('');
-    this._teamScoreLeft = this._teamScoreBadge.querySelector('[data-role="left"]');
-    this._teamScoreRight = this._teamScoreBadge.querySelector('[data-role="right"]');
+    this._teamScoreTitle = this._teamScoreBadge.querySelector('[data-role="title"]');
+    this._teamScoreLeftDots = this._teamScoreBadge.querySelector('[data-role="leftDots"]');
+    this._teamScoreRightDots = this._teamScoreBadge.querySelector('[data-role="rightDots"]');
+    this._teamScoreVersus = this._teamScoreBadge.querySelector('[data-role="versus"]');
     this._hud.appendChild(this._teamScoreBadge);
 
     this._cloudDangerBadge = document.createElement('div');
     this._cloudDangerBadge.style.cssText = [
       'position:fixed',
       'left:50%',
-      'top:82px',
+      'top:212px',
       'transform:translateX(-50%)',
       'display:none',
       'align-items:center',
@@ -242,7 +250,7 @@ export class HUD {
     this._captureAlertContainer = document.createElement('div');
     this._captureAlertContainer.style.cssText = [
       'position:fixed',
-      'top:22%',
+      'bottom:88px',
       'left:50%',
       'transform:translateX(-50%)',
       'display:flex',
@@ -273,45 +281,47 @@ export class HUD {
     this._roundProgress = document.createElement('div');
     this._roundProgress.style.cssText = [
       'position:fixed',
-      'top:22px',
-      'right:22px',
+      'top:18px',
+      'left:50%',
+      'transform:translateX(-50%)',
       'display:flex',
       'flex-direction:column',
-      'align-items:stretch',
+      'align-items:center',
       'justify-content:center',
-      'gap:10px',
-      'padding:12px 14px',
-      'border-radius:20px',
-      'background:rgba(10,14,24,0.66)',
-      'border:1px solid rgba(255,214,96,0.24)',
-      'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
-      'backdrop-filter:blur(8px)',
-      'z-index:131',
+      'gap:12px',
+      'padding:12px 18px 14px',
+      'border-radius:26px',
+      'background:linear-gradient(145deg, rgba(54, 40, 26, 0.34), rgba(16, 26, 38, 0.26), rgba(74, 28, 26, 0.24))',
+      'border:1px solid rgba(240,221,182,0.16)',
+      'box-shadow:0 12px 32px rgba(0,0,0,0.18)',
+      'backdrop-filter:blur(14px) saturate(116%)',
+      'z-index:133',
       'pointer-events:none',
       `min-height:${this._getRoundPanelTargetHeight(total)}px`,
-      'width:360px',
+      'width:min(700px,calc(100vw - 24px))',
       'box-sizing:border-box',
     ].join(';');
 
     const header = document.createElement('div');
-    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px';
+    header.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%';
 
     const label = document.createElement('div');
     label.textContent = 'Round Attempts';
-    label.style.cssText = 'color:#ffe9a8;font:900 11px/1 system-ui,sans-serif;letter-spacing:1.15px;text-transform:uppercase;white-space:nowrap';
+    label.style.cssText = 'color:#fff0c9;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap;text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 12px rgba(255,214,96,0.4)';
     header.appendChild(label);
 
     this._totalAttemptsBadge = document.createElement('div');
     this._totalAttemptsBadge.style.cssText = [
-      'padding:4px 10px',
-      'border-radius:999px',
-      'border:1px solid rgba(255,225,140,0.35)',
-      'background:rgba(16,18,26,0.7)',
+      'padding:0',
+      'border-radius:0',
+      'border:none',
+      'background:transparent',
       'color:#ffe9b0',
-      'font:800 10px/1.1 system-ui,sans-serif',
+      'font:900 15px/1.1 system-ui,sans-serif',
       'letter-spacing:0.75px',
       'text-transform:uppercase',
       'white-space:nowrap',
+      'text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 12px rgba(255,225,140,0.32)',
     ].join(';');
     this._totalAttemptsBadge.textContent = 'Total: 0';
     header.appendChild(this._totalAttemptsBadge);
@@ -320,13 +330,13 @@ export class HUD {
     this._progressSlots = [];
     this._progressCounts = [];
     this._roundSlotsRow = document.createElement('div');
-    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;gap:7px';
+    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:9px;width:100%';
     for (let index = 0; index < total; index++) {
       const slot = document.createElement('div');
       slot.style.cssText = [
         'position:relative',
-        'width:26px',
-        'height:26px',
+        'width:32px',
+        'height:32px',
         'border-radius:999px',
         'border:1px solid rgba(255,223,132,0.3)',
         'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
@@ -367,7 +377,6 @@ export class HUD {
   }
 
   updateCloudCatchSummary(summary = {}) {
-    if (!this._cloudEnemy || !this._cloudAlly) return;
     const enemyTotal = Math.max(0, summary.enemyTotal ?? 0);
     const allyTotal = Math.max(0, summary.playerTotal ?? 0);
     const enemyCaptured = Math.max(0, summary.enemyCaptured ?? 0);
@@ -376,29 +385,65 @@ export class HUD {
     const allyAlive = Math.max(0, Math.round(summary.playerAlive ?? (allyTotal - allyCaptured)));
     const enemyColor = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
     const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
-    this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
-    this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
-    this.updateTeamScoreDisplay({ allyScore: allyAlive, enemyScore: enemyAlive, allyColor, enemyColor });
+    if (this._cloudEnemy && this._cloudAlly) {
+      this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
+      this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
+    }
+    this.updateTeamScoreDisplay({
+      allyScore: allyAlive,
+      enemyScore: enemyAlive,
+      allyTotal,
+      enemyTotal,
+      allyColor,
+      enemyColor,
+    });
   }
 
-  updateTeamScoreDisplay({ allyScore = 0, enemyScore = 0, allyColor = '#00ffff', enemyColor = '#ff6600' } = {}) {
-    if (!this._teamScoreBadge || !this._teamScoreLeft || !this._teamScoreRight) return;
-    const scoreKey = `${allyScore}:${enemyScore}`;
+  _buildTeamDotsMarkup(total = 0, alive = 0, color = '#00ffff', deadFirst = false) {
+    const safeTotal = Math.max(0, Math.round(total));
+    const safeAlive = Math.min(safeTotal, Math.max(0, Math.round(alive)));
+    const deadCount = Math.max(0, safeTotal - safeAlive);
+    const states = deadFirst
+      ? [...Array.from({ length: deadCount }, () => 'dead'), ...Array.from({ length: safeAlive }, () => 'alive')]
+      : [...Array.from({ length: safeAlive }, () => 'alive'), ...Array.from({ length: deadCount }, () => 'dead')];
+
+    return states.map((state) => {
+      const fill = state === 'alive' ? color : 'rgba(255,255,255,0.74)';
+      const border = state === 'alive' ? `${color}aa` : 'rgba(255,255,255,0.42)';
+      const glow = state === 'alive' ? `0 0 10px ${color}66` : 'none';
+      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:${fill};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.86'}"></span>`;
+    }).join('');
+  }
+
+  updateTeamScoreDisplay({
+    allyScore = 0,
+    enemyScore = 0,
+    allyTotal = allyScore,
+    enemyTotal = enemyScore,
+    allyColor = '#00ffff',
+    enemyColor = '#ff6600',
+  } = {}) {
+    if (!this._teamScoreBadge || !this._teamScoreLeftDots || !this._teamScoreRightDots || !this._teamScoreVersus) return;
+
+    const safeAllyScore = Math.max(0, Math.round(allyScore));
+    const safeEnemyScore = Math.max(0, Math.round(enemyScore));
+    const safeAllyTotal = Math.max(safeAllyScore, Math.round(allyTotal));
+    const safeEnemyTotal = Math.max(safeEnemyScore, Math.round(enemyTotal));
+
+    const scoreKey = `${safeAllyScore}:${safeEnemyScore}:${safeAllyTotal}:${safeEnemyTotal}`;
     const previous = this._lastTeamScoreKey ?? scoreKey;
     this._lastTeamScoreKey = scoreKey;
 
-    this._teamScoreLeft.innerHTML = [
-      `<span style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:999px;background:${allyColor}22;border:1px solid ${allyColor}88;box-shadow:0 0 18px ${allyColor}44;font-size:24px">🔵</span>`,
-      `<span style="font:900 32px/1 system-ui,sans-serif;color:${allyColor};min-width:32px;text-align:center">${allyScore}</span>`,
-    ].join('');
-    this._teamScoreRight.innerHTML = [
-      `<span style="font:900 32px/1 system-ui,sans-serif;color:${enemyColor};min-width:32px;text-align:center">${enemyScore}</span>`,
-      `<span style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:999px;background:${enemyColor}22;border:1px solid ${enemyColor}88;box-shadow:0 0 18px ${enemyColor}44;font-size:24px">🔴</span>`,
-    ].join('');
+    this._teamScoreLeftDots.innerHTML = this._buildTeamDotsMarkup(safeAllyTotal, safeAllyScore, allyColor, true);
+    this._teamScoreRightDots.innerHTML = this._buildTeamDotsMarkup(safeEnemyTotal, safeEnemyScore, enemyColor, false);
+    this._teamScoreVersus.textContent = `${safeAllyScore} vs ${safeEnemyScore}`;
+    this._teamScoreVersus.style.color = '#ffffff';
+    this._teamScoreVersus.style.textShadow = `0 0 14px rgba(0,0,0,0.92), 0 0 14px ${allyColor}66, 0 0 14px ${enemyColor}66`;
 
-    const leadingColor = allyScore === enemyScore ? '#ffffff55' : (allyScore > enemyScore ? `${allyColor}aa` : `${enemyColor}aa`);
-    this._teamScoreBadge.style.borderColor = leadingColor;
-    this._teamScoreBadge.style.boxShadow = `0 10px 28px rgba(0,0,0,0.3), 0 0 18px ${leadingColor}`;
+    const leadingColor = safeAllyScore === safeEnemyScore ? '#ffffff55' : (safeAllyScore > safeEnemyScore ? `${allyColor}aa` : `${enemyColor}aa`);
+    this._teamScoreBadge.style.borderColor = `${leadingColor}`;
+    this._teamScoreBadge.style.boxShadow = `0 12px 28px rgba(0,0,0,0.2), 0 0 18px ${leadingColor}`;
+    this._teamScoreBadge.style.filter = `drop-shadow(0 0 8px ${leadingColor}) drop-shadow(0 2px 8px rgba(0,0,0,0.8))`;
     if (previous !== scoreKey) {
       this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1.05)';
       setTimeout(() => {
@@ -446,17 +491,6 @@ export class HUD {
 
   update(player, camera, cloud, wind = null) {
     if (!player) return;
-
-    if (this._statTuning) {
-      const cloudStats = cloud?.getRuntimeStats?.() ?? null;
-      const windStats = wind?.getRuntimeStats?.() ?? null;
-      const cloudAggro = cloud?._currentAggression ?? cloudStats?.aggressionMax ?? 0;
-      const speed = cloudStats?.speed ?? 0;
-      const catchDia = cloudStats?.captureDiameter ?? 0;
-      const fanLift = windStats?.liftMultiplier ?? 0;
-      const fanPower = windStats?.strongestFan ?? 0;
-      this._statTuning.textContent = `Cloud aggr ${cloudAggro.toFixed(2)} | speed ${speed.toFixed(1)} | catch ${catchDia.toFixed(1)} | fan lift x${fanLift.toFixed(2)} | fan ${fanPower.toFixed(1)}`;
-    }
 
     // update floating damage numbers
     this._updateDamageNumbers(camera);
@@ -766,10 +800,10 @@ export class HUD {
         fontSize: '30px',
         fontWeight: '900',
         letterSpacing: '0.5px',
-        padding: '14px 20px',
+        padding: '14px 22px',
         radius: '22px',
-        background: 'linear-gradient(135deg, rgba(16,24,40,0.78), rgba(20,12,28,0.52))',
-        border: `1px solid ${glowColor}`,
+        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.56), rgba(16, 26, 38, 0.52), rgba(74, 28, 26, 0.46))',
+        border: '1px solid rgba(240,221,182,0.24)',
         shadow: `0 0 22px ${glowColor}, 0 12px 30px rgba(0,0,0,0.24)`,
         duration: 2400,
       },
@@ -779,8 +813,8 @@ export class HUD {
         letterSpacing: '0.35px',
         padding: '12px 18px',
         radius: '18px',
-        background: 'rgba(10,14,24,0.7)',
-        border: `1px solid ${glowColor}`,
+        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.5), rgba(16, 26, 38, 0.46), rgba(74, 28, 26, 0.42))',
+        border: '1px solid rgba(240,221,182,0.22)',
         shadow: `0 0 18px ${glowColor}, 0 8px 24px rgba(0,0,0,0.22)`,
         duration: 2200,
       },
@@ -790,8 +824,8 @@ export class HUD {
         letterSpacing: '1.1px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(135deg, rgba(22,26,10,0.82), rgba(54,28,8,0.58))',
-        border: '1px solid rgba(255,230,120,0.7)',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.68), rgba(18,26,38,0.56), rgba(74,32,24,0.48))',
+        border: '1px solid rgba(255,230,120,0.44)',
         shadow: '0 0 30px rgba(255,220,112,0.48), 0 16px 40px rgba(0,0,0,0.28)',
         duration: 2600,
       },
@@ -801,8 +835,8 @@ export class HUD {
         letterSpacing: '0.8px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(135deg, rgba(40,22,8,0.8), rgba(18,20,38,0.58))',
-        border: '1px solid rgba(255,210,110,0.62)',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.64), rgba(18,26,38,0.56), rgba(74,32,24,0.44))',
+        border: '1px solid rgba(255,210,110,0.42)',
         shadow: '0 0 24px rgba(255,201,94,0.42), 0 14px 32px rgba(0,0,0,0.25)',
         duration: 2400,
       },
@@ -812,8 +846,8 @@ export class HUD {
         letterSpacing: '0.7px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(135deg, rgba(34,10,18,0.82), rgba(16,18,26,0.62))',
-        border: '1px solid rgba(255,130,150,0.48)',
+        background: 'linear-gradient(145deg, rgba(54,38,24,0.62), rgba(18,26,38,0.56), rgba(90,34,34,0.48))',
+        border: '1px solid rgba(224,124,106,0.36)',
         shadow: '0 0 22px rgba(255,110,140,0.34), 0 12px 30px rgba(0,0,0,0.24)',
         duration: 2400,
       },
@@ -823,8 +857,8 @@ export class HUD {
         letterSpacing: '0.95px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(135deg, rgba(54,26,8,0.9), rgba(30,10,0,0.72))',
-        border: '1px solid rgba(255,227,134,0.82)',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.76), rgba(18,26,38,0.6), rgba(74,32,24,0.52))',
+        border: '1px solid rgba(255,227,134,0.52)',
         shadow: '0 0 28px rgba(255,214,106,0.52), 0 16px 38px rgba(0,0,0,0.3)',
         duration: 3400,
       },
@@ -842,6 +876,7 @@ export class HUD {
       `background:${style.background}`,
       `border:${style.border}`,
       `box-shadow:${style.shadow}`,
+      'backdrop-filter:blur(16px) saturate(118%)',
       'animation:capturePop 2s ease-out forwards',
       'transform-origin:center',
     ].join(';');
@@ -880,7 +915,7 @@ export class HUD {
       'pointer-events:none',
       'transition:transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
     ].join(';');
-    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">TRY</div>';
+    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">WIN</div>';
     document.body.appendChild(coin);
 
     requestAnimationFrame(() => {
