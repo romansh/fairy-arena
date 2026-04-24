@@ -4,6 +4,7 @@ import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MU
 const _pushDir = new THREE.Vector3();
 const _recoilDir = new THREE.Vector3();
 const _sideDir = new THREE.Vector3();
+const _impactOffset = new THREE.Vector3();
 
 // Default freeze duration on hit (seconds) — overridden by runtime tuning
 let _freezeDuration = 1.0;
@@ -158,19 +159,34 @@ export class CombatSystem {
     const velocityMagnitude = desiredTravelRadii * FAIRY_RADIUS * 2.9 * shot.power * _shotPowerMultiplier;
 
     const impactPoint = shot.endPoint ?? target.position;
+    const impactOffsetNorm = THREE.MathUtils.clamp(
+      impactPoint.distanceTo(target.position) / Math.max(target.radius ?? FAIRY_RADIUS, FAIRY_RADIUS * 0.6),
+      0,
+      1,
+    );
     _pushDir.subVectors(target.position, impactPoint);
     if (_pushDir.lengthSq() < 0.0001) {
       _pushDir.copy(shot.direction);
     } else {
-      _pushDir.normalize().lerp(shot.direction, 0.35).normalize();
+      const forwardBlend = THREE.MathUtils.lerp(0.72, 0.22, impactOffsetNorm);
+      _pushDir.normalize().lerp(shot.direction, forwardBlend).normalize();
     }
 
     _pushDir.multiplyScalar(Math.max(LASER_PUSH_FORCE * 2.8, velocityMagnitude * 1.18));
-    _sideDir.set(-shot.direction.z, 0, shot.direction.x);
-    if (_sideDir.lengthSq() > 0.0001) {
-      const sideBias = THREE.MathUtils.clamp((impactPoint.x - target.position.x) + (impactPoint.z - target.position.z), -1, 1) || shot.sideSign || 1;
-      _sideDir.normalize().multiplyScalar(sideBias * LASER_SIDE_FORCE * shot.power * _shotPowerMultiplier * (1.6 + closeRangeBlend * 2.2));
-      _pushDir.add(_sideDir);
+    _impactOffset.subVectors(target.position, impactPoint);
+    _impactOffset.y = 0;
+    const lateralChaos = 1.3;
+    if (_impactOffset.lengthSq() > 0.0001) {
+      _impactOffset.normalize();
+      const lateralScale = LASER_SIDE_FORCE * shot.power * _shotPowerMultiplier * lateralChaos * (0.34 + closeRangeBlend * 0.5) * (0.52 + impactOffsetNorm * 0.48);
+      _pushDir.addScaledVector(_impactOffset, lateralScale);
+    } else {
+      _sideDir.set(-shot.direction.z, 0, shot.direction.x);
+      if (_sideDir.lengthSq() > 0.0001) {
+        const sideBias = shot.sideSign === 0 ? 1 : (shot.sideSign ?? 1);
+        _sideDir.normalize().multiplyScalar(sideBias * LASER_SIDE_FORCE * shot.power * _shotPowerMultiplier * lateralChaos * (0.34 + closeRangeBlend * 0.5));
+        _pushDir.add(_sideDir);
+      }
     }
     _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power * _shotPowerMultiplier;
     target.velocity.add(_pushDir);

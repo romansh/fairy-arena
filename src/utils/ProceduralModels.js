@@ -1660,7 +1660,18 @@ export function recolorFairyMesh(group, color) {
       + Math.abs(material.color.b - torsoBaseColor.b);
     if (delta < 0.12) {
       recolorDressMaterial(material);
+      return true;
     }
+    return false;
+  };
+
+  const recolorLikelyBlueAccent = (material) => {
+    if (!material?.color) return false;
+    const c = material.color;
+    const bluishAccent = c.b > c.r * 1.18 && c.g > c.r * 1.08 && c.b > 0.2;
+    if (!bluishAccent) return false;
+    recolorAccentMaterial(material, { warm: true });
+    return true;
   };
 
   const recolorNamelessPaletteMaterial = (material) => {
@@ -1756,8 +1767,13 @@ export function recolorFairyMesh(group, color) {
           else recolorNamelessPaletteMaterial(material);
           continue;
         }
-        if (hasNamedFairyParts) recolorIfDressLike(material);
-        else recolorNamelessPaletteMaterial(material);
+        if (hasNamedFairyParts) {
+          if (!recolorIfDressLike(material)) {
+            recolorLikelyBlueAccent(material);
+          }
+        } else {
+          recolorNamelessPaletteMaterial(material);
+        }
       }
       return;
     }
@@ -1766,8 +1782,13 @@ export function recolorFairyMesh(group, color) {
       else recolorNamelessPaletteMaterial(node.material);
       return;
     }
-    if (hasNamedFairyParts) recolorIfDressLike(node.material);
-    else recolorNamelessPaletteMaterial(node.material);
+    if (hasNamedFairyParts) {
+      if (!recolorIfDressLike(node.material)) {
+        recolorLikelyBlueAccent(node.material);
+      }
+    } else {
+      recolorNamelessPaletteMaterial(node.material);
+    }
   });
 
   group.userData.wings = [wingL, wingR].filter(Boolean);
