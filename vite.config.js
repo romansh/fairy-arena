@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const tuningFilePath = path.join(rootDir, 'public', 'game-tuning.json');
+const arenaConfigFilePath = path.join(rootDir, 'public', 'arena-config.json');
 const arenaMapsDir = path.join(rootDir, 'public', 'arena-maps');
 
 export default defineConfig({
@@ -80,6 +81,32 @@ export default defineConfig({
               await fs.writeFile(outputPath, `${JSON.stringify(parsed.payload ?? {}, null, 2)}\n`, 'utf8');
               res.setHeader('Content-Type', 'application/json');
               res.end(JSON.stringify({ ok: true, file: `/arena-maps/${path.basename(filename)}` }));
+            } catch (error) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: error.message }));
+            }
+          });
+        });
+
+        server.middlewares.use('/__arena-config', async (req, res) => {
+          if (req.method !== 'POST') {
+            res.statusCode = 405;
+            res.end('Method Not Allowed');
+            return;
+          }
+
+          let body = '';
+          req.on('data', (chunk) => {
+            body += chunk;
+          });
+
+          req.on('end', async () => {
+            try {
+              const parsed = JSON.parse(body || '{}');
+              await fs.writeFile(arenaConfigFilePath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+              res.setHeader('Content-Type', 'application/json');
+              res.end('{"ok":true}');
             } catch (error) {
               res.statusCode = 400;
               res.setHeader('Content-Type', 'application/json');
