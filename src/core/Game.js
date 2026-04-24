@@ -51,6 +51,7 @@ const _hitDirectionWorld = new THREE.Vector3();
 const _hitDirectionCamera = new THREE.Vector3();
 const _cameraInverseQuat = new THREE.Quaternion();
 const _hitSourceFallback = new THREE.Vector3();
+const _celebrationCenter = new THREE.Vector3();
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -105,7 +106,7 @@ export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
-    this.arenaConfig = loadArenaConfigFromStorage();
+    this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
 
     // core
     this.renderer = new Renderer(canvas);
@@ -204,18 +205,26 @@ export class Game {
     this._roundResetTimer = null;
     this._roundResetPending = false;
     this._roundCommentary = { shown: new Set() };
+    this._finalVictoryCelebration = {
+      active: false,
+      time: 0,
+      duration: 0,
+      center: new THREE.Vector3(),
+    };
     this._freeSpectatorState = {
       active: false,
       savedPlayerState: null,
     };
     this._roundClearCounts = this._loadRoundClearCounts();
+    this._ensureRoundClearCountsLength();
     this._knockbackTrails = new Map();
     this._knockbackTrailLengthMeters = clamp(
       Number(this.arenaConfig?.trailLengthMeters ?? KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS),
       KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
       KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
     );
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this.startFlow?.setRoundIntro?.(this._getRoundNumber());
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -235,7 +244,7 @@ export class Game {
 
     // Esc → pause menu (item 24)
     this._onKeyDown = (e) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.code === 'Space') {
         e.preventDefault();
         this._openPauseMenu({ toggle: true });
       }
@@ -251,21 +260,15 @@ export class Game {
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
     const onExit = () => { this._enterFreeSpectatorMode(); };
-    const onResetRecord = () => {
-      if (!window.confirm('Reset the saved best score?')) return;
-      this.scoring.clearRecords();
-      this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
-      this.hud.showKillFeed('Arena', 'Best score reset');
-    };
     const pauseOptions = {
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
     };
     if (toggle) {
-      this.pauseMenu.toggle(onResume, onRestart, onExit, onResetRecord, pauseOptions);
+      this.pauseMenu.toggle(onResume, onRestart, onExit, pauseOptions);
       return;
     }
 
-    this.pauseMenu.pause(onResume, onRestart, onExit, onResetRecord, pauseOptions);
+    this.pauseMenu.pause(onResume, onRestart, onExit, pauseOptions);
   }
 
   _handlePointerLockChange(isLocked) {
@@ -306,7 +309,16 @@ export class Game {
   }
 
   applyArenaConfig(nextConfig) {
-    this.environmentBuilder.rebuild(nextConfig);
+    const previousRoundLimit = this._getRoundLimit();
+    this.arenaConfig = normalizeArenaConfig(nextConfig);
+    this.environmentBuilder.rebuild(this.arenaConfig);
+    this.arenaEditor?.setValue(this.arenaConfig);
+
+    if (previousRoundLimit !== this._getRoundLimit()) {
+      this._ensureRoundClearCountsLength();
+      this._currentTeamSize = clamp(this._getCurrentTeamSize(), this._getInitialTeamSize(), this._getProgressMaxTeamSize());
+      this._persistRoundProgress();
+    }
   }
 
   async refreshArenaMapList() {
@@ -451,43 +463,64 @@ export class Game {
   }
 
   _loadRoundClearCounts() {
+    const roundLimit = this._getRoundLimit();
     const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+    if (!storage?.getItem) return Array.from({ length: roundLimit }, () => 0);
     try {
       const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
       const source = Array.isArray(value?.roundClearCounts) ? value.roundClearCounts : [];
-      return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, (_, index) => {
+      return Array.from({ length: roundLimit }, (_, index) => {
         const count = Math.round(source[index] ?? 0);
         return Number.isFinite(count) && count > 0 ? count : 0;
       });
     } catch {
-      return Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+      return Array.from({ length: roundLimit }, () => 0);
+    }
+  }
+
+  _getRoundLimit() {
+    return clamp(Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS), 1, 20);
+  }
+
+  _ensureRoundClearCountsLength() {
+    const roundLimit = this._getRoundLimit();
+    if (!Array.isArray(this._roundClearCounts)) {
+      this._roundClearCounts = Array.from({ length: roundLimit }, () => 0);
+      return;
+    }
+    if (this._roundClearCounts.length === roundLimit) return;
+    if (this._roundClearCounts.length > roundLimit) {
+      this._roundClearCounts = this._roundClearCounts.slice(0, roundLimit);
+      return;
+    }
+    while (this._roundClearCounts.length < roundLimit) {
+      this._roundClearCounts.push(0);
     }
   }
 
   _recordRoundClear(roundIndex) {
-    if (!Array.isArray(this._roundClearCounts)) {
-      this._roundClearCounts = Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
-    }
-    const safeIndex = clamp(roundIndex, 0, ROUND_PROGRESS_MAX_WINS - 1);
+    this._ensureRoundClearCountsLength();
+    const safeIndex = clamp(roundIndex, 0, this._getRoundLimit() - 1);
     this._roundClearCounts[safeIndex] = Math.max(0, Math.round(this._roundClearCounts[safeIndex] ?? 0)) + 1;
   }
 
   _persistRoundProgress() {
+    this._ensureRoundClearCountsLength();
     const storage = globalThis?.localStorage;
     if (storage?.setItem) {
       storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
         currentTeamSize: this._getCurrentTeamSize(),
         completedRounds: this._getCompletedRoundCount(),
+        roundLimit: this._getRoundLimit(),
         roundClearCounts: this._roundClearCounts,
       }));
     }
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), ROUND_PROGRESS_MAX_WINS, this._roundClearCounts);
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
   }
 
   _resetRoundProgress() {
     this._currentTeamSize = this._getInitialTeamSize();
-    this._roundClearCounts = Array.from({ length: ROUND_PROGRESS_MAX_WINS }, () => 0);
+    this._roundClearCounts = Array.from({ length: this._getRoundLimit() }, () => 0);
     this._persistRoundProgress();
   }
 
@@ -509,15 +542,92 @@ export class Game {
   }
 
   _getCompletedRoundCount() {
-    return clamp(this._getRoundIndex(), 0, ROUND_PROGRESS_MAX_WINS);
+    return clamp(this._getRoundIndex(), 0, this._getRoundLimit());
   }
 
   _getProgressMaxTeamSize() {
-    return this._getInitialTeamSize() + ROUND_PROGRESS_MAX_WINS - 1;
+    return this._getInitialTeamSize() + this._getRoundLimit() - 1;
   }
 
   _getRoundNumber() {
     return this._getRoundIndex() + 1;
+  }
+
+  _getRoundIntroHeadline(roundNumber = this._getRoundNumber()) {
+    return `Round ${roundNumber} - New fairy, new chaos! And everyone's speedier!`;
+  }
+
+  _getCelebrationCenter(target = _celebrationCenter) {
+    const offset = this.arenaConfig?.collisionOffset ?? { x: 0, y: 0, z: 0 };
+    const height = this.arenaConfig?.height ?? 25;
+    target.set(
+      offset.x,
+      offset.y + Math.max(7.4, height * 0.44),
+      offset.z,
+    );
+    return target;
+  }
+
+  _startFinalVictoryCelebration(durationMs = 4200) {
+    const state = this._finalVictoryCelebration;
+    state.active = true;
+    state.time = 0;
+    state.duration = Math.max(1200, durationMs) / 1000;
+    this._getCelebrationCenter(state.center);
+
+    this.weapon?.cleanup?.(this.renderer?.scene);
+    this._clearKnockbackTrails();
+    this.cloud?.setCelebrationMode?.(true, state.center);
+
+    for (const fairy of this.allFairies) {
+      if (!fairy) continue;
+      if (fairy.isDead) {
+        const angle = (Math.random() * Math.PI * 2);
+        const radius = 4.2 + Math.random() * 2.4;
+        fairy.respawn?.(new THREE.Vector3(
+          state.center.x + Math.cos(angle) * radius,
+          state.center.y + (Math.random() - 0.5) * 1.6,
+          state.center.z + Math.sin(angle) * radius,
+        ));
+      }
+      fairy.gameState = 'active';
+      fairy.isObjective = false;
+      if (fairy.mesh) fairy.mesh.visible = true;
+    }
+  }
+
+  _stopFinalVictoryCelebration() {
+    if (!this._finalVictoryCelebration?.active) return;
+    this._finalVictoryCelebration.active = false;
+    this._finalVictoryCelebration.time = 0;
+    this._finalVictoryCelebration.duration = 0;
+    this.cloud?.setCelebrationMode?.(false);
+  }
+
+  _updateFinalVictoryCelebration(dt) {
+    const state = this._finalVictoryCelebration;
+    if (!state?.active) return;
+    state.time = Math.min(state.duration, state.time + dt);
+    this.cloud?.setCelebrationMode?.(true, state.center);
+
+    let orbitIndex = 0;
+    for (const fairy of this.allFairies) {
+      if (!fairy || fairy.isDead || fairy.gameState !== 'active') continue;
+      const idPhase = (fairy.id ?? orbitIndex) * 0.57;
+      const angle = state.time * (0.9 + (orbitIndex % 4) * 0.12) + idPhase;
+      const radius = 4.6 + (orbitIndex % 5) * 0.45 + Math.sin(state.time * 1.4 + idPhase) * 0.8;
+      const chaosLift = Math.sin(state.time * 2.1 + idPhase * 1.7) * 1.3;
+      fairy.position.set(
+        state.center.x + Math.cos(angle) * radius,
+        state.center.y + chaosLift,
+        state.center.z + Math.sin(angle) * radius,
+      );
+      fairy.velocity.set(0, 0, 0);
+      fairy.facingYaw = Math.atan2(state.center.x - fairy.position.x, state.center.z - fairy.position.z) + Math.sin(state.time + idPhase) * 0.22;
+      fairy.lookPitch = Math.sin(state.time * 1.8 + idPhase) * 0.16;
+      fairy.syncMesh?.();
+      orbitIndex += 1;
+    }
   }
 
   _getRoundFlightSpeedMultiplier() {
@@ -1048,24 +1158,30 @@ export class Game {
     this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
     if (teamId === 1) {
-      const earnedCoins = this._getCompletedRoundCount() + 1;
-      const reachedMastery = earnedCoins >= ROUND_PROGRESS_MAX_WINS;
+      const roundLimit = this._getRoundLimit();
+      const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
+      const reachedMastery = completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
-      this.hud?.playCoinAward?.(earnedCoins - 1, ROUND_PROGRESS_MAX_WINS, reachedMastery, this._roundClearCounts);
+      this.hud?.playCoinAward?.(Math.max(0, completedAfterWin - 1), roundLimit, reachedMastery, this._roundClearCounts);
+      if (reachedMastery) {
+        this._startFinalVictoryCelebration(5200);
+      }
       this._scheduleRoundReset(
-        reachedMastery ? 'ARENA MASTER!' : 'NO ENEMIES LEFT!',
+        reachedMastery ? 'FINAL VICTORY!' : 'NO ENEMIES LEFT!',
         reachedMastery
-          ? 'You cleared the whole climb. Arena mastery unlocked.'
-          : `Round ${nextRound} incoming. +1 teammate each side, speed +15%.`,
-        reachedMastery ? 4200 : ROUND_RESET_DELAY_MS,
+          ? 'Fairies celebrate around the cloud. Returning to start...'
+          : this._getRoundIntroHeadline(nextRound),
+        reachedMastery ? 5200 : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: reachedMastery },
         () => {
           if (reachedMastery) {
             this._resetRoundProgress();
+            this.startFlow?.setRoundIntro?.(this._getRoundNumber());
           } else {
             this._advanceRoundProgress();
-            this.hud?.showCaptureAlert?.(`Round ${this._getRoundNumber()}: teams +1, speed +15%`, '#ffe082', 'round-up');
+            this.startFlow?.setRoundIntro?.(this._getRoundNumber());
+            this.hud?.showCaptureAlert?.(this._getRoundIntroHeadline(this._getRoundNumber()), '#ffe082', 'round-up');
           }
         },
       );
@@ -1085,7 +1201,6 @@ export class Game {
     if (!target || target.type !== 'bot') return 0;
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
-    this.hud.showScoreDelta(target, delta, this._getTeamColorHex(target), this.renderer.camera);
     return delta;
   }
 
@@ -1093,7 +1208,6 @@ export class Game {
     this.scoring.score += points;
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
     if (worldPos) {
-      this.hud.showDamageNumber(worldPos, points, 'heal', this.renderer.camera);
       this.particles.emit('chargeGlow', worldPos, { count: 8, scale: 1.2, color: 0xffd766 });
     }
     if (label) {
@@ -1240,10 +1354,10 @@ export class Game {
     if (this.replayCamera.isActive) {
       timeScale = this.replayCamera.update(rawDt);
     }
-    if (this.respawnFlow.isDeathBeatActive()) {
-      timeScale *= 0.35;
-    }
     const dt = Math.max(0.0001, rawDt * timeScale);
+
+    this._updateFinalVictoryCelebration(dt);
+    const celebrationActive = this._finalVictoryCelebration?.active === true;
 
     if (this.startFlow?.shouldSpectate?.() && this.input.wasClicked) {
       this._resetCombatLoop({ rebuildBots: true });
@@ -1253,11 +1367,13 @@ export class Game {
     const roundInteractive = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
-      && !this.player.isDead;
+      && !this.player.isDead
+      && !celebrationActive;
     const attractBattle = this.startFlow.shouldSpectate()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
-      && !this._roundResetPending;
+      && !this._roundResetPending
+      && !celebrationActive;
 
     if (roundInteractive && !this._roundResetPending) {
       this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
@@ -1577,7 +1693,7 @@ export class Game {
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
       const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
       this.player.facingYaw -= lookDelta.x * touchSensitivity;
-      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * touchSensitivity * 1.52, -1.02, 0.72);
+      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
     }
 
     this.player.getLookDirection(_playerLookDir);
@@ -1934,6 +2050,7 @@ export class Game {
 
   _onPlayerCaughtByCloud() {
     this._registerTeamCloudCapture(0);
+    this.cloud?.setFaceCalm?.(3.6);
     this.player.onDeath();
     this.weapon?.cleanup?.(this.renderer?.scene);
     emitFairyDeathEffects(this.particles, this.player);
@@ -1967,6 +2084,7 @@ export class Game {
       clearTimeout(this._roundResetTimer);
       this._roundResetTimer = null;
     }
+    this._stopFinalVictoryCelebration();
     this._roundResetPending = false;
     this._hideRoundOverlay();
     this.weapon?.cleanup?.(this.renderer?.scene);
@@ -1996,6 +2114,7 @@ export class Game {
     this.replayCamera?.stop?.();
     this.renderer?.stopInsetReplay?.();
     this._resetCloudCatchSummary();
+    this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     this.startFlow?.resetToAttract?.();
     this.respawnFlow?.reset?.();
     this._freeSpectatorState ??= { active: false, savedPlayerState: null };

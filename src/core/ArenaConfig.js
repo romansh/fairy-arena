@@ -1,4 +1,6 @@
 const STORAGE_KEY = 'fairy-arena-editor-map';
+const FILE_URL = '/arena-config.json';
+const SAVE_URL = '/__arena-config';
 
 export const ARENA_SHAPES = Object.freeze(['spherical', 'cylindrical', 'rectangular']);
 export const ARENA_TEXTURE_PRESETS = Object.freeze(['sky-panels', 'ion-mesh', 'neon-grid', 'glass-grid', 'hex-grid', 'concrete', 'warning-stripes', 'brick', 'cement', 'tiles']);
@@ -6,6 +8,8 @@ export const GLASS_TREE_HEIGHT_MIN = 2;
 export const GLASS_TREE_HEIGHT_MAX = 220;
 export const TRAIL_LENGTH_MIN = 3;
 export const TRAIL_LENGTH_MAX = 30;
+export const ROUND_COUNT_MIN = 1;
+export const ROUND_COUNT_MAX = 20;
 
 export const DEFAULT_ARENA_CONFIG = Object.freeze({
   version: 2,
@@ -19,6 +23,7 @@ export const DEFAULT_ARENA_CONFIG = Object.freeze({
   ceilingTexture: 'ion-mesh',
   glassTreeHeight: 15,
   trailLengthMeters: 10,
+  roundCount: 10,
   visualOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   collisionOffset: Object.freeze({ x: 0, y: 0, z: 0 }),
   staticObjects: Object.freeze([]),
@@ -62,6 +67,7 @@ function pickLegacyGeometryFields(value = {}) {
     ceilingTexture: value.ceilingTexture,
     glassTreeHeight: value.glassTreeHeight,
     trailLengthMeters: value.trailLengthMeters,
+    roundCount: value.roundCount,
     treeHeightFifths: value.treeHeightFifths,
     glassColumnHeightFifths: value.glassColumnHeightFifths,
   };
@@ -98,6 +104,12 @@ export function normalizeArenaConfig(value = {}) {
   );
   const glassTreeHeight = deriveGlassTreeHeight(value, height);
   const trailLengthMeters = clampValue(value.trailLengthMeters, TRAIL_LENGTH_MIN, TRAIL_LENGTH_MAX, DEFAULT_ARENA_CONFIG.trailLengthMeters);
+  const roundCount = clampValue(
+    Math.round(value.roundCount ?? DEFAULT_ARENA_CONFIG.roundCount),
+    ROUND_COUNT_MIN,
+    ROUND_COUNT_MAX,
+    DEFAULT_ARENA_CONFIG.roundCount,
+  );
   const sharedOffset = value.visualOffset != null
     ? normalizeOffset(value.visualOffset, DEFAULT_ARENA_CONFIG.visualOffset)
     : normalizeOffset(value.collisionOffset, DEFAULT_ARENA_CONFIG.collisionOffset);
@@ -114,6 +126,7 @@ export function normalizeArenaConfig(value = {}) {
     ceilingTexture: ARENA_TEXTURE_PRESETS.includes(value.ceilingTexture) ? value.ceilingTexture : DEFAULT_ARENA_CONFIG.ceilingTexture,
     glassTreeHeight,
     trailLengthMeters,
+    roundCount,
     visualOffset: cloneOffset(sharedOffset),
     collisionOffset: cloneOffset(sharedOffset),
     staticObjects: [],
@@ -167,5 +180,39 @@ export function loadArenaConfigFromStorage(storage = globalThis?.localStorage) {
 export function saveArenaConfigToStorage(value, storage = globalThis?.localStorage) {
   const normalized = normalizeArenaConfig(value);
   storage?.setItem?.(STORAGE_KEY, JSON.stringify(normalized));
+  return normalized;
+}
+
+export async function loadArenaConfig({ preferFile = false } = {}) {
+  const stored = loadArenaConfigFromStorage();
+  if (!preferFile && stored) {
+    return stored;
+  }
+
+  try {
+    const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (response.ok) {
+      const data = normalizeArenaConfig(await response.json());
+      saveArenaConfigToStorage(data);
+      return data;
+    }
+  } catch {
+    // fallback below
+  }
+
+  return stored;
+}
+
+export async function saveArenaConfig(value) {
+  const normalized = saveArenaConfigToStorage(value);
+  try {
+    await fetch(SAVE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(normalized),
+    });
+  } catch {
+    // localStorage save already applied
+  }
   return normalized;
 }

@@ -66,7 +66,10 @@ export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   if (typeof target.getLookDirection === 'function') {
     // Aim farther down the fairy's look line so the screen-center ray stays aligned
     // with shots even with an over-the-shoulder camera offset.
-    lookAt.addScaledVector(target.getLookDirection(lookDir), 12);
+    target.getLookDirection(lookDir);
+    lookDir.y = THREE.MathUtils.clamp(lookDir.y, -0.55, 0.46);
+    if (lookDir.lengthSq() > 0.0001) lookDir.normalize();
+    lookAt.addScaledVector(lookDir, 12);
   }
   lookAt.y += 1.02;
 
