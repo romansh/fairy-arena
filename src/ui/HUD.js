@@ -331,49 +331,67 @@ export class HUD {
     this._progressCounts = [];
     this._roundSlotsRow = document.createElement('div');
     this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:9px;width:100%';
-    for (let index = 0; index < total; index++) {
-      const slot = document.createElement('div');
-      slot.style.cssText = [
-        'position:relative',
-        'width:32px',
-        'height:32px',
-        'border-radius:999px',
-        'border:1px solid rgba(255,223,132,0.3)',
-        'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
-        'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04)',
-        'opacity:0.55',
-        'transform:scale(0.92)',
-        'transition:transform 180ms ease, opacity 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease',
-      ].join(';');
-      const countBadge = document.createElement('span');
-      countBadge.style.cssText = [
-        'position:absolute',
-        'right:-6px',
-        'bottom:-5px',
-        'min-width:16px',
-        'height:16px',
-        'padding:0 4px',
-        'border-radius:999px',
-        'display:none',
-        'align-items:center',
-        'justify-content:center',
-        'background:rgba(12,18,28,0.92)',
-        'border:1px solid rgba(255,231,140,0.38)',
-        'color:#ffe8a1',
-        'font:900 10px/1 system-ui,sans-serif',
-        'box-shadow:0 0 14px rgba(255,214,84,0.24)',
-      ].join(';');
-      slot.appendChild(countBadge);
-      this._roundSlotsRow.appendChild(slot);
-      this._progressSlots.push(slot);
-      this._progressCounts.push(countBadge);
-    }
+    this._ensureRoundSlots(total);
 
     this._roundProgress.appendChild(this._roundSlotsRow);
 
     document.body.appendChild(this._roundProgress);
     this._syncCloudCounterHeight(total);
     this.updateRoundProgress(0, total, []);
+  }
+
+  _createRoundSlot() {
+    const slot = document.createElement('div');
+    slot.style.cssText = [
+      'position:relative',
+      'width:32px',
+      'height:32px',
+      'border-radius:999px',
+      'border:1px solid rgba(255,223,132,0.3)',
+      'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
+      'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04)',
+      'opacity:0.55',
+      'transform:scale(0.92)',
+      'transition:transform 180ms ease, opacity 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease',
+    ].join(';');
+    const countBadge = document.createElement('span');
+    countBadge.style.cssText = [
+      'position:absolute',
+      'right:-6px',
+      'bottom:-5px',
+      'min-width:16px',
+      'height:16px',
+      'padding:0 4px',
+      'border-radius:999px',
+      'display:none',
+      'align-items:center',
+      'justify-content:center',
+      'background:rgba(12,18,28,0.92)',
+      'border:1px solid rgba(255,231,140,0.38)',
+      'color:#ffe8a1',
+      'font:900 10px/1 system-ui,sans-serif',
+      'box-shadow:0 0 14px rgba(255,214,84,0.24)',
+    ].join(';');
+    slot.appendChild(countBadge);
+    return { slot, countBadge };
+  }
+
+  _ensureRoundSlots(total = 10) {
+    const safeTotal = Math.max(1, Math.round(total) || 1);
+    if (!this._roundSlotsRow || !Array.isArray(this._progressSlots) || !Array.isArray(this._progressCounts)) return;
+
+    while (this._progressSlots.length < safeTotal) {
+      const { slot, countBadge } = this._createRoundSlot();
+      this._roundSlotsRow.appendChild(slot);
+      this._progressSlots.push(slot);
+      this._progressCounts.push(countBadge);
+    }
+
+    while (this._progressSlots.length > safeTotal) {
+      const slot = this._progressSlots.pop();
+      slot?.remove?.();
+      this._progressCounts.pop();
+    }
   }
 
   updateCloudCatchSummary(summary = {}) {
@@ -453,6 +471,7 @@ export class HUD {
   }
 
   updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
+    this._ensureRoundSlots?.(total);
     if (!this._progressSlots?.length) return;
     this._syncCloudCounterHeight(total);
     const currentIndex = Math.min(Math.max(0, completed), Math.max(0, total - 1));
@@ -461,9 +480,6 @@ export class HUD {
       const active = index < completed && index < total;
       let count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
       const current = index === currentIndex && index < total;
-      if (current || active) {
-        count += (current ? 1 : 0);
-      }
       totalAttempts += count;
       const visible = active || current;
       this._progressSlots[index].style.opacity = visible ? '1' : '0.55';
@@ -893,9 +909,15 @@ export class HUD {
   }
 
   playCoinAward(slotIndex, total = 10, reachedMastery = false, clearCounts = []) {
-    const targetSlot = this._progressSlots?.[slotIndex] ?? null;
+    this._ensureRoundSlots?.(total);
+    const safeSlotIndex = THREE.MathUtils.clamp(
+      Math.round(slotIndex ?? 0),
+      0,
+      Math.max(0, (this._progressSlots?.length ?? 1) - 1),
+    );
+    const targetSlot = this._progressSlots?.[safeSlotIndex] ?? null;
     if (!targetSlot) {
-      this.updateRoundProgress(slotIndex + 1, total, clearCounts);
+      this.updateRoundProgress(safeSlotIndex + 1, total, clearCounts);
       return;
     }
 
@@ -932,7 +954,7 @@ export class HUD {
 
     setTimeout(() => {
       coin.remove();
-      this.updateRoundProgress(slotIndex + 1, total, clearCounts);
+      this.updateRoundProgress(safeSlotIndex + 1, total, clearCounts);
       targetSlot.style.transform = 'scale(1.18)';
       setTimeout(() => {
         targetSlot.style.transform = 'scale(1)';

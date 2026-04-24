@@ -7,7 +7,18 @@ export class StartFlowController {
     this._subEl = this._clickPrompt?.querySelector?.('[data-role="sub"]') ?? null;
     this._transitionTimer = 0;
     this._firstShotQueued = false;
+    this._attractCopy = {
+      title: "Round 1 - New fairy, new chaos! And everyone's speedier!",
+      text: 'Click to shoot',
+      sub: 'Your first shot starts the round',
+    };
     this._applyState();
+  }
+
+  setRoundIntro(roundNumber = 1) {
+    const safeRound = Math.max(1, Math.round(roundNumber) || 1);
+    this._attractCopy.title = `Round ${safeRound} - New fairy, new chaos! And everyone's speedier!`;
+    if (this.state === 'attract') this._applyState();
   }
 
   update(dt, input) {
@@ -65,13 +76,13 @@ export class StartFlowController {
       this._clickPrompt.classList.toggle('attract', this.state === 'attract');
     }
     if (this._titleEl) {
-      this._titleEl.textContent = this.state === 'attract' ? 'Push enemies into the Cloud' : '';
+      this._titleEl.textContent = this.state === 'attract' ? this._attractCopy.title : '';
     }
     if (this._textEl) {
-      this._textEl.textContent = this.state === 'attract' ? 'Click to shoot' : '';
+      this._textEl.textContent = this.state === 'attract' ? this._attractCopy.text : '';
     }
     if (this._subEl) {
-      this._subEl.textContent = this.state === 'attract' ? 'Your first shot starts the round' : '';
+      this._subEl.textContent = this.state === 'attract' ? this._attractCopy.sub : '';
     }
   }
 }

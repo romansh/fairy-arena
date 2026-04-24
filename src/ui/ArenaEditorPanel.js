@@ -6,7 +6,10 @@ import {
   GLASS_TREE_HEIGHT_MAX,
   TRAIL_LENGTH_MIN,
   TRAIL_LENGTH_MAX,
+  ROUND_COUNT_MIN,
+  ROUND_COUNT_MAX,
   normalizeArenaConfig,
+  saveArenaConfig,
   saveArenaConfigToStorage,
 } from '../core/ArenaConfig.js';
 import { ensureInternalUiTheme } from './InternalUiTheme.js';
@@ -16,6 +19,8 @@ export class ArenaEditorPanel {
     this._value = normalizeArenaConfig(initialConfig);
     this._handlers = handlers;
     this._isOpen = false;
+    this._saveTimer = null;
+    this._pendingSavePromise = null;
 
     ensureInternalUiTheme();
     this._root = document.createElement('div');
@@ -53,6 +58,7 @@ export class ArenaEditorPanel {
       this._rangeMarkup('height', 'Height', 8, 120, 0.5),
       this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, 0.5),
       this._rangeMarkup('trailLengthMeters', 'Trail length (m)', TRAIL_LENGTH_MIN, TRAIL_LENGTH_MAX, 0.5),
+      this._rangeMarkup('roundCount', 'Round count', ROUND_COUNT_MIN, ROUND_COUNT_MAX, 1),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
       '<div class="fa-ui-panel-row">',
@@ -141,6 +147,12 @@ export class ArenaEditorPanel {
         Math.max(TRAIL_LENGTH_MIN, Number(next.trailLengthMeters ?? TRAIL_LENGTH_MIN)),
       );
     }
+    if (Number.isFinite(next.roundCount)) {
+      next.roundCount = Math.min(
+        ROUND_COUNT_MAX,
+        Math.max(ROUND_COUNT_MIN, Math.round(Number(next.roundCount ?? ROUND_COUNT_MIN))),
+      );
+    }
     return next;
   }
 
@@ -153,14 +165,45 @@ export class ArenaEditorPanel {
       }
       const out = this._root.querySelector(`[data-out="${key}"]`);
       if (out) out.textContent = Number.isFinite(value) ? value.toFixed(1) : value;
+      if (out && key === 'roundCount') out.textContent = `${Math.round(value)}`;
     }
   }
 
   _apply(nextValue) {
     this._value = normalizeArenaConfig(this._coerceEditorArenaConfig(nextValue));
     saveArenaConfigToStorage(this._value);
+    this._statusEl.textContent = 'Applying...';
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      this._pendingSavePromise = saveArenaConfig(this._value);
+      this._pendingSavePromise
+        .then(() => {
+          this._statusEl.textContent = 'Saved';
+        })
+        .catch(() => {
+          this._statusEl.textContent = 'Saved locally';
+        })
+        .finally(() => {
+          this._pendingSavePromise = null;
+        });
+    }, 180);
     this._syncInputs();
     this._handlers.onChange?.(this._value);
+  }
+
+  async _flushSave() {
+    clearTimeout(this._saveTimer);
+    if (!this._pendingSavePromise) {
+      this._pendingSavePromise = saveArenaConfig(this._value);
+    }
+    try {
+      await this._pendingSavePromise;
+      this._statusEl.textContent = 'Saved';
+    } catch {
+      this._statusEl.textContent = 'Saved locally';
+    } finally {
+      this._pendingSavePromise = null;
+    }
   }
 
   setValue(nextValue) {
@@ -172,6 +215,9 @@ export class ArenaEditorPanel {
     this._isOpen = typeof force === 'boolean' ? force : !this._isOpen;
     this._root.style.display = this._isOpen ? 'block' : 'none';
     this._handlers.onToggle?.(this._isOpen);
+    if (!this._isOpen) {
+      void this._flushSave();
+    }
     if (this._isOpen) this._syncInputs();
   }
 
@@ -180,6 +226,7 @@ export class ArenaEditorPanel {
   }
 
   destroy() {
+    clearTimeout(this._saveTimer);
     window.removeEventListener('keydown', this._onKeyDown);
     this._root.remove();
   }

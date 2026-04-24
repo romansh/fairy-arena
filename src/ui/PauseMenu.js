@@ -7,24 +7,22 @@ export class PauseMenu {
     this._onResume = null;
     this._onRestart = null;
     this._onExit = null;
-    this._onResetRecord = null;
     this._build();
   }
 
   _build() {
     ensureInternalUiTheme();
     const overlay = document.createElement('div');
-    overlay.className = 'fa-ui-modal-overlay';
+    overlay.className = 'fa-ui-modal-overlay fa-ui-modal-overlay--pause';
     overlay.style.display = 'none';
 
     overlay.innerHTML = [
-      '<div class="fa-ui-modal-card">',
+      '<div class="fa-ui-modal-card fa-ui-modal-card--pause">',
       '<div class="fa-ui-modal-title">PAUSED</div>',
       '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
-      '<button id="pause-resume" class="fa-ui-action fa-ui-action--primary">RESUME</button>',
-      '<button id="pause-restart" class="fa-ui-action fa-ui-action--danger">RESTART</button>',
-      '<button id="pause-exit" class="fa-ui-action fa-ui-action--teal">FREE-FLY SPECTATOR</button>',
-      '<button id="pause-reset-record" class="fa-ui-action fa-ui-action--slate" style="margin-bottom:0">RESET RECORD</button>',
+      '<button id="pause-resume" class="fa-ui-action fa-ui-action--pause-resume">RESUME</button>',
+      '<button id="pause-restart" class="fa-ui-action fa-ui-action--pause-restart">RESTART</button>',
+      '<button id="pause-exit" class="fa-ui-action fa-ui-action--pause-spectator">FREE-FLY SPECTATOR</button>',
       '</div>',
     ].join('');
 
@@ -45,10 +43,6 @@ export class PauseMenu {
       if (this._onExit) this._onExit();
       this.close({ invokeResume: false });
     });
-    overlay.querySelector('#pause-reset-record').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._onResetRecord) this._onResetRecord();
-    });
   }
 
   get isPaused() { return this._paused; }
@@ -60,21 +54,20 @@ export class PauseMenu {
     if (invokeResume && this._onResume) this._onResume();
   }
 
-  toggle(onResume, onRestart, onExit, onResetRecord, options = {}) {
+  toggle(onResume, onRestart, onExit, options = {}) {
     if (this._paused) {
       this.close({ invokeResume: true });
     } else {
-      this.pause(onResume, onRestart, onExit, onResetRecord, options);
+      this.pause(onResume, onRestart, onExit, options);
     }
   }
 
-  pause(onResume, onRestart, onExit, onResetRecord, options = {}) {
+  pause(onResume, onRestart, onExit, options = {}) {
     if (this._paused) return;
     this._paused = true;
     this._onResume = onResume;
     this._onRestart = onRestart;
     this._onExit = onExit;
-    this._onResetRecord = onResetRecord;
     const roundLabel = this._overlay?.querySelector?.('#pause-round-label');
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
     this._overlay.style.display = 'flex';

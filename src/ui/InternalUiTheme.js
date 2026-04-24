@@ -42,6 +42,13 @@ export function ensureInternalUiTheme() {
   backdrop-filter: blur(12px) saturate(118%);
 }
 
+.fa-ui-modal-overlay--pause {
+  background:
+    radial-gradient(120% 96% at 16% 8%, rgba(123, 197, 236, 0.22), transparent 54%),
+    radial-gradient(90% 84% at 84% 96%, rgba(206, 88, 72, 0.26), transparent 48%),
+    linear-gradient(135deg, rgba(26, 20, 15, 0.54), rgba(13, 20, 30, 0.58));
+}
+
 .fa-ui-modal-card {
   min-width: min(82vw, 420px);
   padding: 30px 34px;
@@ -50,6 +57,34 @@ export function ensureInternalUiTheme() {
   background: var(--fa-ui-surface);
   box-shadow: var(--fa-ui-panel-shadow);
   backdrop-filter: blur(18px) saturate(118%);
+}
+
+.fa-ui-modal-card--pause {
+  min-width: min(88vw, 460px);
+  border-color: rgba(253, 224, 179, 0.5);
+  background:
+    radial-gradient(140% 124% at 16% 6%, rgba(255, 230, 183, 0.14), transparent 52%),
+    radial-gradient(120% 104% at 88% 92%, rgba(216, 100, 92, 0.2), transparent 48%),
+    linear-gradient(145deg, rgba(66, 48, 31, 0.84), rgba(16, 28, 42, 0.82) 52%, rgba(79, 31, 30, 0.76));
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.fa-ui-modal-card--pause .fa-ui-action {
+  border: 1px solid rgba(255, 238, 205, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 18px rgba(0, 0, 0, 0.22);
+}
+
+.fa-ui-action--pause-resume {
+  background: linear-gradient(135deg, #e7c78e, #c89253);
+  color: #2e1d10;
+}
+
+.fa-ui-action--pause-restart {
+  background: linear-gradient(135deg, #df7f6f, #b8453e);
+}
+
+.fa-ui-action--pause-spectator {
+  background: linear-gradient(135deg, #8dc7e1, #447ba5);
 }
 
 .fa-ui-modal-title {
