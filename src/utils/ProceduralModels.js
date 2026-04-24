@@ -10,18 +10,91 @@ function getSharedGeo(key, factory) {
   return _shared[key];
 }
 
+function applyAnimeMaterialTuning(material, options = {}) {
+  const materials = Array.isArray(material) ? material : [material];
+  for (const entry of materials) {
+    if (!entry) continue;
+    if (options.color && entry.color) entry.color.copy(options.color);
+    if (options.emissive && entry.emissive) entry.emissive.copy(options.emissive);
+    if (typeof options.emissiveIntensity === 'number' && 'emissiveIntensity' in entry) {
+      entry.emissiveIntensity = options.emissiveIntensity;
+    }
+    if (typeof options.roughness === 'number' && 'roughness' in entry) entry.roughness = options.roughness;
+    if (typeof options.metalness === 'number' && 'metalness' in entry) entry.metalness = options.metalness;
+    if (typeof options.transparent === 'boolean') entry.transparent = options.transparent;
+    if (typeof options.opacity === 'number') entry.opacity = options.opacity;
+    if (typeof options.side === 'number') entry.side = options.side;
+    if (typeof options.depthWrite === 'boolean') entry.depthWrite = options.depthWrite;
+    if (typeof options.depthTest === 'boolean') entry.depthTest = options.depthTest;
+    if (typeof options.flatShading === 'boolean' && 'flatShading' in entry && entry.flatShading !== options.flatShading) {
+      entry.flatShading = options.flatShading;
+      entry.needsUpdate = true;
+    }
+  }
+}
+
+function applyFairyAnimeProfile(group) {
+  if (group.userData?.fairyAnimeProfileApplied) return;
+
+  const head = group.getObjectByName('fairyHead');
+  const torso = group.getObjectByName('fairyTorso');
+  const vest = group.getObjectByName('fairyVest');
+  const skirt = group.getObjectByName('fairySkirt');
+  const hair = group.getObjectByName('fairyHair');
+  const ponyL = group.getObjectByName('fairyHairPonyL');
+  const ponyR = group.getObjectByName('fairyHairPonyR');
+  const eyeL = group.getObjectByName('fairyEyeL');
+  const eyeR = group.getObjectByName('fairyEyeR');
+  const sparkleL = group.getObjectByName('fairyEyeSparkleL');
+  const sparkleR = group.getObjectByName('fairyEyeSparkleR');
+  const blushL = group.getObjectByName('fairyBlushL');
+  const blushR = group.getObjectByName('fairyBlushR');
+
+  if (head) {
+    head.scale.multiply(new THREE.Vector3(1.14, 1.18, 1.08));
+    head.position.y += FAIRY_RADIUS * 0.04;
+  }
+  if (torso) {
+    torso.scale.multiply(new THREE.Vector3(0.92, 1.02, 0.92));
+    torso.position.y -= FAIRY_RADIUS * 0.02;
+  }
+  if (vest) {
+    vest.scale.multiply(new THREE.Vector3(0.94, 1.02, 0.9));
+    vest.position.y -= FAIRY_RADIUS * 0.015;
+  }
+  if (skirt) {
+    skirt.scale.multiply(new THREE.Vector3(0.96, 1.04, 0.92));
+  }
+  if (hair) {
+    hair.scale.multiply(new THREE.Vector3(1.04, 1.08, 1.02));
+    hair.position.y += FAIRY_RADIUS * 0.02;
+  }
+  if (ponyL) ponyL.scale.multiply(new THREE.Vector3(1.06, 1.08, 1.02));
+  if (ponyR) ponyR.scale.multiply(new THREE.Vector3(1.06, 1.08, 1.02));
+  if (eyeL) eyeL.scale.multiply(new THREE.Vector3(0.96, 1.18, 1.06));
+  if (eyeR) eyeR.scale.multiply(new THREE.Vector3(0.96, 1.18, 1.06));
+  if (sparkleL) sparkleL.scale.multiplyScalar(1.28);
+  if (sparkleR) sparkleR.scale.multiplyScalar(1.28);
+  if (blushL) blushL.scale.multiply(new THREE.Vector3(1.18, 1.06, 1));
+  if (blushR) blushR.scale.multiply(new THREE.Vector3(1.18, 1.06, 1));
+
+  group.userData.fairyAnimeProfileApplied = true;
+}
+
 function buildFairyPalette(color) {
   const accent = new THREE.Color(color);
-  const warmCandy = new THREE.Color(0xffd6ae);
-  const pearl = new THREE.Color(0xfff5ec);
+  const sakura = new THREE.Color(0xffbfd8);
+  const pearl = new THREE.Color(0xfff8ff);
+  const butter = new THREE.Color(0xffeca8);
+  const aqua = new THREE.Color(0xb4f0ff);
   return {
     accent,
-    dress: accent.clone().lerp(warmCandy, 0.18).lerp(pearl, 0.08),
-    body: accent.clone().lerp(warmCandy, 0.14).lerp(pearl, 0.12),
-    hair: accent.clone().lerp(warmCandy, 0.16).lerp(pearl, 0.08),
-    wing: accent.clone().lerp(pearl, 0.5),
-    glow: accent.clone().lerp(warmCandy, 0.12).lerp(pearl, 0.06),
-    boot: accent.clone().offsetHSL(0, -0.04, -0.08),
+    dress: accent.clone().lerp(sakura, 0.24).lerp(pearl, 0.16),
+    body: accent.clone().lerp(pearl, 0.32).lerp(butter, 0.06),
+    hair: accent.clone().lerp(butter, 0.18).lerp(pearl, 0.08),
+    wing: accent.clone().lerp(pearl, 0.64).lerp(aqua, 0.08),
+    glow: accent.clone().lerp(butter, 0.18).lerp(pearl, 0.12),
+    boot: accent.clone().offsetHSL(0.01, -0.08, -0.16),
   };
 }
 
@@ -56,12 +129,42 @@ function buildCloudPuffDefinitions(isHead) {
 
 function applyCloudRuntimeProfile(group, radius, isHead) {
   const puffs = [];
+  const puffColor = new THREE.Color(isHead ? 0xfaf2ff : 0xf6f5ff);
+  const puffEmissive = new THREE.Color(isHead ? 0xc0dfff : 0xb3c8ff);
+  const rimColor = new THREE.Color(isHead ? 0xfff0ff : 0xf2f6ff);
+  const rimEmissive = new THREE.Color(isHead ? 0xffb2e8 : 0x8fdcff);
   group.userData.radius = radius;
   group.scale.setScalar(radius);
   group.traverse((node) => {
     if (!node?.isMesh) return;
     node.castShadow = false;
     node.receiveShadow = false;
+    if (node.name.startsWith('cloudPuff')) {
+      applyAnimeMaterialTuning(node.material, {
+        color: puffColor,
+        emissive: puffEmissive,
+        emissiveIntensity: isHead ? 0.2 : 0.14,
+        roughness: 0.56,
+        metalness: 0.01,
+        flatShading: true,
+      });
+    } else if (node.name.startsWith('cloudRim')) {
+      applyAnimeMaterialTuning(node.material, {
+        color: rimColor,
+        emissive: rimEmissive,
+        emissiveIntensity: 0.16,
+        roughness: 0.18,
+        metalness: 0.02,
+        flatShading: true,
+      });
+    } else if (node.name === 'lightning') {
+      applyAnimeMaterialTuning(node.material, {
+        color: new THREE.Color(0xffd4fa),
+        transparent: true,
+        opacity: 0.18,
+        depthWrite: false,
+      });
+    }
     if (node.name.startsWith('cloudPuff')) {
       const index = puffs.length;
       node.userData.phase = index * 0.77 + (isHead ? 0.2 : 0.9);
@@ -78,21 +181,21 @@ function applyCloudRuntimeProfile(group, radius, isHead) {
     existingFace?.removeFromParent?.();
 
     const eyeWhiteMat = new THREE.MeshBasicMaterial({
-      color: 0xf3dcc0,
+      color: 0xfff9ff,
       transparent: true,
       opacity: 0.96,
       depthWrite: false,
       depthTest: false,
     });
     const pupilMat = new THREE.MeshBasicMaterial({
-      color: 0x4f6f89,
+      color: 0x45648a,
       transparent: true,
       opacity: 0.98,
       depthWrite: false,
       depthTest: false,
     });
     const smileMat = new THREE.MeshBasicMaterial({
-      color: 0x7a654f,
+      color: 0x8e6f88,
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
@@ -221,22 +324,22 @@ export function createCloudMesh(radius = 1, isHead = false) {
 
   const group = new THREE.Group();
   const puffMaterial = new THREE.MeshStandardMaterial({
-    color: 0xe7f1ff,
-    emissive: 0x2a4157,
-    emissiveIntensity: isHead ? 0.22 : 0.16,
-    roughness: 0.74,
+    color: 0xf9f3ff,
+    emissive: 0xbfdcff,
+    emissiveIntensity: isHead ? 0.24 : 0.18,
+    roughness: 0.56,
     metalness: 0.02,
     flatShading: false,
   });
   const rimMaterial = new THREE.MeshStandardMaterial({
-    color: 0xf8fdff,
-    emissive: 0x7ed7ff,
-    emissiveIntensity: 0.08,
-    roughness: 0.32,
-    metalness: 0.06,
+    color: 0xfff1ff,
+    emissive: 0x9ddcff,
+    emissiveIntensity: 0.14,
+    roughness: 0.18,
+    metalness: 0.04,
     flatShading: false,
   });
-  const puffGeometry = getSharedGeo(`cloudPuff${isHead ? 'Head' : 'Segment'}`, () => new THREE.IcosahedronGeometry(1, isHead ? 2 : 1));
+  const puffGeometry = getSharedGeo(`cloudPuff${isHead ? 'Head' : 'Segment'}`, () => new THREE.IcosahedronGeometry(1, isHead ? 3 : 2));
   const rimGeometry = getSharedGeo(`cloudRim${isHead ? 'Head' : 'Segment'}`, () => new THREE.TorusGeometry(isHead ? 1.14 : 0.88, isHead ? 0.08 : 0.06, 10, 24));
 
   for (const def of buildCloudPuffDefinitions(isHead)) {
@@ -257,9 +360,9 @@ export function createCloudMesh(radius = 1, isHead = false) {
     const lightning = new THREE.Mesh(
       getSharedGeo('cloudLightning', () => new THREE.OctahedronGeometry(0.78, 1)),
       new THREE.MeshBasicMaterial({
-        color: 0x7be6ff,
+        color: 0xffd6fb,
         transparent: true,
-        opacity: 0.12,
+        opacity: 0.18,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -272,14 +375,14 @@ export function createCloudMesh(radius = 1, isHead = false) {
     facePivot.name = 'cloudFacePivot';
     facePivot.position.set(0, 0.22, 1.2);
     const eyeWhiteMat = new THREE.MeshBasicMaterial({
-      color: 0xf8fcff,
+      color: 0xfff9ff,
       transparent: true,
       opacity: 0.98,
       depthWrite: false,
       depthTest: false,
     });
     const pupilMat = new THREE.MeshBasicMaterial({
-      color: 0x0b1626,
+      color: 0x26446a,
       transparent: true,
       opacity: 1,
       depthWrite: false,
@@ -315,7 +418,7 @@ export function createCloudMesh(radius = 1, isHead = false) {
     const smile = new THREE.Mesh(
       getSharedGeo('cloudSmile', () => new THREE.TorusGeometry(0.18, 0.02, 8, 20, Math.PI)),
       new THREE.MeshBasicMaterial({
-        color: 0x2e3f56,
+        color: 0x8c6988,
         transparent: true,
         opacity: 0.94,
         depthWrite: false,
@@ -338,6 +441,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const loaded = createModelInstance('fairy');
   if (loaded) {
     applyFairyWingProfile(loaded);
+    applyFairyAnimeProfile(loaded);
     recolorFairyMesh(loaded, color);
     loaded.traverse((node) => {
       if (!node?.isMesh) return;
@@ -353,29 +457,30 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const dressMat = new THREE.MeshStandardMaterial({
     color: palette.dress,
     emissive: palette.accent,
-    emissiveIntensity: 0.62,
-    roughness: 0.42,
+    emissiveIntensity: 0.68,
+    roughness: 0.48,
+    metalness: 0.04,
     flatShading: true,
   });
   const bodyMat = new THREE.MeshStandardMaterial({
     color: palette.body,
     emissive: palette.glow,
-    emissiveIntensity: 1.24,
-    roughness: 0.26,
+    emissiveIntensity: 1.12,
+    roughness: 0.34,
     flatShading: true,
   });
   const hairMat = new THREE.MeshStandardMaterial({
     color: palette.hair,
     emissive: palette.glow,
-    emissiveIntensity: 0.68,
-    roughness: 0.56,
+    emissiveIntensity: 0.74,
+    roughness: 0.46,
     flatShading: true,
   });
   const bootMat = new THREE.MeshStandardMaterial({
     color: palette.boot,
     emissive: palette.accent.clone().multiplyScalar(0.4),
-    emissiveIntensity: 0.2,
-    roughness: 0.44,
+    emissiveIntensity: 0.26,
+    roughness: 0.36,
     flatShading: true,
   });
   const vestMat = new THREE.MeshStandardMaterial({
@@ -407,7 +512,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     side: THREE.DoubleSide,
     flatShading: true,
   });
-  const darkMat = new THREE.MeshBasicMaterial({ color: 0x22181a });
+  const darkMat = new THREE.MeshBasicMaterial({ color: 0x22213d });
 
   const torsoGeo = getSharedGeo('fairyTorso', () => new THREE.CapsuleGeometry(FAIRY_RADIUS * 0.24, FAIRY_RADIUS * 0.56, 5, 10));
   const torso = new THREE.Mesh(torsoGeo, dressMat);
@@ -581,19 +686,23 @@ export function createFairyMesh(color = COLOR_PLAYER) {
 
   const eyeGeo = getSharedGeo('fairyEye', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.13, 10, 8));
   const eyeL = new THREE.Mesh(eyeGeo, darkMat);
+  eyeL.name = 'fairyEyeL';
   eyeL.position.set(-FAIRY_RADIUS * 0.21, FAIRY_RADIUS * 1.62, FAIRY_RADIUS * 0.58);
   eyeL.scale.set(0.74, 1.28, 0.34);
   group.add(eyeL);
   const eyeR = eyeL.clone();
+  eyeR.name = 'fairyEyeR';
   eyeR.position.x *= -1;
   group.add(eyeR);
 
   const sparkleGeo = getSharedGeo('fairyEyeSparkle', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.03, 6, 5));
   const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const sparkleL = new THREE.Mesh(sparkleGeo, sparkleMat);
+  sparkleL.name = 'fairyEyeSparkleL';
   sparkleL.position.set(-FAIRY_RADIUS * 0.18, FAIRY_RADIUS * 1.7, FAIRY_RADIUS * 0.64);
   group.add(sparkleL);
   const sparkleR = sparkleL.clone();
+  sparkleR.name = 'fairyEyeSparkleR';
   sparkleR.position.x *= -1;
   group.add(sparkleR);
 
@@ -618,10 +727,12 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   const blushGeo = getSharedGeo('fairyBlush', () => new THREE.SphereGeometry(FAIRY_RADIUS * 0.09, 8, 6));
   const blushMat = new THREE.MeshBasicMaterial({ color: 0xff9aab, transparent: true, opacity: 0.55 });
   const blushL = new THREE.Mesh(blushGeo, blushMat);
+  blushL.name = 'fairyBlushL';
   blushL.position.set(-FAIRY_RADIUS * 0.36, FAIRY_RADIUS * 1.46, FAIRY_RADIUS * 0.52);
   blushL.scale.set(1.3, 0.7, 0.3);
   group.add(blushL);
   const blushR = blushL.clone();
+  blushR.name = 'fairyBlushR';
   blushR.position.x *= -1;
   group.add(blushR);
 
@@ -811,6 +922,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
     node.receiveShadow = false;
   });
 
+  applyFairyAnimeProfile(group);
   return group;
 }
 
@@ -1533,6 +1645,7 @@ function enrichMushroomMesh(group) {
 
 export function recolorFairyMesh(group, color) {
   applyFairyWingProfile(group);
+  applyFairyAnimeProfile(group);
   const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
   const palette = buildFairyPalette(color);
   const torso = group.getObjectByName('fairyTorso');
@@ -1597,60 +1710,81 @@ export function recolorFairyMesh(group, color) {
 
   const recolorDressMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.dress);
-    if (material.emissive) material.emissive.copy(palette.accent);
-    if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.4);
-    }
+    applyAnimeMaterialTuning(material, {
+      color: palette.dress,
+      emissive: palette.accent,
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.44),
+      roughness: 0.48,
+      metalness: 0.04,
+      flatShading: true,
+    });
   };
 
   const recolorBodyMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.body);
-    if (material.emissive) material.emissive.copy(palette.glow);
-    if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 1.28);
-    }
+    applyAnimeMaterialTuning(material, {
+      color: palette.body,
+      emissive: palette.glow,
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 1.16),
+      roughness: 0.34,
+      metalness: 0.02,
+      flatShading: true,
+    });
   };
 
   const recolorHairMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.hair);
-    if (material.emissive) material.emissive.copy(palette.glow);
-    if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.62);
-    }
+    applyAnimeMaterialTuning(material, {
+      color: palette.hair,
+      emissive: palette.glow,
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.72),
+      roughness: 0.46,
+      metalness: 0.03,
+      flatShading: true,
+    });
   };
 
   const recolorWingMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.wing).lerp(new THREE.Color(0xffffff), 0.18);
-    if (material.emissive) material.emissive.copy(palette.glow).lerp(new THREE.Color(0xffffff), 0.06);
-    if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, 0.44);
-    }
-    material.transparent = true;
-    material.opacity = 0.64;
-    material.depthWrite = false;
-    material.side = THREE.DoubleSide;
+    applyAnimeMaterialTuning(material, {
+      color: palette.wing.clone().lerp(new THREE.Color(0xffffff), 0.22),
+      emissive: palette.glow.clone().lerp(new THREE.Color(0xffffff), 0.08),
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.52),
+      roughness: 0.42,
+      metalness: 0.02,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    });
   };
 
   const recolorAccentMaterial = (material, { warm = false } = {}) => {
     if (!material?.color) return;
     const accentColor = warm
-      ? palette.accent.clone().lerp(new THREE.Color(0xffd0a6), 0.24)
+      ? palette.accent.clone().lerp(new THREE.Color(0xffd0a6), 0.28)
       : palette.accent.clone().lerp(new THREE.Color(0xffffff), 0.12);
-    material.color.copy(accentColor);
-    if (material.emissive) material.emissive.copy(palette.glow);
-    if (typeof material.emissiveIntensity === 'number') {
-      material.emissiveIntensity = Math.max(material.emissiveIntensity, warm ? 0.72 : 0.54);
-    }
+    applyAnimeMaterialTuning(material, {
+      color: accentColor,
+      emissive: palette.glow,
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, warm ? 0.76 : 0.58),
+      roughness: 0.3,
+      metalness: 0.08,
+      flatShading: true,
+    });
   };
 
   const recolorBootMaterial = (material) => {
     if (!material?.color) return;
-    material.color.copy(palette.boot);
-    if (material.emissive) material.emissive.copy(palette.accent.clone().multiplyScalar(0.45));
+    applyAnimeMaterialTuning(material, {
+      color: palette.boot,
+      emissive: palette.accent.clone().multiplyScalar(0.45),
+      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.24),
+      roughness: 0.36,
+      metalness: 0.06,
+      flatShading: true,
+    });
   };
 
   const recolorIfDressLike = (material) => {

@@ -554,8 +554,8 @@ export class CloudMonster {
         this._smoothedFaceDirection.lerp(_faceDirectionWorld.normalize(), gazeDamping).normalize();
         _faceMeshInverse.copy(this.mesh.quaternion).invert();
         _faceDirectionLocal.copy(this._smoothedFaceDirection).applyQuaternion(_faceMeshInverse);
-        pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.022;
-        pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.016;
+        pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.024;
+        pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.017;
       }
     } else {
       this._smoothedFaceDirection.lerp(_faceLookTarget.set(0, 0, 1), Math.min(1, dt * 2.8)).normalize();
