@@ -19,7 +19,7 @@ export class JuiceSystem {
     this._vignette.style.cssText = `
       position:fixed; top:0; left:0; width:100%; height:100%;
       pointer-events:none; z-index:5; opacity:0;
-      background: radial-gradient(ellipse at center, transparent 50%, rgba(255,0,0,0.4) 100%);
+      background: radial-gradient(ellipse at center, rgba(255,255,255,0) 46%, rgba(255,124,158,0.22) 78%, rgba(120,24,62,0.5) 100%);
     `;
     document.body.appendChild(this._vignette);
 
@@ -28,7 +28,11 @@ export class JuiceSystem {
     this._speedLines.style.cssText = `
       position:fixed; top:0; left:0; width:100%; height:100%;
       pointer-events:none; z-index:4; opacity:0;
-      background: radial-gradient(ellipse at center, transparent 30%, rgba(255,255,255,0.05) 100%);
+      mix-blend-mode:screen;
+      background:
+        repeating-linear-gradient(102deg, rgba(255,255,255,0) 0 18px, rgba(255,255,255,0.08) 18px 24px, rgba(255,255,255,0) 24px 46px),
+        radial-gradient(ellipse at center, rgba(255,255,255,0) 26%, rgba(255,183,222,0.16) 66%, rgba(162,228,255,0.26) 100%);
+      background-size: 180px 180px, 100% 100%;
     `;
     document.body.appendChild(this._speedLines);
 
@@ -36,7 +40,8 @@ export class JuiceSystem {
     this._flash = document.createElement('div');
     this._flash.style.cssText = `
       position:fixed; top:0; left:0; width:100%; height:100%;
-      pointer-events:none; z-index:6; opacity:0; background:#fff;
+      pointer-events:none; z-index:6; opacity:0;
+      background: radial-gradient(circle at center, rgba(255,255,255,0.95) 0%, rgba(255,226,244,0.72) 48%, rgba(190,234,255,0.28) 100%);
       transition: opacity 0.1s;
     `;
     document.body.appendChild(this._flash);
@@ -81,6 +86,7 @@ export class JuiceSystem {
       this._speedLines.style.opacity = slOp;
       this._lastSpeedOp = slOp;
     }
+    this._speedLines.style.transform = `scale(${(1 + this.chaosLevel * 0.05).toFixed(3)}) rotate(${(this.chaosLevel * 3.5).toFixed(2)}deg)`;
 
     // dynamic FOV based on chaos
     const fovBoost = this.chaosLevel * 8;
@@ -88,7 +94,7 @@ export class JuiceSystem {
 
     // bloom simulation via tone mapping exposure
     const bloom = lerp(BLOOM_INTENSITY_BASE, BLOOM_INTENSITY_CHAOS, this.chaosLevel);
-    this._renderer.renderer.toneMappingExposure = 0.9 + bloom * 0.3;
+    this._renderer.renderer.toneMappingExposure = 1.02 + bloom * 0.32;
 
     // flash decay — skip DOM write when already at 0
     const flashOpacity = parseFloat(this._flash.style.opacity);

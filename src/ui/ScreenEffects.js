@@ -3,7 +3,8 @@ export class ScreenEffects {
     this._overlay = document.createElement('div');
     this._overlay.style.cssText = [
       'position:fixed', 'inset:0', 'pointer-events:none', 'z-index:15',
-      'transition:box-shadow 0.15s ease, opacity 0.2s ease',
+      'mix-blend-mode:screen',
+      'transition:box-shadow 0.15s ease, background 0.15s ease, opacity 0.2s ease',
     ].join(';');
     document.body.appendChild(this._overlay);
     this._halo = document.createElement('div');
@@ -55,15 +56,15 @@ export class ScreenEffects {
   _buildDirectionalShadow(direction, alpha) {
     switch (direction) {
       case 'left':
-        return `inset 220px 0 160px -120px rgba(255,72,72,${alpha})`;
+        return `inset 220px 0 160px -120px rgba(255,118,176,${alpha})`;
       case 'right':
-        return `inset -220px 0 160px -120px rgba(255,72,72,${alpha})`;
+        return `inset -220px 0 160px -120px rgba(255,118,176,${alpha})`;
       case 'top':
-        return `inset 0 210px 150px -120px rgba(255,72,72,${alpha})`;
+        return `inset 0 210px 150px -120px rgba(255,118,176,${alpha})`;
       case 'bottom':
-        return `inset 0 -210px 150px -120px rgba(255,72,72,${alpha})`;
+        return `inset 0 -210px 150px -120px rgba(255,118,176,${alpha})`;
       default:
-        return `inset 0 0 96px 36px rgba(255,72,72,${alpha})`;
+        return `inset 0 0 96px 36px rgba(255,118,176,${alpha})`;
     }
   }
 
@@ -82,6 +83,10 @@ export class ScreenEffects {
       }
     }
     this._overlay.style.boxShadow = shadows.length > 0 ? shadows.join(', ') : 'none';
+    if (haloGradients.length > 0) {
+      const pulse = 0.42 + Math.sin(this._pulse) * 0.06;
+      this._overlay.style.background = `radial-gradient(circle at 50% 50%, rgba(255,255,255,0) 24%, rgba(255,214,238,${pulse.toFixed(2)}) 62%, rgba(180,232,255,0.18) 100%)`;
+    }
 
     if (haloGradients.length > 0) {
       const dominant = strongestBurst ? strongestBurst.alpha * strongestBurst.life : 0;
@@ -95,9 +100,9 @@ export class ScreenEffects {
 
   _buildDirectionalHalo(direction, alpha) {
     const edge = Math.min(0.95, Math.max(0.05, alpha));
-    const strong = `rgba(255,90,118,${(edge * 1.18).toFixed(2)})`;
-    const mid = `rgba(255,90,118,${(edge * 0.62).toFixed(2)})`;
-    const fade = 'rgba(255,86,110,0)';
+    const strong = `rgba(255,126,186,${(edge * 1.12).toFixed(2)})`;
+    const mid = `rgba(147,223,255,${(edge * 0.52).toFixed(2)})`;
+    const fade = 'rgba(255,126,186,0)';
     switch (direction) {
       case 'left':
         return `radial-gradient(85% 95% at 0% 50%, ${strong} 0%, ${mid} 30%, ${fade} 66%)`;
