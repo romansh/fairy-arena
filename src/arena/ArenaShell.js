@@ -6,28 +6,28 @@ const _textureVariantCache = new Map();
 const _floorTextureCache = new Map();
 const REALISTIC_TEXTURE_PRESETS = new Set(['brick', 'cement', 'tiles', 'concrete']);
 const ARENA_ROLE_COLORS = Object.freeze({
-  shell: 0xf9f2e5,
-  shellDark: 0xc7b293,
-  accent: 0x36d9ff,
-  accentSoft: 0x9aefff,
-  accentWarm: 0xff8fcb,
-  deck: 0xe2d6c4,
-  deckShadow: 0xb59d83,
+  shell: 0xfff4ff,
+  shellDark: 0xcdb8dc,
+  accent: 0x7cd8ff,
+  accentSoft: 0xc7f3ff,
+  accentWarm: 0xff9dcd,
+  deck: 0xf6e0ff,
+  deckShadow: 0xc6afd8,
 });
 const AUDIENCE_COLORS = [0xdff7ff, 0xffd0ea, 0xaef0ff, 0xffedb0, 0xc6d4ff, 0xd4ffe2, 0xfde0c7];
 const TEXTURE_STYLE_PRESETS = Object.freeze({
-  'sky-panels': Object.freeze({ color: 0xe6f7ff, roughness: 0.32, metalness: 0.08, emissive: 0x2f5f76, emissiveIntensity: 0.15, opacity: 0.92 }),
-  'ion-mesh': Object.freeze({ color: 0xdcf8ff, roughness: 0.28, metalness: 0.15, emissive: 0x2d7ca0, emissiveIntensity: 0.2, opacity: 0.94 }),
-  'neon-grid': Object.freeze({ color: 0xd6fbff, roughness: 0.2, metalness: 0.24, emissive: 0x38b7d6, emissiveIntensity: 0.32, opacity: 0.93 }),
-  'glass-grid': Object.freeze({ color: 0xffffff, roughness: 0.7, metalness: 0.02, emissive: 0xcccccc, emissiveIntensity: 0.1, opacity: 0.24, transparent: true }),
-  'hex-grid': Object.freeze({ color: 0xd2edff, roughness: 0.34, metalness: 0.16, emissive: 0x2f6f90, emissiveIntensity: 0.18, opacity: 0.96 }),
+  'sky-panels': Object.freeze({ color: 0xf4f3ff, roughness: 0.42, metalness: 0.04, emissive: 0xd4a6ea, emissiveIntensity: 0.18, opacity: 0.94 }),
+  'ion-mesh': Object.freeze({ color: 0xe8f8ff, roughness: 0.34, metalness: 0.08, emissive: 0x8bcfff, emissiveIntensity: 0.22, opacity: 0.95 }),
+  'neon-grid': Object.freeze({ color: 0xf8efff, roughness: 0.28, metalness: 0.08, emissive: 0xff9bcc, emissiveIntensity: 0.26, opacity: 0.95 }),
+  'glass-grid': Object.freeze({ color: 0xfffeff, roughness: 0.62, metalness: 0.01, emissive: 0xd7c0e9, emissiveIntensity: 0.12, opacity: 0.2, transparent: true }),
+  'hex-grid': Object.freeze({ color: 0xeef5ff, roughness: 0.4, metalness: 0.08, emissive: 0x9ccfff, emissiveIntensity: 0.18, opacity: 0.96 }),
   concrete: Object.freeze({ color: 0xbfae95, roughness: 0.92, metalness: 0.02, emissive: 0x2b241d, emissiveIntensity: 0.04, opacity: 1 }),
   brick: Object.freeze({ color: 0xb88562, roughness: 0.86, metalness: 0.02, emissive: 0x3b2418, emissiveIntensity: 0.05, opacity: 1 }),
   cement: Object.freeze({ color: 0xcab9a1, roughness: 0.9, metalness: 0.03, emissive: 0x2d281f, emissiveIntensity: 0.04, opacity: 1 }),
   tiles: Object.freeze({ color: 0xe3d6c4, roughness: 0.64, metalness: 0.04, emissive: 0x241d17, emissiveIntensity: 0.05, opacity: 1 }),
   'warning-stripes': Object.freeze({ color: 0xc7853e, roughness: 0.44, metalness: 0.18, emissive: 0x5e3208, emissiveIntensity: 0.22, opacity: 0.96 }),
 });
-const CEILING_LED_COLORS = [0x00ffff, 0xff6600, 0x88ccff, 0xff8844, 0xb8ff6d, 0xff6fb7];
+const CEILING_LED_COLORS = [0x87ddff, 0xffb1d6, 0xffe39b, 0xb8f7ff, 0xd2c4ff, 0xffc7a8];
 
 function createNoise(ctx, width, height, count, palette, minSize = 0.5, maxSize = 3) {
   for (let i = 0; i < count; i++) {
@@ -678,15 +678,16 @@ function createGround(config) {
   const geometry = createArenaFloorGeometry(config, groundInset);
   const groundSize = Math.max(config.width, config.depth) + 16;
   const material = new THREE.MeshStandardMaterial({
-    color: 0xdff7ff,
-    roughness: 0.16,
-    metalness: 0.68,
-    emissive: 0x2f7fa1,
-    emissiveIntensity: 0.2,
+    color: 0xfff0ff,
+    roughness: 0.42,
+    metalness: 0.08,
+    emissive: 0xd8a6df,
+    emissiveIntensity: 0.18,
+    flatShading: true,
   });
-  material.map = getTextureVariant('neon-grid', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
-    ?? createMirrorDeckTexture(config)
-    ?? getTextureVariant('sky-panels', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18));
+  material.map = getTextureVariant('sky-panels', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
+    ?? getTextureVariant('neon-grid', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
+    ?? createMirrorDeckTexture(config);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'arena-ground';
   mesh.rotation.x = -Math.PI / 2;
@@ -699,25 +700,27 @@ function createAccentMaterial(color, options = {}) {
   return new THREE.MeshStandardMaterial({
     color,
     emissive: options.emissive ?? color,
-    emissiveIntensity: options.emissiveIntensity ?? 0.22,
-    metalness: options.metalness ?? 0.36,
-    roughness: options.roughness ?? 0.28,
+    emissiveIntensity: options.emissiveIntensity ?? 0.3,
+    metalness: options.metalness ?? 0.08,
+    roughness: options.roughness ?? 0.44,
     transparent: options.transparent ?? false,
     opacity: options.opacity ?? 1,
     side: options.side ?? THREE.DoubleSide,
     depthWrite: options.depthWrite ?? true,
     depthTest: options.depthTest ?? true,
+    flatShading: options.flatShading ?? true,
   });
 }
 
 function createStructuralMaterial(color, options = {}) {
   return new THREE.MeshStandardMaterial({
     color,
-    emissive: options.emissive ?? 0x182736,
-    emissiveIntensity: options.emissiveIntensity ?? 0.05,
-    metalness: options.metalness ?? 0.28,
-    roughness: options.roughness ?? 0.42,
+    emissive: options.emissive ?? 0x5f6eb0,
+    emissiveIntensity: options.emissiveIntensity ?? 0.08,
+    metalness: options.metalness ?? 0.06,
+    roughness: options.roughness ?? 0.58,
     side: options.side ?? THREE.DoubleSide,
+    flatShading: options.flatShading ?? true,
   });
 }
 
@@ -1075,14 +1078,14 @@ export function buildArenaShell(configValue, options = {}) {
 
   const wallMaterial = options.wallMaterial ?? createMaterial(
     config.wallTexture,
-    options.debug ? 0x2de2ff : 0xfcf7f2,
+    options.debug ? 0x2de2ff : 0xfff6ff,
     {
       role: 'wall',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.18 : 1,
-      emissive: options.debug ? 0x0e6d85 : 0xe6d4c0,
-      emissiveIntensity: options.debug ? 0.75 : 0.18,
+      emissive: options.debug ? 0x0e6d85 : 0xf1b9dd,
+      emissiveIntensity: options.debug ? 0.75 : 0.2,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
       repeatY: Math.max(2, config.height / 14),
@@ -1090,14 +1093,14 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xfcf7f2,
+    options.debug ? 0xff9866 : 0xf4f3ff,
     {
       role: 'ceiling',
       debug: options.debug ?? false,
       transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0xe6d4c0,
-      emissiveIntensity: options.debug ? 0.7 : 0.16,
+      emissive: options.debug ? 0x7b2d08 : 0xb7cbff,
+      emissiveIntensity: options.debug ? 0.7 : 0.18,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
       repeatY: Math.max(2, config.depth / 22),

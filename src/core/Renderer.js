@@ -94,8 +94,8 @@ export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xfcf9f2, 0.0082);
-    this.scene.background = new THREE.Color(0xfcf9f2);
+    this.scene.fog = new THREE.FogExp2(0xf6eaff, 0.0074);
+    this.scene.background = new THREE.Color(0xf6eaff);
 
     this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
     this.camera.position.set(0, 12, 20);
@@ -110,9 +110,9 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.0 : 1.25));
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    // Keep a bright arena, but preserve local contrast for neon accents and characters.
+    // Keep a bright anime-style presentation while preserving stable performance.
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this._composer = new EffectComposer(this.renderer);
@@ -120,9 +120,9 @@ export class Renderer {
     this._renderPass = new RenderPass(this.scene, this.camera);
     this._bloomPass = new UnrealBloomPass(
       new THREE.Vector2(canvas.clientWidth, canvas.clientHeight),
-      0.34,
-      0.48,
-      0.98,
+      0.46,
+      0.4,
+      0.9,
     );
     this._chromaticPass = new ShaderPass(RGBShiftShader);
     this._chromaticPass.uniforms.amount.value = 0.00022;
@@ -132,11 +132,11 @@ export class Renderer {
     this._composer.addPass(this._chromaticPass);
 
     // lights
-    this.ambientLight = new THREE.AmbientLight(0xe2edf8, 0.48);
+    this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xf2f7ff, 0.84);
-    this.sunLight.position.set(10, 25, 8);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.02);
+    this.sunLight.position.set(8, 24, 12);
     this.sunLight.castShadow = false;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 0.5;
@@ -148,40 +148,40 @@ export class Renderer {
     this.sunLight.shadow.bias = -0.001;
     this.scene.add(this.sunLight);
 
-    const fillLight = new THREE.HemisphereLight(0xe4f5ff, 0x5d7184, 0.32);
+    const fillLight = new THREE.HemisphereLight(0xf7dfff, 0x7a93c9, 0.38);
     this.scene.add(fillLight);
     this.fillLight = fillLight;
 
-    const rimLight = new THREE.DirectionalLight(0x48d6ff, 0.72);
-    rimLight.position.set(-8, 15, -10);
+    const rimLight = new THREE.DirectionalLight(0x86d9ff, 0.86);
+    rimLight.position.set(-10, 16, -8);
     this.scene.add(rimLight);
     this.rimLight = rimLight;
 
-    const warmRim = new THREE.DirectionalLight(0xffd6a6, 0.16);
-    warmRim.position.set(7, 11, -4);
+    const warmRim = new THREE.DirectionalLight(0xffb1d7, 0.24);
+    warmRim.position.set(9, 12, -2);
     this.scene.add(warmRim);
     this.warmRim = warmRim;
 
-    const topGlow = new THREE.PointLight(0x9ee7ff, 0.18, 82, 2.4);
+    const topGlow = new THREE.PointLight(0xffc7f6, 0.24, 78, 2.2);
     topGlow.position.set(0, 16, 0);
     this.scene.add(topGlow);
     this.topGlow = topGlow;
 
-    const sideAccent = new THREE.PointLight(0x00d2ff, 0.18, 42, 1.8);
+    const sideAccent = new THREE.PointLight(0x78dcff, 0.2, 38, 1.9);
     sideAccent.position.set(-12, 8, 10);
     this.scene.add(sideAccent);
     this.sideAccent = sideAccent;
 
-    const magentaAccent = new THREE.PointLight(0xff77cc, 0.08, 32, 2.1);
+    const magentaAccent = new THREE.PointLight(0xff89c8, 0.12, 30, 2.0);
     magentaAccent.position.set(9, 6, -8);
     this.scene.add(magentaAccent);
     this.magentaAccent = magentaAccent;
 
-    this.threatLight = new THREE.PointLight(0xb8f7ff, 0.22, 52, 1.6);
+    this.threatLight = new THREE.PointLight(0xc8f3ff, 0.24, 50, 1.55);
     this.threatLight.position.set(0, 10, 0);
     this.scene.add(this.threatLight);
 
-    this.threatHalo = new THREE.PointLight(0x63d9ff, 0.14, 30, 1.9);
+    this.threatHalo = new THREE.PointLight(0xffb0eb, 0.15, 28, 1.85);
     this.threatHalo.position.set(0, 5.5, 0);
     this.scene.add(this.threatHalo);
 
