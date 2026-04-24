@@ -307,7 +307,8 @@ export class Greenhouse {
     let anchorIndex = 0;
 
     for (let i = 0; i < count; i++) {
-      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * randRange(0.76, 1), 2.4, 220);
+      const variation = i === 0 ? 1 : randRange(0.92, 1);
+      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * variation, 2.4, 220);
       const tree = this._buildGlassTree(i, baseHeight);
       const obstacleRadius = tree.radius;
       const placementRadius = tree.placementRadius;
@@ -360,6 +361,7 @@ export class Greenhouse {
   _buildGlassTree(index, baseHeight) {
     const group = new THREE.Group();
     const glowColor = new THREE.Color(GLASS_TREE_GLOW_PALETTE[index % GLASS_TREE_GLOW_PALETTE.length]);
+    const targetHeight = THREE.MathUtils.clamp(baseHeight, 2.4, 220);
     const crownHue = (0.14 + index * 0.173) % 1;
     const trunkHeight = THREE.MathUtils.clamp(baseHeight * randRange(0.44, 0.56), 2.8, Math.max(3.6, baseHeight * 0.72));
     const trunkRadius = THREE.MathUtils.clamp(0.46 + baseHeight * 0.04 + randRange(-0.04, 0.08), 0.58, 1.14);
@@ -470,12 +472,21 @@ export class Greenhouse {
       }
     }
 
-    const collisionTop = crownY + crownHeight * 1.1;
+    let collisionTop = crownY + crownHeight * 1.1;
     const collisionNodes = [
       { offsetX: 0, offsetZ: 0, radius: trunkRadius * 0.85, top: trunkHeight * 0.56 },
       { offsetX: 0, offsetZ: 0, radius: Math.max(trunkRadius * 1.12, crownRadius * 0.58), top: trunkHeight + crownHeight * 0.34 },
       { offsetX: 0, offsetZ: 0, radius: crownRadius * 0.92, top: collisionTop },
     ];
+
+    const heightScale = THREE.MathUtils.clamp(targetHeight / Math.max(0.001, collisionTop), 0.42, 3.8);
+    if (Math.abs(heightScale - 1) > 0.001) {
+      group.scale.y = heightScale;
+      collisionTop *= heightScale;
+      for (const node of collisionNodes) {
+        node.top *= heightScale;
+      }
+    }
 
     return {
       group,

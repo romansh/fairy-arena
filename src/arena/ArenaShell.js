@@ -780,12 +780,15 @@ function addCylindricalAccents(root, config) {
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x20455d, emissiveIntensity: 0.1, roughness: 0.3 });
   const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.28, transparent: true, opacity: 0.78, depthWrite: false });
   const ribCount = 14;
+  const ribGeometry = new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22);
+  const ribInstances = new THREE.InstancedMesh(ribGeometry, ribMat, ribCount);
+  const ribDummy = new THREE.Object3D();
   for (let index = 0; index < ribCount; index++) {
     const angle = (index / ribCount) * Math.PI * 2;
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22), ribMat);
-    rib.position.set(Math.cos(angle) * (radius - 0.14), config.height * 0.5, Math.sin(angle) * (radius - 0.14));
-    rib.lookAt(0, rib.position.y, 0);
-    root.add(rib);
+    ribDummy.position.set(Math.cos(angle) * (radius - 0.14), config.height * 0.5, Math.sin(angle) * (radius - 0.14));
+    ribDummy.lookAt(0, ribDummy.position.y, 0);
+    ribDummy.updateMatrix();
+    ribInstances.setMatrixAt(index, ribDummy.matrix);
 
     const ledColor = getLedColor(index);
     const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), createAccentMaterial(ledColor, { emissiveIntensity: 0.36, transparent: true, opacity: 0.8, depthWrite: false }));
@@ -793,6 +796,8 @@ function addCylindricalAccents(root, config) {
     light.lookAt(0, light.position.y, 0);
     root.add(light);
   }
+  ribInstances.instanceMatrix.needsUpdate = true;
+  root.add(ribInstances);
 
   for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);

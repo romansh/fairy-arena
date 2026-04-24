@@ -45,7 +45,7 @@ export class CloudMonster {
     this.velocity = new THREE.Vector3(4.6, 0.2, 3.2);
     this.radius = 1.8;
     this.segmentRadius = 1.2;
-    this.tailSpacing = 2.0;
+    this.tailSpacing = 1.78;
     this.baseSpeed = 8.9;
     this.speed = this.baseSpeed;
     this.health = 320;
@@ -68,6 +68,10 @@ export class CloudMonster {
     this._targetId = null;
     this._switchCooldown = 0;
     this._previousPosition = this.position.clone();
+    this._faceRelaxUntil = 0;
+    this._celebrationMode = false;
+    this._celebrationCenter = new THREE.Vector3();
+    this._smoothedFaceDirection = new THREE.Vector3(0, 0, 1);
 
     // Snake patrol waypoints - cloud moves in a circuit when not chasing
     this._patrolAngle = 0;
@@ -88,10 +92,28 @@ export class CloudMonster {
     for (const pupil of this._facePupils) {
       if (!pupil?.userData) continue;
       pupil.userData.basePosition = pupil.position.clone();
+      pupil.userData.targetOffsetX = 0;
+      pupil.userData.targetOffsetY = 0;
     }
 
     this.tail = [];
     this._applyCaptureDiameter(this._captureDiameter);
+  }
+
+  setFaceCalm(durationSeconds = 0.9) {
+    const ms = Math.max(0.1, durationSeconds) * 1000;
+    this._faceRelaxUntil = Math.max(this._faceRelaxUntil, performance.now() + ms);
+  }
+
+  setCelebrationMode(active, center = null) {
+    this._celebrationMode = !!active;
+    if (center) this._celebrationCenter.copy(center);
+    if (this._celebrationMode) {
+      this.reset();
+      this.setFaceCalm(9999);
+    } else {
+      this._faceRelaxUntil = 0;
+    }
   }
 
   setArenaConfig(nextConfig = DEFAULT_ARENA_CONFIG) {
@@ -230,6 +252,15 @@ export class CloudMonster {
   update(dt, player, bots, greenhouse = null) {
     if (!this.isActive()) {
       this.mesh.visible = false;
+      return { consumedPlayer: false, capturedBots: 0, tailCount: this.tail.length };
+    }
+
+    if (this._celebrationMode) {
+      this.mesh.visible = true;
+      this.velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
+      this.position.lerp(this._celebrationCenter, Math.min(1, dt * 2.8));
+      this._updateVisuals(dt);
+      this._updateFaceGaze([], dt);
       return { consumedPlayer: false, capturedBots: 0, tailCount: this.tail.length };
     }
 
@@ -471,6 +502,7 @@ export class CloudMonster {
     if (bot.mesh) bot.mesh.visible = true;
 
     const segmentMesh = createSegmentMesh(this.segmentRadius);
+    segmentMesh.scale.setScalar(1.06);
     this.scene.add(segmentMesh);
     this.tail.push({
       bot,
@@ -510,23 +542,36 @@ export class CloudMonster {
   _updateFaceGaze(candidates, dt) {
     if (!this._facePivot) return;
 
-    const target = this._selectFaceLookTarget(candidates);
-    _faceDirectionWorld.subVectors(target, this.position);
-    if (_faceDirectionWorld.lengthSq() < 1e-6) return;
+    const isRelaxed = performance.now() < this._faceRelaxUntil;
+    let pupilOffsetX = 0;
+    let pupilOffsetY = 0;
 
-    _faceMeshInverse.copy(this.mesh.quaternion).invert();
-    _faceDirectionLocal.copy(_faceDirectionWorld.normalize()).applyQuaternion(_faceMeshInverse);
+    if (!isRelaxed) {
+      const target = this._selectFaceLookTarget(candidates);
+      _faceDirectionWorld.subVectors(target, this.position);
+      if (_faceDirectionWorld.lengthSq() >= 1e-6) {
+        const gazeDamping = Math.min(1, dt * 3.8);
+        this._smoothedFaceDirection.lerp(_faceDirectionWorld.normalize(), gazeDamping).normalize();
+        _faceMeshInverse.copy(this.mesh.quaternion).invert();
+        _faceDirectionLocal.copy(this._smoothedFaceDirection).applyQuaternion(_faceMeshInverse);
+        pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.022;
+        pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.016;
+      }
+    } else {
+      this._smoothedFaceDirection.lerp(_faceLookTarget.set(0, 0, 1), Math.min(1, dt * 2.8)).normalize();
+    }
 
-  this._facePivot.rotation.y += (0 - this._facePivot.rotation.y) * Math.min(1, dt * 6.5);
-  this._facePivot.rotation.x += (0 - this._facePivot.rotation.x) * Math.min(1, dt * 6.5);
+    this._facePivot.rotation.y += (0 - this._facePivot.rotation.y) * Math.min(1, dt * 6.8);
+    this._facePivot.rotation.x += (0 - this._facePivot.rotation.x) * Math.min(1, dt * 6.8);
 
-    const pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.045;
-    const pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.03;
+    const smooth = Math.min(1, dt * (isRelaxed ? 11 : 5.4));
     for (const pupil of this._facePupils) {
       const basePosition = pupil?.userData?.basePosition;
       if (!basePosition) continue;
-      pupil.position.x = basePosition.x + pupilOffsetX;
-      pupil.position.y = basePosition.y + pupilOffsetY;
+      pupil.userData.targetOffsetX = (pupil.userData.targetOffsetX ?? 0) + (pupilOffsetX - (pupil.userData.targetOffsetX ?? 0)) * smooth;
+      pupil.userData.targetOffsetY = (pupil.userData.targetOffsetY ?? 0) + (pupilOffsetY - (pupil.userData.targetOffsetY ?? 0)) * smooth;
+      pupil.position.x = basePosition.x + pupil.userData.targetOffsetX;
+      pupil.position.y = basePosition.y + pupil.userData.targetOffsetY;
     }
   }
 
@@ -676,7 +721,7 @@ export class CloudMonster {
       _segmentDrift.subVectors(anchor, node.segmentPosition);
       const distance = _segmentDrift.length();
       if (distance > 0.0001) {
-        const desiredDistance = i === 0 ? this.radius + this.segmentRadius + 0.25 : this.tailSpacing;
+        const desiredDistance = i === 0 ? this.radius + this.segmentRadius + 0.08 : this.tailSpacing;
         const pull = Math.max(0, distance - desiredDistance);
         _segmentDrift.normalize();
         // Fast follow - snake-like
@@ -707,7 +752,7 @@ export class CloudMonster {
       node.segmentMesh.position.copy(node.segmentPosition);
       node.segmentMesh.rotation.y += dt * (0.8 + i * 0.05);
       for (const child of node.segmentMesh.userData.puffs ?? []) {
-        child.position.y = child.userData.baseY + Math.sin(now * 0.0022 + child.userData.phase + i * 0.4) * 0.08;
+        child.position.y = child.userData.baseY + Math.sin(now * 0.0022 + child.userData.phase + i * 0.4) * 0.055;
         const breath = 1 + Math.sin(now * 0.0034 + child.userData.phase + i * 0.5) * 0.04;
         child.scale.x = child.userData.baseScaleX * breath;
         child.scale.z = child.userData.baseScaleZ * breath;
@@ -721,7 +766,7 @@ export class CloudMonster {
     // Animate puff breathing
     for (const child of this.mesh.userData.puffs ?? this.mesh.children) {
       if (child.userData.phase !== undefined) {
-        child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.12;
+        child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.09;
         const breath = 1 + Math.sin(now * 0.003 + child.userData.phase) * 0.06;
         child.scale.x = child.userData.baseScaleX * breath;
         child.scale.z = child.userData.baseScaleZ * breath;
