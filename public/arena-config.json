@@ -9,7 +9,7 @@
   "wallTexture": "glass-grid",
   "ceilingTexture": "neon-grid",
   "glassTreeHeight": 18,
-  "trailLengthMeters": 20,
+  "trailLengthMeters": 15,
   "roundCount": 1,
   "visualOffset": {
     "x": 0,
