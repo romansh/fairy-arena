@@ -176,7 +176,7 @@ describe('Game cloud warning', () => {
 
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
       'NO ENEMIES LEFT!',
-      'Round 2 incoming. +1 teammate each side, speed +15%.',
+      "Round 2 - New fairy, new chaos! And everyone's speedier!",
       expect.any(Number),
       { rebuildBots: true, resetScore: false, resetTeamSize: false },
       expect.any(Function),

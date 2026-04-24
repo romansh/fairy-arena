@@ -52,6 +52,12 @@ describe('ArenaConfig normalization', () => {
     expect(result.ceilingTexture).toBe('brick');
   });
 
+  it('clamps and rounds roundCount within supported limits', () => {
+    expect(normalizeArenaConfig({ roundCount: -9 }).roundCount).toBe(1);
+    expect(normalizeArenaConfig({ roundCount: 7.6 }).roundCount).toBe(8);
+    expect(normalizeArenaConfig({ roundCount: 999 }).roundCount).toBe(20);
+  });
+
   it('keeps collision and visual shell offsets aligned', () => {
     const result = normalizeArenaConfig({
       visualOffset: { x: 12, y: -3, z: 7 },

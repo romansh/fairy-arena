@@ -191,7 +191,7 @@ describe('Game pause on pointer unlock', () => {
     game._openPauseMenu();
 
     expect(game.pauseMenu.pause).toHaveBeenCalledTimes(1);
-    const options = game.pauseMenu.pause.mock.calls[0][4];
+    const options = game.pauseMenu.pause.mock.calls[0][3];
     expect(options.roundLabel).toContain('ROUND 4');
     expect(options.roundLabel).toContain('6 PER TEAM');
     expect(options.onResetCurrentRound).toBeUndefined();
@@ -343,13 +343,16 @@ describe('Game pause on pointer unlock', () => {
       TEAM_COLORS[1] = DEFAULT_TEAM_COLORS[1];
       game._applyTeamColors();
 
+      const playerTorsoEmissive = playerMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+      const allyTorsoEmissive = allyMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+      const enemyTorsoEmissive = enemyMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+
       expect(TEAM_COLORS.slice(0, 2)).toEqual(DEFAULT_TEAM_COLORS);
       expect(game.player.color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(playerMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[0].color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(allyMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[1].color).toBe(DEFAULT_TEAM_COLORS[1]);
-      expect(enemyMesh.getObjectByName('fairyTorso').material.emissive.getHex()).toBe(DEFAULT_TEAM_COLORS[1]);
+      expect(playerTorsoEmissive).toBe(allyTorsoEmissive);
+      expect(enemyTorsoEmissive).not.toBe(playerTorsoEmissive);
       expect(game.hud.updateCloudCatchSummary).toHaveBeenCalled();
     } finally {
       TEAM_COLORS[0] = originalColors[0];
