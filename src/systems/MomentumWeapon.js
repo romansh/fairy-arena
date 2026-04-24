@@ -26,8 +26,8 @@ const _movingBetween = new THREE.Vector3();
 const _movingClosestA = new THREE.Vector3();
 const _movingClosestB = new THREE.Vector3();
 const _staticHitPoint = new THREE.Vector3();
-const CLOSE_RANGE_AIM_FALLOFF = 2.25;
-const CLOSE_RANGE_AIM_BONUS = 0.12;
+const CLOSE_RANGE_AIM_FALLOFF = 2.9;
+const CLOSE_RANGE_AIM_BONUS = 0.2;
 
 function isFairyLikeTarget(entity) {
   return entity?.type === 'fairy' || entity?.type === 'player' || entity?.type === 'bot';
@@ -71,12 +71,16 @@ export function getPlayerShotDirection(origin, camera, fallbackDirection, target
 
   for (const entity of targets) {
     if (!entity || entity === owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+    const aimRadius = Math.max(
+      getEntityAimRadius(entity, camera.position),
+      getEntityAimRadius(entity, origin),
+    );
     const t = intersectRayMovingSphere(
       camera.position,
       _cameraAimDir,
       entity.previousPosition ?? entity.position,
       entity.position,
-      getEntityAimRadius(entity, camera.position),
+      aimRadius,
       hitDistance,
     );
     if (t !== null && t < hitDistance) {

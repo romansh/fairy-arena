@@ -175,12 +175,13 @@ describe('Game cloud warning', () => {
     game._registerCloudCapture(9);
 
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
-      'NO ENEMIES LEFT!',
-      "Round 2 - New fairy, new chaos! And everyone's speedier!",
+      'ROUND 2',
+      expect.stringContaining('+1 Fairy per team'),
       expect.any(Number),
       { rebuildBots: true, resetScore: false, resetTeamSize: false },
       expect.any(Function),
     );
+    expect(game._scheduleRoundReset.mock.calls[0][1]).toContain('Speed increased');
   });
 
   it('records an attempt for the cleared round before advancing', () => {
@@ -202,6 +203,52 @@ describe('Game cloud warning', () => {
     expect(game.hud.playCoinAward).toHaveBeenCalledWith(2, 10, false, expect.arrayContaining([0, 0, 1]));
   });
 
+  it('uses scripted round copy for round progression overlays', () => {
+    const game = Object.create(Game.prototype);
+
+    const roundThree = game._buildRoundAdvanceSubtitle(3);
+    const roundTen = game._buildRoundAdvanceSubtitle(10);
+
+    expect(roundThree).toContain('+1 Fairy per team');
+    expect(roundThree).toContain('Speed increased');
+    expect(roundThree).toContain('Match intensity rising');
+    expect(roundTen).toContain('Maximum speed');
+    expect(roundTen).toContain('Final chaos state');
+  });
+
+  it('schedules a two-stage mastery cycle overlay and transparent no-blur reset', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn(), playCoinAward: vi.fn() };
+    game._roundClearCounts = Array.from({ length: 10 }, () => 0);
+    game._getTeamColorHex = () => '#ffeeaa';
+    game._getRoundIndex = () => 9;
+    game._getCompletedRoundCount = () => 9;
+    game._getRoundNumber = () => 10;
+    game._getRoundLimit = () => 10;
+    game._persistRoundProgress = Game.prototype._persistRoundProgress;
+    game._recordRoundClear = Game.prototype._recordRoundClear;
+    game._getCurrentTeamSize = () => 12;
+    game._startFinalVictoryCelebration = vi.fn();
+    game._scheduleRoundReset = vi.fn();
+
+    const prevSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = vi.fn(() => 123);
+
+    game._handleFullTeamCapture(1);
+
+    expect(game._startFinalVictoryCelebration).toHaveBeenCalledWith(expect.any(Number));
+    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
+      'All rounds completed!',
+      'Your team wins!',
+      expect.any(Number),
+      { rebuildBots: true, resetScore: false, resetTeamSize: true },
+      expect.any(Function),
+      { overlayOptions: { transparentBackdrop: true, disableBlur: true } },
+    );
+
+    globalThis.setTimeout = prevSetTimeout;
+  });
+
   it('records an attempt for the current round when the player team loses', () => {
     const game = Object.create(Game.prototype);
     game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
@@ -216,7 +263,7 @@ describe('Game cloud warning', () => {
 
     expect(game._roundClearCounts[4]).toBe(1);
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Your team fully on the cloud. Try again from this round.',
+      'Caught by the Cloud!',
       '#ff88aa',
       'round-loss',
     );

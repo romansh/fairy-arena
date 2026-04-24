@@ -49,7 +49,7 @@ export class ArenaEditorPanel {
   _render() {
     this._root.innerHTML = [
       '<div class="fa-ui-panel-head">',
-      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Geometry, wall/ceiling materials and trail length apply instantly.</div></div>',
+      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Geometry, materials, neon glow and trail length apply instantly.</div></div>',
       '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._selectMarkup('shape', 'Arena shape', ARENA_SHAPES),
@@ -61,6 +61,8 @@ export class ArenaEditorPanel {
       this._rangeMarkup('roundCount', 'Round count', ROUND_COUNT_MIN, ROUND_COUNT_MAX, 1),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
+      this._checkboxMarkup('ceilingNeonEnabled', 'Horizontal ceiling stripes glow'),
+      this._checkboxMarkup('dividerNeonEnabled', 'Vertical divider stripes glow'),
       '<div class="fa-ui-panel-row">',
       '<button data-action="reset" class="fa-ui-action fa-ui-action--danger" style="width:auto;margin:0;padding:8px 14px;font-size:13px">Reset</button>',
       '</div>',
@@ -76,7 +78,7 @@ export class ArenaEditorPanel {
     });
 
     for (const element of this._root.querySelectorAll('input[data-key], select[data-key], textarea[data-key]')) {
-      const eventName = element.tagName === 'SELECT' || element.type === 'text' ? 'change' : 'input';
+      const eventName = element.tagName === 'SELECT' || element.type === 'text' || element.type === 'checkbox' ? 'change' : 'input';
       element.addEventListener(eventName, (event) => this._handleInput(event));
     }
   }
@@ -95,6 +97,14 @@ export class ArenaEditorPanel {
       '<label class="fa-ui-control">',
       `<div class="fa-ui-control-row"><span>${label}</span><span data-out="${key}" class="fa-ui-control-value"></span></div>`,
       `<input data-key="${key}" class="fa-ui-range" type="range" min="${min}" max="${max}" step="${step}" />`,
+      '</label>',
+    ].join('');
+  }
+
+  _checkboxMarkup(key, label) {
+    return [
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row"><span>${label}</span><input data-key="${key}" class="fa-ui-checkbox" type="checkbox" /></div>`,
       '</label>',
     ].join('');
   }
@@ -119,7 +129,14 @@ export class ArenaEditorPanel {
 
   _handleInput(event) {
     const key = event.currentTarget.dataset.key;
-    const rawValue = event.currentTarget.type === 'range' ? Number(event.currentTarget.value) : event.currentTarget.value;
+    let rawValue;
+    if (event.currentTarget.type === 'range') {
+      rawValue = Number(event.currentTarget.value);
+    } else if (event.currentTarget.type === 'checkbox') {
+      rawValue = event.currentTarget.checked;
+    } else {
+      rawValue = event.currentTarget.value;
+    }
     this._apply(this._coerceEditorArenaConfig(this._setByPath(this._value, key, rawValue), key));
   }
 
@@ -160,7 +177,9 @@ export class ArenaEditorPanel {
     for (const input of this._root.querySelectorAll('input[data-key], select[data-key]')) {
       const key = input.dataset.key;
       const value = this._getByPath(this._value, key);
-      if (input.type === 'range' || input.type === 'text' || input.tagName === 'SELECT') {
+      if (input.type === 'checkbox') {
+        input.checked = Boolean(value);
+      } else if (input.type === 'range' || input.type === 'text' || input.tagName === 'SELECT') {
         input.value = `${value}`;
       }
       const out = this._root.querySelector(`[data-out="${key}"]`);

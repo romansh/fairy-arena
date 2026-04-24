@@ -8,6 +8,7 @@ export class ParticleSystem {
     this.scene = scene;
     this._particles = [];
     this._maxParticles = MAX_PARTICLES;
+    this._emissionScale = 1;
 
     // GPU particle mesh using instanced mesh
     const geo = new THREE.SphereGeometry(0.11, 6, 5);
@@ -27,11 +28,23 @@ export class ParticleSystem {
     this._instancedMesh.instanceColor = this._colorAttr;
   }
 
+  setEmissionScale(scale = 1) {
+    this._emissionScale = THREE.MathUtils.clamp(
+      Number.isFinite(scale) ? scale : 1,
+      0.35,
+      1,
+    );
+  }
+
   emit(type, position, config = {}) {
     const presets = PARTICLE_PRESETS[type];
     if (!presets) return;
 
-    const count = Math.min(config.count ?? presets.count, this._maxParticles - this._particles.length);
+    const requestedCount = Math.max(0, Number(config.count ?? presets.count));
+    const scaledCount = requestedCount <= 0
+      ? 0
+      : Math.max(1, Math.round(requestedCount * (config.ignoreEmissionScale ? 1 : this._emissionScale)));
+    const count = Math.min(scaledCount, this._maxParticles - this._particles.length);
     const speed = config.speed ?? presets.speed ?? 2;
     const life = config.life ?? presets.life ?? 1;
     const size = config.size ?? presets.size ?? 0.1;
@@ -180,6 +193,10 @@ const PARTICLE_PRESETS = {
   deathCloud: {
     count: 16, color: 0xf8f3ff, speed: 1.8, life: 0.85, size: 0.34,
     spread: 0.42, gravity: 0.5, drag: 0.97, upward: 0.35,
+  },
+  magicDust: {
+    count: 11, color: 0xf3d6ff, speed: 2.4, life: 0.62, size: 0.16,
+    spread: 0.2, gravity: -0.35, drag: 0.93, upward: 0.72,
   },
   spawnShimmer: {
     count: 5, color: 0xfff4b8, speed: 1, life: 0.55, size: 0.08,

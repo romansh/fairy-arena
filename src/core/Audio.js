@@ -14,6 +14,10 @@ export class Audio {
     this._assetBuffers = {};
     this._assetManifestPromise = null;
     this._loops = {};
+    this._musicState = 'none';
+    this._deferredSoundQueue = [];
+    this._deferredSoundTimer = null;
+    this._fadeStopTimers = {};
   }
 
   init() {
@@ -24,7 +28,8 @@ export class Audio {
     this._master = this._ctx.createGain();
     this._master.gain.value = 0.5;
     this._master.connect(this._ctx.destination);
-    this._generateAllSounds();
+    this._generateCoreSounds();
+    this._scheduleDeferredSoundGeneration();
     this._initialized = true;
     this._assetManifestPromise = this.loadAssetManifest().catch(() => null);
   }
@@ -39,7 +44,7 @@ export class Audio {
     return !!this._ctx && this._ctx.state === 'running';
   }
 
-  _generateAllSounds() {
+  _generateCoreSounds() {
     this._proceduralBuffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
     this._proceduralBuffers.charge = this._makeSineSweep(0.3, 220, 880);
     this._proceduralBuffers.shoot = this._makeShoot();
@@ -51,11 +56,61 @@ export class Audio {
     this._proceduralBuffers.nectar = this._makeChime();
     this._proceduralBuffers.stall = this._makeStallBeep();
     this._proceduralBuffers.kill = this._makeKillFanfare();
-    this._proceduralBuffers.music = this._makeMusic();
     this._proceduralBuffers.cloudBeep = this._makeCloudBeep();
     this._proceduralBuffers.cloudDrone = this._makeCloudDrone();
     this._proceduralBuffers.cloudBreath = this._makeCloudBreath();
     this._proceduralBuffers.capture = this._makeCaptureSound();
+    this._proceduralBuffers.music = null;
+    this._proceduralBuffers.musicGameplay = null;
+    this._proceduralBuffers.musicPause = null;
+    this._proceduralBuffers.musicVictory = null;
+  }
+
+  _scheduleDeferredSoundGeneration() {
+    if (typeof setTimeout !== 'function') {
+      this._ensureSoundBuffer('musicGameplay');
+      this._ensureSoundBuffer('musicPause');
+      this._ensureSoundBuffer('musicVictory');
+      return;
+    }
+
+    this._deferredSoundQueue = ['musicGameplay', 'musicPause', 'musicVictory'];
+    if (this._deferredSoundTimer) return;
+    this._deferredSoundTimer = setTimeout(() => this._drainDeferredSoundQueue(), 0);
+  }
+
+  _drainDeferredSoundQueue() {
+    this._deferredSoundTimer = null;
+    if (!this._ctx) {
+      this._deferredSoundQueue.length = 0;
+      return;
+    }
+    const nextId = this._deferredSoundQueue.shift();
+    if (!nextId) return;
+    this._ensureSoundBuffer(nextId);
+    if (this._deferredSoundQueue.length > 0 && typeof setTimeout === 'function') {
+      this._deferredSoundTimer = setTimeout(() => this._drainDeferredSoundQueue(), 0);
+    }
+  }
+
+  _ensureSoundBuffer(id) {
+    if (this._resolveBuffer(id)) return true;
+    if (!this._ctx) return false;
+
+    if (id === 'musicGameplay') {
+      this._proceduralBuffers.musicGameplay = this._makeGameplayMusic();
+      this._proceduralBuffers.music = this._proceduralBuffers.musicGameplay;
+      return true;
+    }
+    if (id === 'musicPause') {
+      this._proceduralBuffers.musicPause = this._makePauseMusic();
+      return true;
+    }
+    if (id === 'musicVictory') {
+      this._proceduralBuffers.musicVictory = this._makeVictoryMarch();
+      return true;
+    }
+    return false;
   }
 
   _resolveBuffer(id) {
@@ -161,6 +216,88 @@ export class Audio {
       this._loops[id].src.stop();
       delete this._loops[id];
     }
+  }
+
+  _resolveMusicLoopId(state = 'none') {
+    if (state === 'gameplay') return 'musicGameplay';
+    if (state === 'pause') return 'musicPause';
+    if (state === 'victory') return 'musicVictory';
+    return null;
+  }
+
+  _getMusicVolumeForState(state = 'none', volumeScale = 1) {
+    const clampedScale = Math.max(0.1, Math.min(1.6, Number.isFinite(volumeScale) ? volumeScale : 1));
+    if (state === 'gameplay') return 0.14 * clampedScale;
+    if (state === 'pause') return 0.11 * clampedScale;
+    if (state === 'victory') return 0.18 * clampedScale;
+    return 0;
+  }
+
+  setMusicState(state = 'none', options = {}) {
+    const nextState = state === 'gameplay' || state === 'pause' || state === 'victory' ? state : 'none';
+    const fadeTime = Math.max(0, Number.isFinite(options.fadeTime) ? options.fadeTime : 0.2);
+    const volumeScale = Number.isFinite(options.volumeScale) ? options.volumeScale : 1;
+
+    if (!this._ctx || !this.isReady) {
+      this._musicState = nextState;
+      return;
+    }
+
+    const prevLoopId = this._resolveMusicLoopId(this._musicState);
+    const nextLoopId = this._resolveMusicLoopId(nextState);
+    if (prevLoopId === nextLoopId && nextLoopId) {
+      const currentLoop = this._loops[nextLoopId];
+      if (currentLoop?.gain?.gain) {
+        const now = this._ctx.currentTime;
+        const targetVolume = this._getMusicVolumeForState(nextState, volumeScale);
+        currentLoop.gain.gain.cancelScheduledValues(now);
+        currentLoop.gain.gain.setValueAtTime(currentLoop.gain.gain.value, now);
+        currentLoop.gain.gain.linearRampToValueAtTime(targetVolume, now + Math.max(0.02, fadeTime));
+      }
+      this._musicState = nextState;
+      return;
+    }
+
+    if (nextLoopId) this._ensureSoundBuffer(nextLoopId);
+
+    const now = this._ctx.currentTime;
+    if (prevLoopId && this._loops[prevLoopId]?.gain?.gain) {
+      const prevLoop = this._loops[prevLoopId];
+      const prevGain = this._loops[prevLoopId].gain.gain;
+      prevGain.cancelScheduledValues(now);
+      prevGain.setValueAtTime(prevGain.value, now);
+      prevGain.linearRampToValueAtTime(0.0001, now + Math.max(0.02, fadeTime));
+
+      if (this._fadeStopTimers[prevLoopId]) {
+        clearTimeout(this._fadeStopTimers[prevLoopId]);
+      }
+      if (typeof setTimeout === 'function') {
+        this._fadeStopTimers[prevLoopId] = setTimeout(() => {
+          if (this._loops[prevLoopId] === prevLoop) {
+            this.stopLoop(prevLoopId);
+          }
+          delete this._fadeStopTimers[prevLoopId];
+        }, Math.ceil(Math.max(0.02, fadeTime) * 1000) + 24);
+      }
+    }
+
+    if (nextLoopId) {
+      const targetVolume = this._getMusicVolumeForState(nextState, volumeScale);
+      this.playLoop(nextLoopId, 0.0001);
+      const loop = this._loops[nextLoopId];
+      if (loop?.gain?.gain) {
+        const nextGain = loop.gain.gain;
+        nextGain.cancelScheduledValues(now);
+        nextGain.setValueAtTime(Math.max(0.0001, nextGain.value), now);
+        nextGain.linearRampToValueAtTime(targetVolume, now + Math.max(0.02, fadeTime));
+      }
+    }
+
+    this._musicState = nextState;
+  }
+
+  stopAllMusic(fadeTime = 0.12) {
+    this.setMusicState('none', { fadeTime });
   }
 
   updateCloudDrone(distance = Infinity, aggression = 0, active = true) {
@@ -306,7 +443,7 @@ export class Audio {
     });
   }
 
-  _makeMusic() {
+  _makeGameplayMusic() {
     const dur = 8;
     return this._createBuffer(dur, (d, sr, len) => {
       const bpm = 166;
@@ -399,9 +536,81 @@ export class Audio {
           }
         }
 
-        d[i] = Math.tanh(sample * 1.35) * 0.72;
+        d[i] = Math.tanh(sample * 1.38) * 0.74;
       }
     });
+  }
+
+  _makePauseMusic() {
+    const dur = 8;
+    return this._createBuffer(dur, (d, sr, len) => {
+      const bpm = 122;
+      const beatLen = sr * 60 / bpm;
+      const eighth = beatLen / 2;
+      const chordRoots = [130.81, 155.56, 174.61, 196.0];
+
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const barPhase = (i % (beatLen * 4)) / (beatLen * 4);
+        const step = Math.floor((i % (beatLen * 4)) / eighth) % 8;
+        const chord = chordRoots[Math.floor(i / (beatLen * 8)) % chordRoots.length];
+        const pulse = Math.exp(-((i % eighth) / eighth) * 7.5);
+
+        const square = Math.sign(Math.sin(2 * Math.PI * chord * t)) * 0.032;
+        const triangle = (2 / Math.PI) * Math.asin(Math.sin(2 * Math.PI * (chord * 0.5) * t)) * 0.048;
+        const pad = Math.sin(2 * Math.PI * (chord * 1.5 + Math.sin(t * 0.8) * 0.8) * t) * 0.022;
+        const pluck = step % 2 === 0
+          ? Math.sin(2 * Math.PI * chord * 2 * t) * pulse * 0.05
+          : 0;
+        const shimmer = (Math.random() * 2 - 1) * 0.008 * (0.45 + 0.55 * Math.sin(barPhase * Math.PI * 2));
+
+        const sample = square + triangle + pad + pluck + shimmer;
+        d[i] = Math.tanh(sample * 1.08) * 0.56;
+      }
+    });
+  }
+
+  _makeVictoryMarch() {
+    const dur = 6;
+    return this._createBuffer(dur, (d, sr, len) => {
+      const bpm = 148;
+      const beatLen = sr * 60 / bpm;
+      const sixteenth = beatLen / 4;
+      const marchNotes = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 261.63];
+      const bassNotes = [130.81, 146.83, 164.81, 196.0, 174.61, 164.81, 146.83, 130.81];
+
+      for (let i = 0; i < len; i++) {
+        const t = i / sr;
+        const step = Math.floor(i / sixteenth) % marchNotes.length;
+        const localT = (i % sixteenth) / sixteenth;
+        const beatPhase = (i % beatLen) / beatLen;
+
+        const leadFreq = marchNotes[step];
+        const bassFreq = bassNotes[step];
+        const leadEnv = Math.exp(-localT * 6.4);
+        const bassEnv = Math.exp(-localT * 3.4);
+
+        const leadSquare = Math.sign(Math.sin(2 * Math.PI * leadFreq * t)) * 0.14 * leadEnv;
+        const leadHarmonic = Math.sin(2 * Math.PI * leadFreq * 2 * t) * 0.06 * leadEnv;
+        const bassSaw = (((bassFreq * t) % 1) * 2 - 1) * 0.08 * bassEnv;
+        const bassSub = Math.sin(2 * Math.PI * bassFreq * 0.5 * t) * 0.12 * bassEnv;
+
+        const snareHit = beatPhase > 0.48 && beatPhase < 0.56
+          ? (Math.random() * 2 - 1) * 0.06 * Math.exp(-Math.abs(beatPhase - 0.5) * 55)
+          : 0;
+        const kick = beatPhase < 0.15
+          ? Math.sin(2 * Math.PI * (86 - beatPhase * 44) * (i % beatLen) / sr) * 0.16 * Math.exp(-beatPhase * 14)
+          : 0;
+
+        const sample = leadSquare + leadHarmonic + bassSaw + bassSub + snareHit + kick;
+        d[i] = Math.tanh(sample * 1.26) * 0.72;
+      }
+    });
+  }
+
+  _makeMusic() {
+    // Backward compatibility alias for legacy callers.
+    return this._makeGameplayMusic();
   }
 
   _makeCloudBeep() {

@@ -21,6 +21,13 @@ export class HUD {
     this._createThreatGuidanceLayer();
     this._createAnnouncementLayer();
     this._createRoundProgress();
+    this._teamDotSize = 16;
+    this._onResize = () => {
+      this._syncKnockbackTrailViewport();
+      this._applyResponsiveLayout();
+    };
+    window.addEventListener('resize', this._onResize, { passive: true });
+    this._applyResponsiveLayout();
   }
 
   _createCloudCounter() {
@@ -79,6 +86,7 @@ export class HUD {
     if (this._teamScoreBadge) {
       this._teamScoreBadge.style.minHeight = `${Math.max(76, measured - 20)}px`;
     }
+    this._applyResponsiveLayout();
   }
 
   _createTeamCounterRow(label) {
@@ -309,6 +317,7 @@ export class HUD {
     label.textContent = 'Round Attempts';
     label.style.cssText = 'color:#fff0c9;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap;text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 12px rgba(255,214,96,0.4)';
     header.appendChild(label);
+    this._roundLabelEl = label;
 
     this._totalAttemptsBadge = document.createElement('div');
     this._totalAttemptsBadge.style.cssText = [
@@ -330,7 +339,7 @@ export class HUD {
     this._progressSlots = [];
     this._progressCounts = [];
     this._roundSlotsRow = document.createElement('div');
-    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:9px;width:100%';
+    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:9px;width:100%;flex-wrap:nowrap';
     this._ensureRoundSlots(total);
 
     this._roundProgress.appendChild(this._roundSlotsRow);
@@ -392,6 +401,120 @@ export class HUD {
       slot?.remove?.();
       this._progressCounts.pop();
     }
+    this._applyResponsiveLayout();
+  }
+
+  _getViewportProfile() {
+    const width = Math.max(1, window.innerWidth || document.documentElement?.clientWidth || 1);
+    const height = Math.max(1, window.innerHeight || document.documentElement?.clientHeight || 1);
+    const compact = width <= 1280 || height <= 760;
+    const mobile = width <= 760;
+    const micro = width <= 560 || height <= 520;
+    return { width, height, compact, mobile, micro };
+  }
+
+  _applyResponsiveLayout() {
+    if (!this._roundProgress || !this._cloudCounter || !this._teamScoreBadge || !this._cloudDangerBadge) return;
+    const { width, compact, mobile, micro } = this._getViewportProfile();
+
+    const roundTop = mobile ? 8 : compact ? 10 : 18;
+    const roundWidth = Math.max(260, Math.round(
+      mobile
+        ? width - 14
+        : compact
+          ? Math.min(660, width - 18)
+          : Math.min(700, width - 24)
+    ));
+
+    this._roundProgress.style.top = `${roundTop}px`;
+    this._roundProgress.style.width = `${roundWidth}px`;
+    this._roundProgress.style.padding = mobile ? '9px 10px 10px' : compact ? '10px 14px 12px' : '12px 18px 14px';
+    this._roundProgress.style.gap = mobile ? '8px' : '12px';
+
+    if (this._roundLabelEl) {
+      this._roundLabelEl.style.fontSize = mobile ? '11px' : compact ? '12px' : '14px';
+      this._roundLabelEl.style.letterSpacing = mobile ? '0.9px' : compact ? '1.1px' : '1.4px';
+    }
+    if (this._totalAttemptsBadge) {
+      this._totalAttemptsBadge.style.fontSize = mobile ? '12px' : compact ? '13px' : '15px';
+    }
+
+    if (this._roundSlotsRow) {
+      this._roundSlotsRow.style.flexWrap = compact ? 'wrap' : 'nowrap';
+      this._roundSlotsRow.style.columnGap = mobile ? '6px' : compact ? '7px' : '9px';
+      this._roundSlotsRow.style.rowGap = compact ? '6px' : '0';
+    }
+
+    const slotSize = mobile ? 24 : compact ? 28 : 32;
+    for (const slot of this._progressSlots ?? []) {
+      slot.style.width = `${slotSize}px`;
+      slot.style.height = `${slotSize}px`;
+    }
+    for (const badge of this._progressCounts ?? []) {
+      if (!badge) continue;
+      const badgeSize = mobile ? 14 : 16;
+      badge.style.minWidth = `${badgeSize}px`;
+      badge.style.height = `${badgeSize}px`;
+      badge.style.right = mobile ? '-5px' : '-6px';
+      badge.style.bottom = mobile ? '-4px' : '-5px';
+      badge.style.fontSize = mobile ? '9px' : '10px';
+    }
+
+    const roundRect = this._roundProgress.getBoundingClientRect();
+    const cloudWidth = Math.max(250, Math.round(
+      mobile
+        ? width - 14
+        : compact
+          ? Math.min(350, width * 0.42)
+          : 360
+    ));
+    const cloudTop = compact ? Math.round(roundRect.bottom + 10) : 22;
+    const cloudLeft = mobile ? 7 : compact ? 12 : 22;
+    this._cloudCounter.style.top = `${cloudTop}px`;
+    this._cloudCounter.style.left = `${cloudLeft}px`;
+    this._cloudCounter.style.width = `${cloudWidth}px`;
+    this._cloudCounter.style.padding = mobile ? '8px 10px' : compact ? '10px 12px' : '12px 14px';
+    this._cloudCounter.style.borderRadius = mobile ? '16px' : '20px';
+
+    const cloudRect = this._cloudCounter.getBoundingClientRect();
+    const scoreTop = compact ? Math.round(Math.max(roundRect.bottom, cloudRect.bottom) + 10) : 116;
+    this._teamScoreBadge.style.top = `${scoreTop}px`;
+    this._teamScoreBadge.style.width = `${roundWidth}px`;
+    this._teamScoreBadge.style.padding = mobile ? '8px 12px 10px' : compact ? '10px 14px 12px' : '12px 16px 14px';
+    this._teamScoreBadge.style.gap = mobile ? '7px' : '10px';
+
+    this._teamDotSize = mobile ? 12 : compact ? 14 : 16;
+    if (this._teamScoreTitle) {
+      this._teamScoreTitle.style.fontSize = mobile ? '11px' : compact ? '12px' : '14px';
+      this._teamScoreTitle.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
+    }
+    if (this._teamScoreVersus) {
+      this._teamScoreVersus.style.fontSize = mobile ? '24px' : compact ? '30px' : '36px';
+    }
+
+    const scoreRect = this._teamScoreBadge.getBoundingClientRect();
+    this._cloudDangerBadge.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10))}px`;
+    this._cloudDangerBadge.style.fontSize = mobile ? '10px' : '11px';
+    this._cloudDangerBadge.style.padding = mobile ? '6px 9px' : '7px 11px';
+
+    if (this._captureAlertContainer) {
+      this._captureAlertContainer.style.bottom = `${mobile ? 68 : compact ? 76 : 88}px`;
+      this._captureAlertContainer.style.maxWidth = `${Math.max(220, width - (mobile ? 18 : 24))}px`;
+    }
+
+    if (this._pointerLockHint) {
+      this._pointerLockHint.style.bottom = `${mobile ? 72 : 92}px`;
+      this._pointerLockHint.style.fontSize = mobile ? '12px' : '13px';
+      this._pointerLockHint.style.padding = mobile ? '8px 12px' : '10px 14px';
+    }
+
+    if (micro) {
+      this._roundProgress.style.transform = 'translateX(-50%) scale(0.95)';
+      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(0.95)';
+    } else {
+      this._roundProgress.style.transform = 'translateX(-50%)';
+      this._teamScoreBadge.style.transform = 'translateX(-50%)';
+    }
   }
 
   updateCloudCatchSummary(summary = {}) {
@@ -418,6 +541,7 @@ export class HUD {
   }
 
   _buildTeamDotsMarkup(total = 0, alive = 0, color = '#00ffff', deadFirst = false) {
+    const dotSize = Math.max(10, Math.round(this._teamDotSize ?? 16));
     const safeTotal = Math.max(0, Math.round(total));
     const safeAlive = Math.min(safeTotal, Math.max(0, Math.round(alive)));
     const deadCount = Math.max(0, safeTotal - safeAlive);
@@ -429,7 +553,7 @@ export class HUD {
       const fill = state === 'alive' ? color : 'rgba(255,255,255,0.74)';
       const border = state === 'alive' ? `${color}aa` : 'rgba(255,255,255,0.42)';
       const glow = state === 'alive' ? `0 0 10px ${color}66` : 'none';
-      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:999px;background:${fill};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.86'}"></span>`;
+      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${dotSize}px;height:${dotSize}px;border-radius:999px;background:${fill};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.86'}"></span>`;
     }).join('');
   }
 
@@ -929,7 +1053,7 @@ export class HUD {
       'width:88px',
       'height:88px',
       'border-radius:999px',
-      'transform:translate(-50%, -50%) scale(0.72) rotate(0deg)',
+      'transform:translate(-50%, -50%) scale(0.72)',
       'background:radial-gradient(circle at 30% 28%, #fff6be 0%, #ffe482 16%, #ffc93c 44%, #c38212 76%, #6c3e05 100%)',
       'border:2px solid rgba(255,241,173,0.88)',
       'box-shadow:0 0 42px rgba(255,215,96,0.72), inset 0 0 0 3px rgba(255,255,255,0.22)',
@@ -941,7 +1065,7 @@ export class HUD {
     document.body.appendChild(coin);
 
     requestAnimationFrame(() => {
-      coin.style.transform = 'translate(-50%, -50%) scale(1.04) rotate(180deg)';
+      coin.style.transform = 'translate(-50%, -50%) scale(1.04)';
     });
 
     setTimeout(() => {
@@ -949,7 +1073,7 @@ export class HUD {
       const dx = targetRect.left + targetRect.width * 0.5 - window.innerWidth * 0.5;
       const dy = targetRect.top + targetRect.height * 0.5 - window.innerHeight * 0.5;
       coin.style.opacity = '0.92';
-      coin.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.34) rotate(840deg)`;
+      coin.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.34)`;
     }, 820);
 
     setTimeout(() => {

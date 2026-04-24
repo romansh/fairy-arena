@@ -106,8 +106,8 @@ export class Renderer {
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
-    const isMobile = /Mobi|Android/i.test(navigator.userAgent);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.0 : 1.25));
+    this._isMobileUserAgent = /Mobi|Android/i.test(globalThis.navigator?.userAgent ?? '');
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this._isMobileUserAgent ? 1.0 : 1.25));
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // Keep a bright anime-style presentation while preserving stable performance.
@@ -130,6 +130,9 @@ export class Renderer {
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
     this._composer.addPass(this._chromaticPass);
+
+    this._bloomBaseStrength = 0.46;
+    this._fxBudgetScale = 1;
 
     // lights
     this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
@@ -189,6 +192,8 @@ export class Renderer {
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
     this._cameraOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._baseFollowOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._baseCameraFov = 75;
 
     // reusable vectors to avoid per-frame allocations
     this._tmpForward = new THREE.Vector3();
@@ -235,15 +240,41 @@ export class Renderer {
 
     this._onResize = this._onResize.bind(this);
     window.addEventListener('resize', this._onResize);
+    this._applyViewportTuning(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
   }
 
   _onResize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this._applyViewportTuning(w, h);
     this.renderer.setSize(w, h);
     this._composer?.setSize(w, h);
     this._bloomPass?.setSize(w, h);
+  }
+
+  _applyViewportTuning(width, height) {
+    const w = Math.max(1, width || 1);
+    const h = Math.max(1, height || 1);
+    const compact = w <= 1200 || h <= 760;
+    const mobile = w <= 760 || h <= 520 || this._isMobileUserAgent;
+
+    const pixelRatioCap = mobile ? 1.0 : compact ? 1.15 : 1.25;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+
+    const fov = mobile ? 84 : compact ? 80 : this._baseCameraFov;
+    this.camera.fov = fov;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+
+    this._aimCamera.fov = fov;
+    this._aimCamera.aspect = w / h;
+    this._aimCamera.updateProjectionMatrix();
+
+    const distanceScale = mobile ? 1.28 : compact ? 1.14 : 1;
+    this._cameraOffset.set(
+      this._baseFollowOffset.x,
+      this._baseFollowOffset.y + (distanceScale - 1) * 0.25,
+      this._baseFollowOffset.z * distanceScale,
+    );
   }
 
   setCameraMode(mode) {
@@ -351,9 +382,33 @@ export class Renderer {
     this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
   }
 
+  /**
+   * Called from Game._updateRuntimePerformanceBudget to throttle GPU-heavy effects
+   * when frame-time EMA indicates the device is under load (e.g. screen recording).
+   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic + pixel ratio.
+   */
+  setFxBudgetScale(scale) {
+    this._fxBudgetScale = THREE.MathUtils.clamp(scale, 0.35, 1);
+    if (!this._bloomPass) return;
+    // Bloom: full strength at scale 1, 55 % at scale 0.35
+    this._bloomPass.strength = this._bloomBaseStrength * THREE.MathUtils.lerp(0.55, 1.0, (this._fxBudgetScale - 0.35) / 0.65);
+    // Chromatic aberration: disable below 0.72 to save the extra shader pass overhead
+    if (this._chromaticPass?.uniforms?.amount) {
+      const chromaticBase = 0.00022;
+      this._chromaticPass.uniforms.amount.value = this._fxBudgetScale >= 0.72
+        ? chromaticBase + this._chromaticPulse * 0.0018
+        : 0;
+    }
+    // Pixel ratio: pull back on high-DPI devices when struggling
+    const maxRatio = this._isMobileUserAgent ? 1.0 : THREE.MathUtils.lerp(1.0, 1.25, (this._fxBudgetScale - 0.35) / 0.65);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio));
+  }
+
   _updateChromaticPulse(dt) {
     this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
     if (!this._chromaticPass?.uniforms?.amount) return;
+    // Skip when the budget scale has disabled chromatic aberration
+    if ((this._fxBudgetScale ?? 1) < 0.72) return;
     this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
   }
 

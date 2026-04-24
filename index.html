@@ -189,6 +189,80 @@
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
+
+    @media (max-width: 1024px) {
+      #kill-feed {
+        right: 12px;
+        bottom: 16px;
+        width: min(320px, 56vw);
+      }
+
+      #kill-feed .kill-entry {
+        padding: 9px 12px;
+        font-size: 13px;
+        border-radius: 14px;
+      }
+
+      #click-prompt .title {
+        font-size: 42px;
+      }
+
+      #click-prompt .text {
+        font-size: 20px;
+      }
+
+      #click-prompt .sub {
+        font-size: 15px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      #crosshair {
+        width: 30px;
+        height: 30px;
+      }
+
+      #kill-feed {
+        right: 8px;
+        left: auto;
+        bottom: 10px;
+        width: min(300px, calc(100vw - 16px));
+      }
+
+      #kill-feed .kill-entry {
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+
+      #click-prompt {
+        width: min(94vw, 480px);
+        padding: 18px 14px;
+        border-radius: 22px;
+      }
+
+      #click-prompt .mouse-icon {
+        width: 34px;
+        height: 50px;
+      }
+
+      #click-prompt .title {
+        font-size: 30px;
+        letter-spacing: 0.9px;
+      }
+
+      #click-prompt .text {
+        font-size: 17px;
+      }
+
+      #click-prompt .sub {
+        font-size: 13px;
+      }
+
+      #replay-text {
+        font-size: 34px;
+        letter-spacing: 2px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -200,7 +274,7 @@
   <div id="intro-overlay">
     <div id="click-prompt">
       <div class="mouse-icon"></div>
-      <div class="title" data-role="title">Push enemies into the Cloud</div>
+      <div class="title" data-role="title">Push Enemies Into The Cloud</div>
       <div class="text" data-role="text">Click to shoot</div>
       <div class="sub" data-role="sub">Your first shot starts the round</div>
     </div>

@@ -198,10 +198,17 @@ export class Fairy extends Entity {
       const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
       glow.material.emissiveIntensity = (this.isInvulnerable
         ? 1.45
-        : (0.56 + this.chargeLevel * 0.46 + this._fireVisual * 0.56 + objectivePulse)) * 0.62;
+        : (0.46 + this.chargeLevel * 0.34 + this._fireVisual * 0.42 + objectivePulse * 0.56)) * 0.48;
+      if (typeof glow.material.opacity === 'number') {
+        glow.material.opacity = THREE.MathUtils.clamp(
+          this.isInvulnerable ? 0.52 : (0.24 + this.chargeLevel * 0.14 + this._fireVisual * 0.16 + objectivePulse * 0.06),
+          0.22,
+          0.52,
+        );
+      }
       const scale = this.isInvulnerable
-        ? 1.32
-        : (1.04 + this.chargeLevel * 0.2 + this._fireVisual * 0.14 + (this.isObjective ? 0.24 : 0));
+        ? 1.18
+        : (0.94 + this.chargeLevel * 0.16 + this._fireVisual * 0.12 + (this.isObjective ? 0.16 : 0));
       glow.scale.setScalar(scale);
     }
 

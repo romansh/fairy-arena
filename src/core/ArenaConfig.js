@@ -21,6 +21,8 @@ export const DEFAULT_ARENA_CONFIG = Object.freeze({
   roundingStartHeight: 24.5,
   wallTexture: 'glass-grid',
   ceilingTexture: 'ion-mesh',
+  ceilingNeonEnabled: true,
+  dividerNeonEnabled: true,
   glassTreeHeight: 15,
   trailLengthMeters: 10,
   roundCount: 10,
@@ -57,6 +59,17 @@ function cloneOffset(value) {
   };
 }
 
+function normalizeToggle(value, fallback = true) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true') return true;
+    if (normalized === 'false') return false;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value !== 0;
+  return fallback;
+}
+
 function pickLegacyGeometryFields(value = {}) {
   return {
     shape: value.shape,
@@ -65,6 +78,8 @@ function pickLegacyGeometryFields(value = {}) {
     height: value.height,
     wallTexture: value.wallTexture,
     ceilingTexture: value.ceilingTexture,
+    ceilingNeonEnabled: value.ceilingNeonEnabled,
+    dividerNeonEnabled: value.dividerNeonEnabled,
     glassTreeHeight: value.glassTreeHeight,
     trailLengthMeters: value.trailLengthMeters,
     roundCount: value.roundCount,
@@ -124,6 +139,8 @@ export function normalizeArenaConfig(value = {}) {
     roundingStartHeight,
     wallTexture: ARENA_TEXTURE_PRESETS.includes(value.wallTexture) ? value.wallTexture : DEFAULT_ARENA_CONFIG.wallTexture,
     ceilingTexture: ARENA_TEXTURE_PRESETS.includes(value.ceilingTexture) ? value.ceilingTexture : DEFAULT_ARENA_CONFIG.ceilingTexture,
+    ceilingNeonEnabled: normalizeToggle(value.ceilingNeonEnabled, DEFAULT_ARENA_CONFIG.ceilingNeonEnabled),
+    dividerNeonEnabled: normalizeToggle(value.dividerNeonEnabled, DEFAULT_ARENA_CONFIG.dividerNeonEnabled),
     glassTreeHeight,
     trailLengthMeters,
     roundCount,

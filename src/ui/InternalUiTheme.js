@@ -44,9 +44,9 @@ export function ensureInternalUiTheme() {
 
 .fa-ui-modal-overlay--pause {
   background:
-    radial-gradient(120% 96% at 16% 8%, rgba(123, 197, 236, 0.22), transparent 54%),
-    radial-gradient(90% 84% at 84% 96%, rgba(206, 88, 72, 0.26), transparent 48%),
-    linear-gradient(135deg, rgba(26, 20, 15, 0.54), rgba(13, 20, 30, 0.58));
+    radial-gradient(120% 96% at 18% 10%, rgba(143, 206, 236, 0.24), transparent 54%),
+    radial-gradient(92% 84% at 84% 94%, rgba(228, 120, 92, 0.24), transparent 50%),
+    linear-gradient(135deg, rgba(40, 32, 24, 0.54), rgba(18, 28, 42, 0.58), rgba(58, 24, 24, 0.48));
 }
 
 .fa-ui-modal-card {
@@ -61,16 +61,16 @@ export function ensureInternalUiTheme() {
 
 .fa-ui-modal-card--pause {
   min-width: min(88vw, 460px);
-  border-color: rgba(253, 224, 179, 0.5);
+  border-color: rgba(240, 221, 182, 0.34);
   background:
-    radial-gradient(140% 124% at 16% 6%, rgba(255, 230, 183, 0.14), transparent 52%),
-    radial-gradient(120% 104% at 88% 92%, rgba(216, 100, 92, 0.2), transparent 48%),
-    linear-gradient(145deg, rgba(66, 48, 31, 0.84), rgba(16, 28, 42, 0.82) 52%, rgba(79, 31, 30, 0.76));
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    radial-gradient(138% 120% at 16% 8%, rgba(255, 230, 183, 0.16), transparent 52%),
+    radial-gradient(118% 100% at 88% 92%, rgba(216, 100, 92, 0.18), transparent 48%),
+    linear-gradient(145deg, rgba(54, 40, 26, 0.74), rgba(16, 26, 38, 0.68), rgba(74, 28, 26, 0.58));
+  box-shadow: 0 26px 72px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .fa-ui-modal-card--pause .fa-ui-action {
-  border: 1px solid rgba(255, 238, 205, 0.18);
+  border: 1px solid rgba(255, 238, 205, 0.22);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 18px rgba(0, 0, 0, 0.22);
 }
 
@@ -251,6 +251,13 @@ export function ensureInternalUiTheme() {
   font: 700 13px/1 var(--fa-ui-font-body);
 }
 
+.fa-ui-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: #d9b36d;
+  cursor: pointer;
+}
+
 .fa-ui-panel-row {
   display: flex;
   align-items: center;
@@ -313,6 +320,33 @@ export function ensureInternalUiTheme() {
   text-shadow: 0 0 24px rgba(255, 205, 134, 0.42), 0 0 48px rgba(117, 190, 226, 0.24);
   opacity: 0;
   transition: opacity 120ms ease;
+}
+
+@media (max-width: 760px) {
+  .fa-ui-modal-card {
+    padding: 22px 18px;
+    border-radius: 18px;
+  }
+
+  .fa-ui-modal-card--pause {
+    min-width: min(95vw, 420px);
+  }
+
+  .fa-ui-modal-title {
+    letter-spacing: 1.6px;
+    margin-bottom: 12px;
+  }
+
+  .fa-ui-modal-subtitle {
+    margin-bottom: 14px;
+    font-size: 14px;
+  }
+
+  .fa-ui-action {
+    font-size: 14px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
 }
 `;
 

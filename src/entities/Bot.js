@@ -134,6 +134,7 @@ export class Bot extends Fairy {
     this._supportThreatGap = Infinity;
     this._supportCloudPosition = null;
     this._lastGameState = null;
+    this._contextAggression = 1;
     this._refreshAimProfile(true);
   }
 
@@ -198,9 +199,38 @@ export class Bot extends Fairy {
     this._aimTargetId = this.targetEntity?.id ?? null;
   }
 
+  _computeContextAggression(gameState = null) {
+    let aggression = 1;
+    if (this.personality?.name === 'aggressive') aggression += 0.14;
+    if (this.personality?.name === 'reckless') aggression += 0.2;
+    if (this.difficulty === 'hard') aggression += 0.12;
+    else if (this.difficulty === 'medium') aggression += 0.06;
+
+    const captures = gameState?.teamCloudCaptures;
+    if (captures && Number.isFinite(captures[0]) && Number.isFinite(captures[1])) {
+      const myTeam = inferTeamId(this) ?? this.teamId ?? 1;
+      const enemyTeam = myTeam === 0 ? 1 : 0;
+      const myCaptured = Math.max(0, Number(captures[myTeam] ?? 0));
+      const enemyCaptured = Math.max(0, Number(captures[enemyTeam] ?? 0));
+      if (myCaptured > enemyCaptured) aggression += 0.16;
+      if (myCaptured + 1 < enemyCaptured) aggression -= 0.08;
+    }
+
+    if (Number.isFinite(gameState?.roundTimeRemainingSec) && gameState.roundTimeRemainingSec <= 30) {
+      aggression += 0.08;
+    }
+
+    if (this.teamId === 1 && Number.isFinite(gameState?.playerKillStreak) && gameState.playerKillStreak >= 2) {
+      aggression += 0.1;
+    }
+
+    return THREE.MathUtils.clamp(aggression, 0.85, 1.45);
+  }
+
   _decide(gameState) {
     this._lastGameState = gameState ?? this._lastGameState;
     const { hazards, flowers, entities, cloud } = gameState;
+    this._contextAggression = this._computeContextAggression(gameState);
 
     if (cloud) {
       const nearestThreat = getNearestCloudThreat(this.position, cloud);
@@ -259,8 +289,13 @@ export class Bot extends Fairy {
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
         const selfCloudDistance = cloud ? dist(cloud.position, this.position) : 999;
         if (cloud && selfCloudDistance < this.personality.safeCloudDistance + 1.4 && cloudDistance < 7) continue;
-        const cloudPenalty = Math.max(0, 13 - cloudDistance) * 2.9 + Math.max(0, 11 - selfCloudDistance) * 1.8;
-        const pushScore = d * 0.45 + cloudDistance * (this.personality.name === 'aggressive' ? 0.72 : 0.95) + cloudPenalty;
+        const cloudPenalty = Math.max(0, 13 - cloudDistance) * 2.4 + Math.max(0, 11 - selfCloudDistance) * 1.35;
+        const targetHealth = Number.isFinite(e.health) ? e.health : 100;
+        const aggressionPush = THREE.MathUtils.lerp(1.0, 0.72, (this._contextAggression - 0.85) / 0.6);
+        const pushScore = d * 0.45
+          + cloudDistance * (this.personality.name === 'aggressive' ? 0.68 : 0.9) * aggressionPush
+          + cloudPenalty
+          + targetHealth * 0.02;
         if (pushScore < nearestScore) { nearestScore = pushScore; nearest = e; }
       }
       if (nearest) {
@@ -278,10 +313,11 @@ export class Bot extends Fairy {
   _pickOpportunisticTarget(entities, cloud) {
     let best = null;
     let bestScore = -Infinity;
+    const opportunisticRange = THREE.MathUtils.lerp(6.2, 8.2, (this._contextAggression - 0.85) / 0.6);
     for (const entity of entities) {
       if (!isEnemyTarget(this, entity)) continue;
       const enemyDistance = dist(this.position, entity.position);
-      if (enemyDistance > 6.5) continue;
+      if (enemyDistance > opportunisticRange) continue;
       const threat = getNearestCloudThreat(entity.position, cloud);
       if (!threat || threat.gap > 4.2) continue;
       const score = ((4.4 - threat.gap) * 10) / Math.max(1.2, enemyDistance);
@@ -535,13 +571,16 @@ export class Bot extends Fairy {
     }
     const cloud = gameState?.cloud ?? null;
     const { minY, maxY } = this._getVerticalBounds(gameState);
+    const aggressionMul = THREE.MathUtils.clamp(this._contextAggression ?? 1, 0.85, 1.45);
     
     // Position to push the target TOWARD the cloud
     if (cloud && cloud.isActive()) {
       // Get between target and away-from-cloud direction
       _desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
       if (_desiredAttackPoint.lengthSq() > 0.0001) {
-        const standoff = this.position.distanceTo(cloud.position) < 10 ? 10.5 : 8;
+        const standoff = this.position.distanceTo(cloud.position) < 10
+          ? THREE.MathUtils.lerp(10.5, 8.9, (aggressionMul - 0.85) / 0.6)
+          : THREE.MathUtils.lerp(8.0, 6.2, (aggressionMul - 0.85) / 0.6);
         _desiredAttackPoint.normalize().multiplyScalar(standoff).add(this.targetEntity.position);
       } else {
         _desiredAttackPoint.copy(this.targetEntity.position);
@@ -558,13 +597,13 @@ export class Bot extends Fairy {
 
     if (distance > 7.5) {
       toTarget.normalize();
-      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.95 * kbFactor) * dt);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.95 * kbFactor * aggressionMul) * dt);
     } else if (distance < 4.8) {
       toTarget.normalize().negate();
-      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.85 * kbFactor) * dt);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.85 * kbFactor * (0.96 + aggressionMul * 0.05)) * dt);
     } else {
       toTarget.normalize();
-      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.3 * kbFactor) * dt);
+      this.velocity.addScaledVector(toTarget, this._scaledThrust(0.3 * kbFactor * (0.92 + aggressionMul * 0.08)) * dt);
     }
 
     if (cloud && cloudGap < 8.5) {
@@ -581,7 +620,7 @@ export class Bot extends Fairy {
     // strafe sideways for orbiting
     const sx = -toTarget.z, sz = toTarget.x;
     const sl = Math.sqrt(sx * sx + sz * sz) || 1;
-    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * this._strafeSign;
+    const strafeMul = this._scaledThrust(0.85 * kbFactor * (0.95 + aggressionMul * 0.1)) * dt * this._strafeSign;
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
 
@@ -590,7 +629,7 @@ export class Bot extends Fairy {
       const cloudSpacing = cloudSpacingDir.length();
       if (cloudSpacing > 8.5) {
         cloudSpacingDir.normalize();
-        this.velocity.addScaledVector(cloudSpacingDir, this._scaledThrust(0.34) * dt);
+        this.velocity.addScaledVector(cloudSpacingDir, this._scaledThrust(0.34 * aggressionMul) * dt);
       }
     }
 
@@ -601,7 +640,7 @@ export class Bot extends Fairy {
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
 
-    this.momentum += 12.0 * dt;
+    this.momentum += 12.0 * dt * THREE.MathUtils.lerp(0.92, 1.24, (aggressionMul - 0.85) / 0.6);
     this._applyVerticalDistribution(dt, gameState, 1.05);
 
     this._doThrust(dt);
@@ -664,8 +703,12 @@ export class Bot extends Fairy {
 
     if (!isEnemyTarget(this, this.targetEntity)) return false;
     const distance = dist(this.position, this.targetEntity.position);
-    if (distance < 4.5 || distance > this._engageRange) return false;
-    if (performance.now() - this.lastFireTime < this._botFireCooldown) return false;
+    const aggressionMul = THREE.MathUtils.clamp(this._contextAggression ?? 1, 0.85, 1.45);
+    const maxRange = this._engageRange * THREE.MathUtils.clamp(1.0 + (aggressionMul - 1.0) * 0.8, 0.88, 1.35);
+    const minRange = THREE.MathUtils.lerp(4.6, 3.6, THREE.MathUtils.clamp((aggressionMul - 0.85) / 0.6, 0, 1));
+    if (distance < minRange || distance > maxRange) return false;
+    const fireCooldown = this._botFireCooldown / THREE.MathUtils.clamp(aggressionMul, 1, 1.35);
+    if (performance.now() - this.lastFireTime < fireCooldown) return false;
     return super.canFire();
   }
 
