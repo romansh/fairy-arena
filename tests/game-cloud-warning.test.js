@@ -7,6 +7,7 @@ function createGameWarningHarness() {
   const game = Object.create(Game.prototype);
   game._cloudBeepCooldown = 0;
   game.audio = { play: vi.fn() };
+  game.hud = { updateCloudDanger: vi.fn(), hideCloudDanger: vi.fn() };
   game.cloud = {
     isActive() { return true; },
     getDangerNodes() {
@@ -60,13 +61,26 @@ describe('Game cloud warning', () => {
     expect(game.audio.play).not.toHaveBeenCalled();
   });
 
-  it('does not warn from half the arena away when only the head is nearby-ish', () => {
+  it('shows a caution warning when the head enters long-range danger radius', () => {
     const game = createGameWarningHarness();
     game.player.position.set(7.5, 0, 0);
 
     game._updateCloudWarning(1 / 60);
 
-    expect(game.audio.play).not.toHaveBeenCalled();
+    expect(game.audio.play).toHaveBeenCalledTimes(1);
+    expect(game.hud.updateCloudDanger).toHaveBeenCalledWith('CAUTION', expect.any(Number), expect.any(Number));
+  });
+
+  it('flags critical danger when the cloud almost overlaps the player', () => {
+    const game = createGameWarningHarness();
+    game.player.position.set(3.2, 0, 0);
+
+    game._updateCloudWarning(1 / 60);
+
+    expect(game.audio.play).toHaveBeenCalledTimes(1);
+    const [, volume] = game.audio.play.mock.calls[0];
+    expect(volume).toBeGreaterThan(0.3);
+    expect(game.hud.updateCloudDanger).toHaveBeenCalledWith('CRITICAL', expect.any(Number), expect.any(Number));
   });
 
   it('plays the dedicated capture sound when the cloud catches the player', () => {
@@ -94,7 +108,7 @@ describe('Game cloud warning', () => {
   it('plays the cloud capture sound when a bot fairy is captured too', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
-    game.hud = { showCaptureAlert: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
     game.player = {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
@@ -109,8 +123,9 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.playAtDistance).toHaveBeenCalledWith('capture', 0.72, 5, 34);
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Enemy got caught by the cloud',
+      'Enemy got scooped. 2 enemies still flying.',
       `#${DEFAULT_TEAM_COLORS[1].toString(16).padStart(6, '0')}`,
+      'capture',
     );
     expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledWith(7);
   });
@@ -118,7 +133,7 @@ describe('Game cloud warning', () => {
   it('uses the teammate color and wording when the cloud catches an ally bot', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
-    game.hud = { showCaptureAlert: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
     game.player = {
       isDead: false,
       position: new THREE.Vector3(0, 0, 0),
@@ -132,9 +147,163 @@ describe('Game cloud warning', () => {
     game._registerCloudCapture(3);
 
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Pip was caught by the cloud',
+      'Pip got scooped. 2 allies still in.',
       `#${DEFAULT_TEAM_COLORS[0].toString(16).padStart(6, '0')}`,
+      'capture',
     );
+  });
+
+  it('resets the arena when an entire team ends up on the cloud', () => {
+    const game = Object.create(Game.prototype);
+    game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
+    game.player = {
+      isDead: false,
+      position: new THREE.Vector3(0, 0, 0),
+    };
+    game.bots = [{ id: 9, teamId: 1, name: 'Mote', position: new THREE.Vector3(1, 0, 0) }];
+    game.teamCloudCaptures = { 0: 0, 1: 2 };
+    game._getCurrentTeamSize = () => 3;
+    game._getInitialTeamSize = () => 3;
+    game._getRoundIndex = () => 0;
+    game._getCompletedRoundCount = () => 0;
+    game._getRoundNumber = () => 1;
+    game.scoring = { onBotCapturedByCloud: vi.fn() };
+    game._updateTeamObjectivesUI = vi.fn();
+    game._scheduleRoundReset = vi.fn();
+
+    game._registerCloudCapture(9);
+
+    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
+      'NO ENEMIES LEFT!',
+      "Round 2 - New fairy, new chaos! And everyone's speedier!",
+      expect.any(Number),
+      { rebuildBots: true, resetScore: false, resetTeamSize: false },
+      expect.any(Function),
+    );
+  });
+
+  it('records an attempt for the cleared round before advancing', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn(), playCoinAward: vi.fn() };
+    game._roundClearCounts = Array.from({ length: 10 }, () => 0);
+    game._getTeamColorHex = () => '#ffeeaa';
+    game._getRoundIndex = () => 2;
+    game._getCompletedRoundCount = () => 2;
+    game._getRoundNumber = () => 3;
+    game._persistRoundProgress = Game.prototype._persistRoundProgress;
+    game._recordRoundClear = Game.prototype._recordRoundClear;
+    game._getCurrentTeamSize = () => 5;
+    game._scheduleRoundReset = vi.fn();
+
+    game._handleFullTeamCapture(1);
+
+    expect(game._roundClearCounts[2]).toBe(1);
+    expect(game.hud.playCoinAward).toHaveBeenCalledWith(2, 10, false, expect.arrayContaining([0, 0, 1]));
+  });
+
+  it('records an attempt for the current round when the player team loses', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
+    game._roundClearCounts = Array.from({ length: 10 }, () => 0);
+    game._getTeamColorHex = () => '#ff88aa';
+    game._getRoundIndex = () => 4;
+    game._persistRoundProgress = Game.prototype._persistRoundProgress;
+    game._recordRoundClear = Game.prototype._recordRoundClear;
+    game._scheduleRoundReset = vi.fn();
+
+    game._handleFullTeamCapture(0);
+
+    expect(game._roundClearCounts[4]).toBe(1);
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Your team fully on the cloud. Try again from this round.',
+      '#ff88aa',
+      'round-loss',
+    );
+  });
+
+  it('clears all per-round attempt counters on restart progression reset', () => {
+    const game = Object.create(Game.prototype);
+    game._roundClearCounts = [1, 2, 3, 4, 5, 1, 0, 2, 0, 1];
+    game._currentTeamSize = 8;
+    game._getInitialTeamSize = () => 3;
+    game._persistRoundProgress = vi.fn();
+
+    game._resetRoundProgress();
+
+    expect(game._currentTeamSize).toBe(3);
+    expect(game._roundClearCounts).toEqual(Array.from({ length: 10 }, () => 0));
+    expect(game._persistRoundProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the captured bot visual color for the cloud alert when it differs from the default team palette', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showCaptureAlert: vi.fn() };
+    game._getTeamActiveCount = () => 2;
+    game._getTeamColorHex = Game.prototype._getTeamColorHex;
+
+    Game.prototype._showCloudCaptureAlert.call(game, {
+      teamId: 1,
+      name: 'Enemy Ace',
+      color: 0x8b5a2b,
+    });
+
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
+      'Enemy Ace got scooped. 2 enemies still flying.',
+      '#8b5a2b',
+      'capture',
+    );
+  });
+
+  it('shows red push trajectory when knockback projection intersects cloud danger', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showPushTrajectory: vi.fn(), hidePushTrajectory: vi.fn() };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(0, 3, 0),
+      velocity: new THREE.Vector3(12, 1.5, 0),
+      knockbackTimer: 1.1,
+      getCloudCaptureRadius: () => 0.5,
+    };
+    game.cloud = {
+      isActive: () => true,
+      getDangerNodes: () => [{ position: new THREE.Vector3(2.4, 3, 0), radius: 2.1 }],
+    };
+    game._distancePointToSegment = Game.prototype._distancePointToSegment;
+    game._isProjectedPathDangerous = Game.prototype._isProjectedPathDangerous;
+
+    game._updatePushTrajectoryPreview();
+
+    expect(game.hud.showPushTrajectory).toHaveBeenCalledTimes(1);
+    const [, , , options] = game.hud.showPushTrajectory.mock.calls[0];
+    expect(options).toEqual(expect.objectContaining({ danger: true }));
+  });
+
+  it('hides push trajectory when knockback has ended', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = { showPushTrajectory: vi.fn(), hidePushTrajectory: vi.fn() };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(0, 3, 0),
+      velocity: new THREE.Vector3(0.6, 0.2, 0),
+      knockbackTimer: 0,
+      getCloudCaptureRadius: () => 0.5,
+    };
+    game.cloud = {
+      isActive: () => true,
+      getDangerNodes: () => [{ position: new THREE.Vector3(4, 3, 0), radius: 2.1 }],
+    };
+
+    game._updatePushTrajectoryPreview();
+
+    expect(game.hud.showPushTrajectory).not.toHaveBeenCalled();
+    expect(game.hud.hidePushTrajectory).toHaveBeenCalledTimes(1);
   });
 
   it('does not warn for distant tail segments across the arena', () => {

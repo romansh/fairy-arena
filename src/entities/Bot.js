@@ -12,7 +12,50 @@ const _separationDir = new THREE.Vector3();
 const _desiredAttackPoint = new THREE.Vector3();
 const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
 const _botAimDirection = new THREE.Vector3();
+const _botTargetVelocity = new THREE.Vector3();
+const _botAimPoint = new THREE.Vector3();
 const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
+const BOT_PERSONALITY_PROFILES = Object.freeze([
+  { name: 'aggressive', weight: 0.3, accuracyTier: 'hard', safeCloudDistance: 4.8, fireCooldownMul: 0.9 },
+  { name: 'defensive', weight: 0.3, accuracyTier: 'medium', safeCloudDistance: 6.2, fireCooldownMul: 1.05 },
+  { name: 'reckless', weight: 0.2, accuracyTier: 'easy', safeCloudDistance: 4.2, fireCooldownMul: 0.82 },
+  { name: 'support', weight: 0.2, accuracyTier: 'medium', safeCloudDistance: 5.8, fireCooldownMul: 0.96 },
+]);
+
+function pickBotPersonality() {
+  const roll = Math.random();
+  let cumulative = 0;
+  for (const profile of BOT_PERSONALITY_PROFILES) {
+    cumulative += profile.weight;
+    if (roll <= cumulative) return profile;
+  }
+  return BOT_PERSONALITY_PROFILES[0];
+}
+
+function getCloudDangerNodes(cloud) {
+  if (!cloud) return [];
+  if (typeof cloud.getDangerNodes === 'function') return cloud.getDangerNodes();
+  const nodes = [];
+  if (cloud.position) {
+    nodes.push({ position: cloud.position, radius: cloud.radius ?? 1.8, isHead: true });
+  }
+  for (const node of cloud.tail ?? []) {
+    nodes.push({ position: node.segmentPosition ?? node.position, radius: node.radius ?? cloud.segmentRadius ?? 1.2, isHead: false });
+  }
+  return nodes.filter((node) => node.position);
+}
+
+function getNearestCloudThreat(position, cloud) {
+  let best = null;
+  for (const node of getCloudDangerNodes(cloud)) {
+    const radius = Math.max(0.5, node.radius ?? 1);
+    const gap = position.distanceTo(node.position) - radius;
+    if (!best || gap < best.gap) {
+      best = { gap, node };
+    }
+  }
+  return best;
+}
 
 function isAttackableTarget(bot, entity) {
   return !!entity
@@ -20,6 +63,29 @@ function isAttackableTarget(bot, entity) {
     && !entity.isDead
     && entity.type !== 'rocket'
     && entity.gameState === 'active';
+}
+
+function inferTeamId(entity) {
+  if (Number.isFinite(entity?.teamId)) return entity.teamId;
+  if (entity?.type === 'player') return 0;
+  return null;
+}
+
+function isEnemyTarget(bot, entity) {
+  if (!isAttackableTarget(bot, entity)) return false;
+  const botTeam = inferTeamId(bot);
+  const targetTeam = inferTeamId(entity);
+  if (botTeam == null || targetTeam == null) return true;
+  return botTeam !== targetTeam;
+}
+
+function isSupportableTarget(bot, entity) {
+  if (!isAttackableTarget(bot, entity)) return false;
+  if (entity.type !== 'bot' && entity.type !== 'player' && entity.type !== 'fairy') return false;
+  const botTeam = inferTeamId(bot);
+  const targetTeam = inferTeamId(entity);
+  if (botTeam == null || targetTeam == null) return false;
+  return botTeam === targetTeam;
 }
 
 const BOT_NAMES = [
@@ -45,6 +111,8 @@ export class Bot extends Fairy {
     this.type = 'bot';
     this.name = pickBotName();
     this.difficulty = difficulty;
+    this.personality = pickBotPersonality();
+    this.accuracyTier = this.personality.accuracyTier;
     this.aiState = 'roam';
     this.targetEntity = null;
     this.reactionTimer = 0;
@@ -52,11 +120,21 @@ export class Bot extends Fairy {
     this._roamTarget = new THREE.Vector3(randRange(-18, 18), randRange(2, 16), randRange(-18, 18));
     this._thrustCooldown = 0;
     this._mistakeChance = difficulty === 'easy' ? 0.2 : difficulty === 'medium' ? 0.11 : 0.06;
-    this._botFireCooldown = difficulty === 'hard' ? 2000 : difficulty === 'medium' ? 2800 : 3500;
+    this._botFireCooldown = (difficulty === 'hard' ? 2000 : difficulty === 'medium' ? 2800 : 3500) * this.personality.fireCooldownMul;
     this._engageRange = difficulty === 'hard' ? 13.5 : difficulty === 'medium' ? 12 : 10.5;
+    this._supportRange = this._engageRange + 1.4;
     this._speedMultiplier = 1;
     this._altitudeBias = ALTITUDE_LANES[this.id % ALTITUDE_LANES.length] + randRange(-0.45, 0.45);
     this._preferredAltitude = THREE.MathUtils.clamp(8.4 + this._altitudeBias, 2.4, 16.4);
+    this._aimError = new THREE.Vector3();
+    this._aimProfileTimer = 0;
+    this._aimTargetId = null;
+    this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
+    this._supportThreatGap = Infinity;
+    this._supportCloudPosition = null;
+    this._lastGameState = null;
+    this._refreshAimProfile(true);
   }
 
   setSpeedMultiplier(multiplier = 1) {
@@ -77,8 +155,10 @@ export class Bot extends Fairy {
 
   updateAI(dt, gameState) {
     if (this.isDead || this.gameState !== 'active') return;
+    this._lastGameState = gameState ?? null;
     this.reactionTimer -= dt * 1000;
     this._thrustCooldown -= dt * 1000;
+    this._aimProfileTimer -= dt * 1000;
 
     const now = performance.now();
     if (now < this.nextDecisionTime) {
@@ -97,17 +177,36 @@ export class Bot extends Fairy {
     this.targetEntity = null;
     this.nextDecisionTime = 0;
     this._thrustCooldown = 0;
+    this._supportThreatGap = Infinity;
+    this._supportCloudPosition = null;
     this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
     this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
+    this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
+    this._refreshAimProfile(true);
+  }
+
+  _refreshAimProfile(force = false) {
+    if (!force && this._aimProfileTimer > 0) return;
+    const spread = this.accuracyTier === 'easy' ? 2 : this.accuracyTier === 'medium' ? 1 : 0.3;
+    this._aimError.set(
+      randRange(-spread, spread),
+      randRange(-spread * 0.45, spread * 0.45),
+      randRange(-spread, spread),
+    );
+    this._aimProfileTimer = this.reactionTime * (0.85 + Math.random() * 0.35);
+    this._strafeSign = Math.random() < 0.5 ? -1 : 1;
+    this._aimTargetId = this.targetEntity?.id ?? null;
   }
 
   _decide(gameState) {
+    this._lastGameState = gameState ?? this._lastGameState;
     const { hazards, flowers, entities, cloud } = gameState;
 
     if (cloud) {
-      const cloudDist = dist(this.position, cloud.position);
-      const panicRadius = 5.8 + cloud.tail.length * 0.28;
-      if (cloudDist < panicRadius) {
+      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const panicRadius = this.personality.safeCloudDistance + (cloud.tail?.length ?? 0) * 0.35;
+      if (nearestThreat && nearestThreat.gap < panicRadius) {
+        this.targetEntity = null;
         this.aiState = 'evade';
         return;
       }
@@ -117,6 +216,32 @@ export class Bot extends Fairy {
     if (hazards && this._isInHazard(hazards)) {
       this.aiState = 'evade';
       return;
+    }
+
+    if (cloud && entities && this.health > 35) {
+      const opportunisticTarget = this._pickOpportunisticTarget(entities, cloud);
+      if (opportunisticTarget) {
+        this.targetEntity = opportunisticTarget;
+        this.aiState = 'attack';
+        this._refreshAimProfile(this._aimTargetId !== (opportunisticTarget.id ?? null));
+        return;
+      }
+
+      const assistTarget = this._pickAssistTarget(entities, cloud);
+      if (assistTarget) {
+        this.targetEntity = assistTarget;
+        this.aiState = 'attack';
+        this._refreshAimProfile(this._aimTargetId !== (assistTarget.id ?? null));
+        return;
+      }
+
+      const supportTarget = this._pickSupportTarget(entities, cloud);
+      if (supportTarget) {
+        this.targetEntity = supportTarget;
+        this.aiState = 'support';
+        this._refreshAimProfile(this._aimTargetId !== (supportTarget.id ?? null));
+        return;
+      }
     }
 
     // Priority 2: Low health → heal
@@ -129,21 +254,105 @@ export class Bot extends Fairy {
     if (entities && this.health > 30) {
       let nearest = null, nearestScore = Infinity;
       for (const e of entities) {
-        if (!isAttackableTarget(this, e)) continue;
+        if (!isEnemyTarget(this, e)) continue;
         const d = dist(this.position, e.position);
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
-        const pushScore = d * 0.45 + cloudDistance * 0.95;
+        const selfCloudDistance = cloud ? dist(cloud.position, this.position) : 999;
+        if (cloud && selfCloudDistance < this.personality.safeCloudDistance + 1.4 && cloudDistance < 7) continue;
+        const cloudPenalty = Math.max(0, 13 - cloudDistance) * 2.9 + Math.max(0, 11 - selfCloudDistance) * 1.8;
+        const pushScore = d * 0.45 + cloudDistance * (this.personality.name === 'aggressive' ? 0.72 : 0.95) + cloudPenalty;
         if (pushScore < nearestScore) { nearestScore = pushScore; nearest = e; }
       }
       if (nearest) {
         this.targetEntity = nearest;
         this.aiState = 'attack';
+        this._refreshAimProfile(this._aimTargetId !== (nearest.id ?? null));
         return;
       }
     }
 
     // Default: roam
     this.aiState = 'roam';
+  }
+
+  _pickOpportunisticTarget(entities, cloud) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const entity of entities) {
+      if (!isEnemyTarget(this, entity)) continue;
+      const enemyDistance = dist(this.position, entity.position);
+      if (enemyDistance > 6.5) continue;
+      const threat = getNearestCloudThreat(entity.position, cloud);
+      if (!threat || threat.gap > 4.2) continue;
+      const score = ((4.4 - threat.gap) * 10) / Math.max(1.2, enemyDistance);
+      if (score > bestScore) {
+        bestScore = score;
+        best = entity;
+      }
+    }
+    return best;
+  }
+
+  _pickAssistTarget(entities, cloud) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (const entity of entities) {
+      if (!isSupportableTarget(this, entity)) continue;
+      const allyTarget = entity.targetEntity;
+      if (!isEnemyTarget(this, allyTarget)) continue;
+      const threat = getNearestCloudThreat(allyTarget.position, cloud);
+      if (!threat || threat.gap > 5) continue;
+      const spacing = dist(this.position, entity.position);
+      if (spacing < 2.5 || spacing > 8.5) continue;
+      const score = (5 - threat.gap) * 3 - spacing * 0.3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = allyTarget;
+      }
+    }
+    return best;
+  }
+
+  _pickSupportTarget(entities, cloud) {
+    if (!entities || !cloud) return null;
+    const dangerThreshold = this.difficulty === 'hard' ? 4.7 : this.difficulty === 'medium' ? 4.2 : 3.7;
+    let best = null;
+    let bestScore = Infinity;
+
+    for (const entity of entities) {
+      if (!isSupportableTarget(this, entity)) continue;
+      const health = Number.isFinite(entity.health) ? entity.health : 100;
+      if (health <= 35) continue;
+
+      const threat = getNearestCloudThreat(entity.position, cloud);
+      if (!threat || threat.gap > dangerThreshold) continue;
+
+      const allyDistance = dist(this.position, entity.position);
+      const urgency = Math.max(0, dangerThreshold - threat.gap);
+      const score = allyDistance * 0.56 - urgency * 4.8 + (100 - health) * 0.04;
+      if (score < bestScore) {
+        bestScore = score;
+        best = entity;
+      }
+    }
+
+    return best;
+  }
+
+  _getVerticalBounds(gameState = null) {
+    const arenaHeight = Number.isFinite(gameState?.arenaBounds?.height) ? gameState.arenaBounds.height : 18;
+    const minY = 1.9;
+    const maxY = Math.max(minY + 2.8, arenaHeight - 1.2);
+    return { minY, maxY };
+  }
+
+  _applyVerticalDistribution(dt, gameState, gain = 1) {
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    const mid = (minY + maxY) * 0.5;
+    const span = Math.max(2.4, maxY - minY);
+    const normalized = THREE.MathUtils.clamp((this.position.y - mid) / span, -1, 1);
+    const drift = Math.sin(performance.now() * 0.0014 + this.id * 0.87) * 0.55 * this._verticalDirection;
+    this.velocity.y += (-normalized * 0.9 + drift) * this._scaledThrust(0.24) * dt * gain;
   }
 
   _executeCurrentState(dt, gameState) {
@@ -153,8 +362,9 @@ export class Bot extends Fairy {
     switch (this.aiState) {
       case 'evade': this._doEvade(dt, gameState); break;
       case 'heal': this._doHeal(dt, gameState); break;
+      case 'support': this._doSupport(dt, gameState); break;
       case 'attack': this._doAttack(dt, gameState); break;
-      default: this._doRoam(dt); break;
+      default: this._doRoam(dt, gameState); break;
     }
 
     this._applySeparation(dt, gameState?.entities);
@@ -193,28 +403,50 @@ export class Bot extends Fairy {
 
   _doEvade(dt, gameState) {
     const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
     if (cloud) {
-      _tmpDir.subVectors(this.position, cloud.position);
+      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const threatPosition = nearestThreat?.node?.position ?? cloud.position;
+      _tmpDir.subVectors(this.position, threatPosition);
+      if (_tmpDir.lengthSq() < 0.0001) {
+        _tmpDir.set(this.position.x || 1, 0, this.position.z || 0.5);
+      }
       const panicDist = Math.max(0.5, _tmpDir.length());
-      // Full 3D evasion — flee in all axes
       _tmpDir.normalize();
-      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.8 + Math.max(0, 1.2 - panicDist * 0.14)) * dt);
 
-      // add lateral + vertical panic drift so bots scatter in all directions
+      const edgeRadius = 19.2;
+      const escapeAltitude = threatPosition.y >= this.position.y
+        ? THREE.MathUtils.clamp(minY + 0.55 + Math.sin(this.id) * 0.45, minY, Math.min(maxY, minY + 1.7))
+        : THREE.MathUtils.clamp(this._preferredAltitude - 1.8, minY + 0.2, maxY - 0.8);
+      const escapeTarget = _desiredAttackPoint.set(
+        _tmpDir.x * edgeRadius,
+        escapeAltitude,
+        _tmpDir.z * edgeRadius,
+      );
+      const escapeDir = _separationDir.subVectors(escapeTarget, this.position);
+      if (escapeDir.lengthSq() > 0.0001) {
+        escapeDir.normalize();
+      }
+
+      const panicBoost = 1.05 + Math.max(0, 1.7 - panicDist * 0.16);
+      this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.9 * panicBoost) * dt);
+      this.velocity.addScaledVector(escapeDir, this._scaledThrust(1.15 * panicBoost) * dt);
+
       const sideX = -_tmpDir.z;
       const sideZ = _tmpDir.x;
       const sideLen = Math.hypot(sideX, sideZ) || 1;
       const phaseH = Math.sin(performance.now() * 0.0016 + this.id) > 0 ? 1 : -1;
-      const phaseV = Math.cos(performance.now() * 0.0021 + this.id * 1.3) > 0 ? 1 : -1;
-      const sideMul = this._scaledThrust(0.6) * dt * phaseH;
+      const sideMul = this._scaledThrust(0.72) * dt * phaseH;
       this.velocity.x += (sideX / sideLen) * sideMul;
       this.velocity.z += (sideZ / sideLen) * sideMul;
-      // vertical scatter — prevents bots clumping at same altitude
-      this.velocity.y += this._scaledThrust(0.45) * dt * phaseV;
+
+      const verticalBias = threatPosition.y >= this.position.y ? -1.2 : 0.55;
+      this.velocity.y += this._scaledThrust(0.52) * dt * verticalBias;
     } else {
       _tmpDir.set(-this.position.x, 5, -this.position.z).normalize();
       this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.5) * dt);
     }
+    this._applyVerticalDistribution(dt, gameState, 1.2);
     this._doThrust(dt);
   }
 
@@ -234,20 +466,83 @@ export class Bot extends Fairy {
     this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.4) * dt);
   }
 
+  _doSupport(dt, gameState) {
+    const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    if (!cloud || !isSupportableTarget(this, this.targetEntity)) {
+      this.targetEntity = null;
+      this._supportThreatGap = Infinity;
+      this._supportCloudPosition = null;
+      this.aiState = 'roam';
+      return;
+    }
+
+    const targetThreat = getNearestCloudThreat(this.targetEntity.position, cloud);
+    if (!targetThreat || targetThreat.gap > 5.4) {
+      this.targetEntity = null;
+      this._supportThreatGap = Infinity;
+      this._supportCloudPosition = null;
+      this.aiState = 'roam';
+      return;
+    }
+
+    const selfThreat = getNearestCloudThreat(this.position, cloud);
+    if (selfThreat && selfThreat.gap < 2.3) {
+      this.aiState = 'evade';
+      return;
+    }
+
+    this._supportThreatGap = targetThreat.gap;
+    this._supportCloudPosition = targetThreat.node?.position ?? cloud.position;
+
+    _tmpDir.subVectors(this.targetEntity.position, this._supportCloudPosition);
+    if (_tmpDir.lengthSq() < 0.0001) {
+      _tmpDir.set(Math.sin(this.id * 0.7), 0, Math.cos(this.id * 0.9));
+    }
+    _tmpDir.normalize();
+
+    const supportDistance = this.difficulty === 'hard' ? 4.0 : this.difficulty === 'medium' ? 4.5 : 5.1;
+    const supportPoint = _desiredAttackPoint.copy(this.targetEntity.position).addScaledVector(_tmpDir, -supportDistance);
+    const toSupportPoint = _separationDir.subVectors(supportPoint, this.position);
+    const supportGap = toSupportPoint.length();
+    if (supportGap > 0.001) {
+      toSupportPoint.normalize();
+      this.velocity.addScaledVector(toSupportPoint, this._scaledThrust(supportGap > 2 ? 0.94 : 0.28) * dt);
+    }
+
+    const desiredAltitude = THREE.MathUtils.clamp(
+      this.targetEntity.position.y + 0.35 + Math.sin(performance.now() * 0.002 + this.id) * 0.65,
+      minY,
+      maxY,
+    );
+    const altitudeError = desiredAltitude - this.position.y;
+    this.velocity.y += THREE.MathUtils.clamp(
+      altitudeError * dt * 3.6,
+      -this._scaledThrust(0.45) * dt,
+      this._scaledThrust(0.58) * dt,
+    );
+
+    this.momentum += 10.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 0.95);
+    this._doThrust(dt);
+  }
+
   _doAttack(dt, gameState) {
-    if (!isAttackableTarget(this, this.targetEntity)) {
+    if (!isEnemyTarget(this, this.targetEntity)) {
       this.targetEntity = null;
       this.aiState = 'roam';
       return;
     }
     const cloud = gameState?.cloud ?? null;
+    const { minY, maxY } = this._getVerticalBounds(gameState);
     
     // Position to push the target TOWARD the cloud
     if (cloud && cloud.isActive()) {
       // Get between target and away-from-cloud direction
       _desiredAttackPoint.subVectors(this.targetEntity.position, cloud.position);
       if (_desiredAttackPoint.lengthSq() > 0.0001) {
-        _desiredAttackPoint.normalize().multiplyScalar(8).add(this.targetEntity.position);
+        const standoff = this.position.distanceTo(cloud.position) < 10 ? 10.5 : 8;
+        _desiredAttackPoint.normalize().multiplyScalar(standoff).add(this.targetEntity.position);
       } else {
         _desiredAttackPoint.copy(this.targetEntity.position);
       }
@@ -257,6 +552,7 @@ export class Bot extends Fairy {
 
     const toTarget = _tmpDir.subVectors(_desiredAttackPoint, this.position);
     const distance = toTarget.length();
+    const cloudGap = cloud ? this.position.distanceTo(cloud.position) : Infinity;
     
     let kbFactor = this.knockbackTimer > 0 ? 0.1 : 1.0;
 
@@ -271,35 +567,65 @@ export class Bot extends Fairy {
       this.velocity.addScaledVector(toTarget, this._scaledThrust(0.3 * kbFactor) * dt);
     }
 
+    if (cloud && cloudGap < 8.5) {
+      const fleeDir = _botAimDirection.subVectors(this.position, cloud.position);
+      if (fleeDir.lengthSq() > 0.0001) {
+        fleeDir.normalize();
+        this.velocity.addScaledVector(fleeDir, this._scaledThrust((8.5 - cloudGap) * 0.18) * dt);
+      }
+      if (cloud.position.y >= this.position.y) {
+        this.velocity.y -= this._scaledThrust(0.28) * dt;
+      }
+    }
+
     // strafe sideways for orbiting
     const sx = -toTarget.z, sz = toTarget.x;
     const sl = Math.sqrt(sx * sx + sz * sz) || 1;
-    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * (Math.sin(performance.now() * 0.0012 + this.id * 1.7) > 0 ? 1 : -1);
+    const strafeMul = this._scaledThrust(0.85 * kbFactor) * dt * this._strafeSign;
     this.velocity.x += (sx / sl) * strafeMul;
     this.velocity.z += (sz / sl) * strafeMul;
+
+    if (cloud) {
+      const cloudSpacingDir = _botTargetVelocity.subVectors(cloud.position, this.position).setY(0);
+      const cloudSpacing = cloudSpacingDir.length();
+      if (cloudSpacing > 8.5) {
+        cloudSpacingDir.normalize();
+        this.velocity.addScaledVector(cloudSpacingDir, this._scaledThrust(0.34) * dt);
+      }
+    }
 
     // Wide altitude variation - bots should fight at many different heights
     const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 2.8;
     const baseAlt = this.targetEntity.position.y * 0.42 + this._preferredAltitude * 0.58 + verticalWave;
-    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, 2, 16.8);
+    const desiredAltitude = THREE.MathUtils.clamp(baseAlt, minY, maxY);
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
 
     this.momentum += 12.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 1.05);
 
     this._doThrust(dt);
   }
 
-  _doRoam(dt) {
+  _doRoam(dt, gameState = null) {
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    const arenaRadius = Number.isFinite(gameState?.arenaBounds?.radius) ? gameState.arenaBounds.radius : 20;
+    const roamRadius = Math.max(8, arenaRadius - 1.8);
     const toTarget = _tmpDir.subVectors(this._roamTarget, this.position);
     if (toTarget.length() < 3) {
-      // Spread roam targets across the entire arena volume
-      this._roamTarget.set(randRange(-20, 20), THREE.MathUtils.clamp(this._preferredAltitude + randRange(-2.8, 2.8), 2, 16.8), randRange(-20, 20));
-      // Clamp to arena radius
+      const laneCount = 6;
+      const laneHeight = (maxY - minY) / laneCount;
+      const laneCenter = minY + (((this.id + Math.round(performance.now() * 0.001)) % laneCount) + 0.5) * laneHeight;
+      this._verticalDirection *= -1;
+      this._roamTarget.set(
+        randRange(-roamRadius, roamRadius),
+        THREE.MathUtils.clamp(laneCenter + randRange(-laneHeight * 0.75, laneHeight * 0.75), minY, maxY),
+        randRange(-roamRadius, roamRadius),
+      );
       const r = Math.hypot(this._roamTarget.x, this._roamTarget.z);
-      if (r > 20) {
-        this._roamTarget.x *= 20 / r;
-        this._roamTarget.z *= 20 / r;
+      if (r > roamRadius) {
+        this._roamTarget.x *= roamRadius / r;
+        this._roamTarget.z *= roamRadius / r;
       }
       return;
     }
@@ -311,6 +637,7 @@ export class Bot extends Fairy {
     const roamAltitudeError = roamAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(roamAltitudeError * dt * 3.5, -this._scaledThrust(0.55) * dt, this._scaledThrust(0.7) * dt);
     this.momentum += 8.0 * dt;
+    this._applyVerticalDistribution(dt, gameState, 0.9);
     
     this._doThrust(dt);
   }
@@ -325,7 +652,17 @@ export class Bot extends Fairy {
   }
 
   canFire() {
-    if (!isAttackableTarget(this, this.targetEntity)) return false;
+    if (this.aiState === 'support') {
+      if (!isSupportableTarget(this, this.targetEntity)) return false;
+      if (this._supportThreatGap > 5.6) return false;
+      if ((this.targetEntity.health ?? 100) <= 35) return false;
+      const supportDistance = dist(this.position, this.targetEntity.position);
+      if (supportDistance < 3.6 || supportDistance > this._supportRange) return false;
+      if (performance.now() - this.lastFireTime < this._botFireCooldown * 0.82) return false;
+      return super.canFire();
+    }
+
+    if (!isEnemyTarget(this, this.targetEntity)) return false;
     const distance = dist(this.position, this.targetEntity.position);
     if (distance < 4.5 || distance > this._engageRange) return false;
     if (performance.now() - this.lastFireTime < this._botFireCooldown) return false;
@@ -340,17 +677,35 @@ export class Bot extends Fairy {
     return false;
   }
 
+  getAimPosition() {
+    if (!isAttackableTarget(this, this.targetEntity)) {
+      return _botAimPoint.copy(this.position).add(_defaultAimDirection);
+    }
+    if (this._aimProfileTimer <= 0 || this._aimTargetId !== (this.targetEntity.id ?? null)) {
+      this._refreshAimProfile(true);
+    }
+
+    _botAimPoint.copy(this.targetEntity.position);
+    if (this.targetEntity.velocity) {
+      const leadTime = this.aiState === 'support' ? 0.12 : 0.2;
+      _botTargetVelocity.copy(this.targetEntity.velocity);
+      _botAimPoint.addScaledVector(_botTargetVelocity, leadTime);
+    }
+
+    _botAimPoint.add(this._aimError);
+    if (this._lastGameState && Math.random() < 0.1) {
+      _botAimPoint.x += randRange(-2.4, 2.4);
+      _botAimPoint.y += randRange(-1.2, 1.2);
+      _botAimPoint.z += randRange(-2.4, 2.4);
+    }
+    return _botAimPoint;
+  }
+
   getAimDirection(targets) {
     if (!isAttackableTarget(this, this.targetEntity)) {
       return _defaultAimDirection;
     }
-    const dir = _botAimDirection.subVectors(this.targetEntity.position, this.position).normalize();
-
-    // add inaccuracy based on difficulty
-    const inaccuracy = this.difficulty === 'easy' ? 0.52 : this.difficulty === 'medium' ? 0.32 : 0.18;
-    dir.x += (Math.random() - 0.5) * inaccuracy;
-    dir.y += (Math.random() - 0.5) * inaccuracy;
-    dir.z += (Math.random() - 0.5) * inaccuracy;
+    const dir = _botAimDirection.subVectors(this.getAimPosition(), this.position).normalize();
     return dir.normalize();
   }
 }

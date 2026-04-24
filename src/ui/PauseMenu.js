@@ -1,3 +1,5 @@
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
+
 export class PauseMenu {
   constructor() {
     this._paused = false;
@@ -5,30 +7,22 @@ export class PauseMenu {
     this._onResume = null;
     this._onRestart = null;
     this._onExit = null;
-    this._onResetRecord = null;
-    this._onResetCurrentRound = null;
     this._build();
   }
 
   _build() {
+    ensureInternalUiTheme();
     const overlay = document.createElement('div');
-    overlay.style.cssText = [
-      'position:fixed', 'inset:0', 'display:none',
-      'align-items:center', 'justify-content:center',
-      'z-index:9000', 'background:rgba(6,8,16,0.55)',
-      'font-family:system-ui,sans-serif', 'text-align:center',
-      'backdrop-filter:blur(4px)',
-    ].join(';');
+    overlay.className = 'fa-ui-modal-overlay fa-ui-modal-overlay--pause';
+    overlay.style.display = 'none';
 
     overlay.innerHTML = [
-      '<div style="padding:32px 48px;border:1px solid rgba(255,255,255,0.15);border-radius:20px;background:rgba(8,12,20,0.82);box-shadow:0 18px 60px rgba(0,0,0,0.4)">',
-      '<div style="color:#f4fbff;font-size:42px;font-weight:900;letter-spacing:3px;margin-bottom:28px">PAUSED</div>',
-      '<div id="pause-round-label" style="margin:-10px 0 18px;color:#9fdfff;font-size:15px;font-weight:800;letter-spacing:1.3px">ROUND 1</div>',
-      '<button id="pause-resume" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#44aaff,#6644ff);color:#fff;cursor:pointer;transition:transform 0.1s">RESUME</button>',
-      '<button id="pause-restart" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#ff6644,#ff4488);color:#fff;cursor:pointer;transition:transform 0.1s">RESTART</button>',
-      '<button id="pause-reset-round" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:16px;font-weight:800;border:none;border-radius:10px;background:linear-gradient(135deg,#ffb347,#ff7a59);color:#fff;cursor:pointer;transition:transform 0.1s">RESET CURRENT ROUND</button>',
-      '<button id="pause-exit" style="display:block;width:220px;margin:0 auto 14px;padding:12px 0;font-size:18px;font-weight:700;border:none;border-radius:10px;background:linear-gradient(135deg,#3bd6b0,#1578c9);color:#fff;cursor:pointer;transition:transform 0.1s">FREE-FLY SPECTATOR</button>',
-      '<button id="pause-reset-record" style="display:block;width:220px;margin:0 auto;padding:12px 0;font-size:16px;font-weight:800;border:none;border-radius:10px;background:linear-gradient(135deg,#4d5f6f,#21303d);color:#fff;cursor:pointer;transition:transform 0.1s">RESET RECORD</button>',
+      '<div class="fa-ui-modal-card fa-ui-modal-card--pause">',
+      '<div class="fa-ui-modal-title">PAUSED</div>',
+      '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
+      '<button id="pause-resume" class="fa-ui-action fa-ui-action--pause-resume">RESUME</button>',
+      '<button id="pause-restart" class="fa-ui-action fa-ui-action--pause-restart">RESTART</button>',
+      '<button id="pause-exit" class="fa-ui-action fa-ui-action--pause-spectator">FREE-FLY SPECTATOR</button>',
       '</div>',
     ].join('');
 
@@ -44,19 +38,10 @@ export class PauseMenu {
       if (this._onRestart) this._onRestart();
       this.resume();
     });
-    overlay.querySelector('#pause-reset-round').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._onResetCurrentRound) this._onResetCurrentRound();
-      this.resume();
-    });
     overlay.querySelector('#pause-exit').addEventListener('click', (e) => {
       e.stopPropagation();
       if (this._onExit) this._onExit();
       this.close({ invokeResume: false });
-    });
-    overlay.querySelector('#pause-reset-record').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._onResetRecord) this._onResetRecord();
     });
   }
 
@@ -69,22 +54,20 @@ export class PauseMenu {
     if (invokeResume && this._onResume) this._onResume();
   }
 
-  toggle(onResume, onRestart, onExit, onResetRecord, options = {}) {
+  toggle(onResume, onRestart, onExit, options = {}) {
     if (this._paused) {
       this.close({ invokeResume: true });
     } else {
-      this.pause(onResume, onRestart, onExit, onResetRecord, options);
+      this.pause(onResume, onRestart, onExit, options);
     }
   }
 
-  pause(onResume, onRestart, onExit, onResetRecord, options = {}) {
+  pause(onResume, onRestart, onExit, options = {}) {
     if (this._paused) return;
     this._paused = true;
     this._onResume = onResume;
     this._onRestart = onRestart;
     this._onExit = onExit;
-    this._onResetRecord = onResetRecord;
-    this._onResetCurrentRound = options.onResetCurrentRound ?? null;
     const roundLabel = this._overlay?.querySelector?.('#pause-round-label');
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
     this._overlay.style.display = 'flex';

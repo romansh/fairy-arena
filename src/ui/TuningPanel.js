@@ -1,4 +1,5 @@
 import { normalizeRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize } from '../core/RuntimeTuning.js';
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
 export class TuningPanel {
   constructor(initialTuning, onChange, onClose = null) {
@@ -9,23 +10,11 @@ export class TuningPanel {
     this._pendingSavePromise = null;
     this._isOpen = false;
 
+    ensureInternalUiTheme();
     this._root = document.createElement('div');
-    this._root.style.cssText = [
-      'position:fixed',
-      'top:20px',
-      'right:20px',
-      'width:min(360px,calc(100vw - 32px))',
-      'padding:16px 16px 14px',
-      'border:1px solid rgba(180,220,255,0.24)',
-      'border-radius:16px',
-      'background:rgba(8,14,24,0.94)',
-      'box-shadow:0 18px 50px rgba(0,0,0,0.42)',
-      'color:#e6f3ff',
-      'font:13px/1.45 system-ui,sans-serif',
-      'z-index:10020',
-      'pointer-events:auto',
-      'display:none',
-    ].join(';');
+    this._root.className = 'fa-ui-floating-panel fa-ui-floating-panel--right';
+    this._root.style.width = 'min(360px,calc(100vw - 32px))';
+    this._root.style.display = 'none';
     document.body.appendChild(this._root);
 
     this._render();
@@ -42,25 +31,26 @@ export class TuningPanel {
 
   _render() {
     this._root.innerHTML = [
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px">',
+      '<div class="fa-ui-panel-head">',
       '<div>',
-      '<div style="font-size:16px;font-weight:800;letter-spacing:0.3px">Arena Tuning</div>',
-      '<div style="margin-top:2px;color:#9db1c5;font-size:12px">F9 toggles this panel. Changes apply instantly.</div>',
+      '<div class="fa-ui-panel-title">Arena Tuning</div>',
+      '<div class="fa-ui-panel-note">F9 toggles this panel. Changes apply instantly.</div>',
       '</div>',
-      '<button data-action="close" style="border:0;border-radius:10px;background:#173047;color:#d9eeff;padding:8px 10px;cursor:pointer">Close</button>',
+      '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._controlMarkup('cloudAggression', 'Cloud Aggression', '0.20', '0.95', '0.01'),
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '0.8', '4.4', '0.1'),
       this._controlMarkup('cloudSpeed', 'Cloud Speed', '0.6', '3.2', '0.1'),
       this._controlMarkup('fanLift', 'Fan Lift Force', '0.4', '8.0', '0.1'),
+      this._controlMarkup('shotPower', 'Shot Power', '1', '20', '1'),
       this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
       this._controlMarkup('botFlightSpeed', 'Bot Flight Speed', '0.6', '2.2', '0.05'),
-      this._controlMarkup('pointBlankPushRadii', 'Point-Blank Push (fairy radii)', '12', '100', '1'),
+      this._controlMarkup('pointBlankPushRadii', 'Push Radius (fairy radii)', '0', '50', '1'),
       this._controlMarkup('initialTeamSize', 'Initial Team Size (restart)', '1', '10', '1'),
       this._controlMarkup('capturedBotsForRespawn', 'Respawn Wave Trigger', '1', '10', '1'),
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px">',
-      '<div data-role="status" style="color:#8ac6a2;font-size:12px">Ready</div>',
-      '<div style="color:#7e97b0;font-size:12px">Saved to public/game-tuning.json in dev mode</div>',
+      '<div class="fa-ui-panel-row">',
+      '<div data-role="status" class="fa-ui-status">Ready</div>',
+      '<div class="fa-ui-footnote">Saved to public/game-tuning.json in dev mode</div>',
       '</div>',
     ].join('');
 
@@ -70,6 +60,7 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-key="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-key="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-key="fanLift"]'),
+      shotPower: this._root.querySelector('[data-key="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-key="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-key="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-key="pointBlankPushRadii"]'),
@@ -81,6 +72,7 @@ export class TuningPanel {
       cloudCaptureDiameter: this._root.querySelector('[data-out="cloudCaptureDiameter"]'),
       cloudSpeed: this._root.querySelector('[data-out="cloudSpeed"]'),
       fanLift: this._root.querySelector('[data-out="fanLift"]'),
+      shotPower: this._root.querySelector('[data-out="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-out="playerFlightSpeed"]'),
       botFlightSpeed: this._root.querySelector('[data-out="botFlightSpeed"]'),
       pointBlankPushRadii: this._root.querySelector('[data-out="pointBlankPushRadii"]'),
@@ -101,9 +93,9 @@ export class TuningPanel {
 
   _controlMarkup(key, label, min, max, step) {
     return [
-      '<label style="display:block;margin-top:10px">',
-      `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px"><span>${label}</span><span data-out="${key}" style="font-variant-numeric:tabular-nums;color:#8fe1ff"></span></div>`,
-      `<input data-key="${key}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%;accent-color:#6fd3ff;cursor:pointer" />`,
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row"><span>${label}</span><span data-out="${key}" class="fa-ui-control-value"></span></div>`,
+      `<input data-key="${key}" class="fa-ui-range" type="range" min="${min}" max="${max}" step="${step}" />`,
       '</label>',
     ].join('');
   }
@@ -117,6 +109,7 @@ export class TuningPanel {
   }
 
   _formatValue(key, value) {
+    if (key === 'shotPower') return `${Math.round(value)}`;
     if (key === 'cloudCaptureDiameter') return `${value.toFixed(1)} m`;
     if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
     if (key === 'playerFlightSpeed' || key === 'botFlightSpeed') return `x${value.toFixed(2)}`;

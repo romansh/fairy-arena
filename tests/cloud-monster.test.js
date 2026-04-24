@@ -4,8 +4,57 @@ import { CloudMonster } from '../src/entities/CloudMonster.js';
 import { Fairy } from '../src/entities/Fairy.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 import { ARENA_HEIGHT } from '../src/constants.js';
+import { createCloudMesh } from '../src/utils/ProceduralModels.js';
 
 describe('CloudMonster targeting', () => {
+  it('builds head and segment cloud meshes with runtime animation handles', () => {
+    const head = createCloudMesh(1.8, true);
+    const segment = createCloudMesh(1.2, false);
+
+    expect(head.getObjectByName('lightning')).toBeTruthy();
+    expect(head.getObjectByName('cloudFacePivot')).toBeTruthy();
+    expect(head.userData.pupils?.length).toBe(2);
+    expect(head.userData.puffs?.length).toBeGreaterThan(6);
+    expect(head.userData.puffs?.[0]?.userData?.baseScaleX).toBeGreaterThan(0);
+    expect(segment.getObjectByName('lightning')).toBeFalsy();
+    expect(segment.userData.puffs?.length).toBeGreaterThan(3);
+  });
+
+  it('keeps the cloud face anchored while pupils track the nearest target', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0, 10, 0);
+    cloud.velocity.set(0, 0, 0);
+
+    const nearPlayer = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(6.2, 10.2, 1.3),
+    };
+    const farBot = {
+      id: 2,
+      type: 'bot',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(-12, 10.2, 5),
+    };
+
+    const pupilL = cloud.mesh.getObjectByName('cloudPupilL');
+    const baseX = pupilL.position.x;
+
+    cloud.update(0.25, nearPlayer, [farBot]);
+
+    expect(Math.abs(cloud._facePivot.rotation.y)).toBeLessThan(0.01);
+    expect(Math.abs(cloud._facePivot.rotation.x)).toBeLessThan(0.01);
+    expect(Math.abs(pupilL.position.x - baseX)).toBeGreaterThan(0.01);
+  });
+
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
@@ -57,6 +106,41 @@ describe('CloudMonster targeting', () => {
     cloud.update(0.5, player, [], greenhouse);
 
     expect(Math.hypot(cloud.position.x - 2.2, cloud.position.z)).toBeGreaterThanOrEqual(2.9);
+  });
+
+  it('avoids fan collision volumes while moving through the arena', () => {
+    const scene = { add() {}, remove() {} };
+    const cloud = new CloudMonster(scene);
+    cloud.position.set(0.4, 10, 0);
+    cloud.velocity.set(-2, 0, 0);
+
+    const player = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      isInvulnerable: false,
+      gameState: 'active',
+      radius: 0.42,
+      position: new THREE.Vector3(-6, 10, 0),
+    };
+
+    const greenhouse = {
+      getStaticObstacles() { return []; },
+      wind: {
+        fans: [
+          {
+            position: new THREE.Vector3(0, 9.4, 0),
+            collisionRadius: 2.6,
+            collisionHeight: 1.45,
+            directionY: 1,
+          },
+        ],
+      },
+    };
+
+    cloud.update(0.5, player, [], greenhouse);
+
+    expect(Math.hypot(cloud.position.x, cloud.position.z)).toBeGreaterThanOrEqual(4.2 - 0.25);
   });
 
   it('prefers low targets so bottom camping stays dangerous', () => {

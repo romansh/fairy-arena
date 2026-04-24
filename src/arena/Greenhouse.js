@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { FLOWER_COUNT,
          SPAWN_POINTS_COUNT, FAIRY_CLOUD_CAPTURE_RADIUS, ARENA_GROUND_Y } from '../constants.js';
-import { createGrassPatch } from '../utils/ProceduralModels.js';
 import { Flowers } from './Flowers.js';
 import { Hazards } from './Hazards.js';
 import { Destructibles } from './Destructibles.js';
@@ -9,11 +8,11 @@ import { SpawnSystem } from './SpawnSystem.js';
 import { WindSystem } from '../systems/WindSystem.js';
 import { ArenaAtmosphere } from './ArenaAtmosphere.js';
 import { randRange, pointInCircle } from '../utils/math.js';
-import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, sampleArenaPointAtHeight } from '../core/Physics.js';
+import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds, sampleArenaPointAtHeight } from '../core/Physics.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { buildArenaShell, createStaticObjectMesh } from './ArenaShell.js';
 
-const TREE_TRUNK_COLORS = [0x5f768f, 0x6f5d8d, 0x8a613e, 0x466a54, 0x7f4d68];
+const GLASS_TREE_GLOW_PALETTE = [0x67f2ff, 0xff8ccf, 0xffc96b, 0x8aff7a, 0xb48dff];
 
 export class Greenhouse {
   constructor(scene, arenaConfig = DEFAULT_ARENA_CONFIG, options = {}) {
@@ -30,6 +29,7 @@ export class Greenhouse {
     this._placedObstacles = [];
     this._shellObstacleColliders = [];
     this._floorDecorCircles = [];
+    this._glassTrees = [];
     this._fireflies = [];
     this._fireflyData = [];
     this._fireflyMesh = null;
@@ -70,6 +70,7 @@ export class Greenhouse {
     this.hazards.update(dt, this._time);
     this.destructibles.update(dt);
     this._updateShellBubbleColumns();
+    this._updateGlassTrees();
     this._updateShellAudience();
     this._updateFireflies(dt);
   }
@@ -162,13 +163,14 @@ export class Greenhouse {
     }
     this._staticObstacles.length = 0;
     this._floorDecorCircles.length = 0;
+    this._glassTrees.length = 0;
     this.flowers.clear();
     this.destructibles.clear();
   }
 
   _rebuildFloorDecor() {
     const density = this._getArenaDensityScale();
-    const grassCount = Math.round(3 + density * 1.6);
+    const grassCount = Math.round(4 + density * 2.1);
 
     this._clearFloorDecor();
     this._createGrass(grassCount);
@@ -214,7 +216,7 @@ export class Greenhouse {
         const centerX = this._arenaConfig.collisionOffset.x;
         const centerZ = this._arenaConfig.collisionOffset.z;
         const centerDist = Math.hypot(candidate.x - centerX, candidate.z - centerZ);
-        const score = (nearestGap === Infinity ? 999 : nearestGap) + centerDist * 0.08;
+        const score = (nearestGap === Infinity ? 999 : nearestGap) - centerDist * 0.015;
         if (score > bestScore) {
           bestScore = score;
           bestPoint = candidate;
@@ -258,6 +260,27 @@ export class Greenhouse {
     return this._sampleClearFloorPoint({ radius, wallClearance, fanMargin, corridor, occupied, centerClearance, maxAttempts });
   }
 
+  _getDistributedFloorAnchors(count = 0) {
+    if (count <= 0) return [];
+    const anchors = [];
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const offsetX = this._arenaConfig.collisionOffset.x;
+    const offsetZ = this._arenaConfig.collisionOffset.z;
+    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(ARENA_GROUND_Y, 0, this._arenaConfig);
+
+    for (let i = 0; i < count; i++) {
+      const radiusNorm = Math.sqrt((i + 0.5) / count) * 0.96;
+      const jitter = (Math.random() - 0.5) * 0.26;
+      const angle = i * goldenAngle + jitter;
+      anchors.push({
+        x: offsetX + Math.cos(angle) * halfWidth * radiusNorm,
+        z: offsetZ + Math.sin(angle) * halfDepth * radiusNorm,
+      });
+    }
+
+    return anchors;
+  }
+
   _updateShellAudience() {
     for (const spectator of this._shellRoot.userData?.animatedAudience ?? []) {
       if (spectator.material) {
@@ -278,60 +301,208 @@ export class Greenhouse {
   }
 
   _createGrass(count) {
+    const maxTreeHeight = Math.max(2, Number(this._arenaConfig.glassTreeHeight ?? this._arenaConfig.height ?? 15));
+    const occupied = this._getOccupiedFloorCircles();
+    const anchors = this._getDistributedFloorAnchors(Math.max(count * 3, 16));
+    let anchorIndex = 0;
+
     for (let i = 0; i < count; i++) {
-      const patch = createGrassPatch();
-      const s = randRange(2.0, 3.35);
-      const baseRadius = patch.userData?.radius ?? 1.16;
-      const obstacleRadius = baseRadius * s;
-      const placementRadius = obstacleRadius + 0.46;
-      const collisionLift = randRange(0.18, 0.92);
-      const p = this._sampleClearFloorPoint({
-        radius: placementRadius,
-        wallClearance: this._getFlightCorridorClearance() + 0.8,
-        fanMargin: 3.8,
-        corridor: this._getFlightCorridorClearance(),
-        occupied: this._getOccupiedFloorCircles(),
-        centerClearance: this._getCloudSightlineClearance() + placementRadius + 0.9,
-      });
+      const variation = i === 0 ? 1 : randRange(0.92, 1);
+      const baseHeight = THREE.MathUtils.clamp(maxTreeHeight * variation, 2.4, 220);
+      const tree = this._buildGlassTree(i, baseHeight);
+      const obstacleRadius = tree.radius;
+      const placementRadius = tree.placementRadius;
+      const collisionLift = tree.clusterHeightBias;
+      const wallClearance = this._getFlightCorridorClearance() + 1.2;
+      let p = null;
+      while (anchorIndex < anchors.length && !p) {
+        const candidate = anchors[anchorIndex++];
+        if (!isArenaPointInsideBounds(candidate.x, ARENA_GROUND_Y, candidate.z, placementRadius + wallClearance, this._arenaConfig)) continue;
+        if (!this._isClearOfFans(candidate.x, candidate.z, 4.6)) continue;
+        if (!this._isClearOfCloudSightline(candidate.x, candidate.z, this._getCloudSightlineClearance() + placementRadius + 1.1)) continue;
+        if (!this._isClearOfOccupiedCircles(candidate.x, candidate.z, placementRadius, occupied, this._getFlightCorridorClearance())) continue;
+        p = candidate;
+      }
+
+      if (!p) {
+        p = this._sampleBalancedFloorPoint({
+          radius: placementRadius,
+          wallClearance,
+          fanMargin: 4.6,
+          corridor: this._getFlightCorridorClearance(),
+          occupied,
+          centerClearance: this._getCloudSightlineClearance() + placementRadius + 1.1,
+          maxAttempts: 14,
+          candidateSamples: 14,
+        });
+      }
       if (!p) continue;
-      patch.position.set(p.x, 0.02, p.z);
-      patch.rotation.y = randRange(0, Math.PI * 2);
-      patch.scale.setScalar(s);
-      this._tintTreePatch(patch, i);
+      tree.group.position.set(p.x, 0.02, p.z);
+      tree.group.rotation.y = randRange(0, Math.PI * 2);
       
-      // Tag it as an obstacle for physics
-      patch.userData.isObstacle = true;
-      patch.userData.radius = obstacleRadius;
-      patch.userData.placementRadius = placementRadius;
-      patch.userData.collisionTop = 4.25 * s + collisionLift;
-      patch.userData.collisionNodes = this._buildGrassCollisionNodes(patch, s, collisionLift);
-      patch.userData.clusterHeightBias = collisionLift;
-      patch.userData.groundDecor = 'sky-cluster';
+      tree.group.userData.isObstacle = true;
+      tree.group.userData.radius = obstacleRadius;
+      tree.group.userData.placementRadius = placementRadius;
+      tree.group.userData.collisionTop = tree.collisionTop;
+      tree.group.userData.collisionNodes = tree.collisionNodes;
+      tree.group.userData.clusterHeightBias = collisionLift;
+      tree.group.userData.glassTreeHeight = baseHeight;
+      tree.group.userData.groundDecor = 'glass-tree';
+      tree.group.userData.bubbleCount = tree.bubbles.length;
       
-      this.group.add(patch);
-      this._staticObstacles.push(patch);
+      this.group.add(tree.group);
+      this._staticObstacles.push(tree.group);
+      this._glassTrees.push(tree);
       this._floorDecorCircles.push({ x: p.x, z: p.z, radius: placementRadius });
+      occupied.push({ x: p.x, z: p.z, radius: placementRadius });
     }
   }
 
-  _tintTreePatch(patch, index) {
-    const trunkColor = new THREE.Color(TREE_TRUNK_COLORS[index % TREE_TRUNK_COLORS.length]);
-    const orbColor = new THREE.Color().setHSL((0.52 + index * 0.11) % 1, 0.56, 0.78);
-    patch.children.forEach((child, childIndex) => {
-      if (!child?.isMesh || !child.material?.color) return;
-      if (childIndex === 0) {
-        child.material.color.copy(trunkColor);
-        child.material.emissive?.copy(trunkColor).multiplyScalar(0.24);
-        return;
-      }
-      const tint = orbColor.clone().offsetHSL((childIndex - 1) * 0.03, 0, (childIndex % 2) * 0.04 - 0.02);
-      child.material.color.copy(tint);
-      child.material.emissive?.copy(tint).multiplyScalar(0.7);
+  _buildGlassTree(index, baseHeight) {
+    const group = new THREE.Group();
+    const glowColor = new THREE.Color(GLASS_TREE_GLOW_PALETTE[index % GLASS_TREE_GLOW_PALETTE.length]);
+    const targetHeight = THREE.MathUtils.clamp(baseHeight, 2.4, 220);
+    const crownHue = (0.14 + index * 0.173) % 1;
+    const trunkHeight = THREE.MathUtils.clamp(baseHeight * randRange(0.44, 0.56), 2.8, Math.max(3.6, baseHeight * 0.72));
+    const trunkRadius = THREE.MathUtils.clamp(0.46 + baseHeight * 0.04 + randRange(-0.04, 0.08), 0.58, 1.14);
+    const crownRadius = THREE.MathUtils.clamp(1.75 + baseHeight * 0.12 + randRange(-0.08, 0.2), 2.05, Math.min(9.5, baseHeight * 0.38));
+    const crownHeight = crownRadius * randRange(0.78, 0.92);
+    const crownY = trunkHeight + crownHeight * 0.58;
+
+    const trunkGlassMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe9fbff,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.16,
+      metalness: 0.04,
+      transmission: 0.78,
+      thickness: 0.8,
+      emissive: glowColor.clone().multiplyScalar(0.18),
+      emissiveIntensity: 0.38,
+      depthWrite: false,
     });
+    const trunkCoreMat = new THREE.MeshStandardMaterial({
+      color: glowColor.clone().lerp(new THREE.Color(0xffffff), 0.2),
+      emissive: glowColor,
+      emissiveIntensity: 0.46,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: glowColor.clone().lerp(new THREE.Color(0xffffff), 0.1),
+      emissive: glowColor,
+      emissiveIntensity: 0.71,
+      transparent: true,
+      opacity: 0.84,
+      metalness: 0.3,
+      roughness: 0.18,
+      depthWrite: false,
+    });
+    const trunkShell = new THREE.Mesh(new THREE.CylinderGeometry(trunkRadius * 0.74, trunkRadius * 0.96, trunkHeight, 18, 1, true), trunkGlassMat);
+    trunkShell.position.y = trunkHeight * 0.5;
+    const trunkCore = new THREE.Mesh(new THREE.CylinderGeometry(trunkRadius * 0.38, trunkRadius * 0.46, trunkHeight * 0.94, 14), trunkCoreMat);
+    trunkCore.position.y = trunkHeight * 0.5;
+    group.add(trunkShell, trunkCore);
+
+    for (let ringIndex = 0; ringIndex < 4; ringIndex++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(trunkRadius * (0.74 + ringIndex * 0.04), 0.045 + ringIndex * 0.004, 8, 20), ringMat);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.y = 0.38 + (ringIndex / 3) * Math.max(1.4, trunkHeight - 0.74);
+      group.add(ring);
+    }
+
+    const bubbleColumn = { bubbles: [], minY: 0.42, maxY: Math.max(0.92, trunkHeight - 0.34), sway: 0.09 + (index % 3) * 0.02 };
+    const bubbleCount = 6 + (index % 4);
+    for (let i = 0; i < bubbleCount; i++) {
+      const bubble = new THREE.Mesh(
+        new THREE.SphereGeometry(0.07 + (i % 3) * 0.024, 10, 10),
+        new THREE.MeshStandardMaterial({
+          color: 0xf4ffff,
+          emissive: glowColor,
+          emissiveIntensity: 0.52,
+          transparent: true,
+          opacity: 0.22,
+          depthWrite: false,
+          roughness: 0.04,
+          metalness: 0.02,
+        }),
+      );
+      const orbit = (i / bubbleCount) * Math.PI * 2 + index * 0.31;
+      bubble.userData.baseX = Math.cos(orbit) * trunkRadius * 0.18;
+      bubble.userData.baseZ = Math.sin(orbit) * trunkRadius * 0.18;
+      bubble.userData.phase = (i / bubbleCount + index * 0.17) % 1;
+      bubble.userData.speed = 0.16 + (i % 4) * 0.035;
+      bubble.userData.spin = 0.52 + (i % 3) * 0.18;
+      bubble.userData.orbitPhase = orbit;
+      bubble.position.set(bubble.userData.baseX, bubbleColumn.minY, bubble.userData.baseZ);
+      group.add(bubble);
+      bubbleColumn.bubbles.push(bubble);
+    }
+
+    const crownPieces = [];
+    const crownLayout = [
+      { count: 8, y: -0.14, spread: 0.76, size: 0.28 },
+      { count: 7, y: 0.16, spread: 0.56, size: 0.24 },
+      { count: 5, y: 0.42, spread: 0.34, size: 0.2 },
+    ];
+    for (const layer of crownLayout) {
+      for (let i = 0; i < layer.count; i++) {
+        const angle = (i / layer.count) * Math.PI * 2 + index * 0.23 + layer.y * 0.6;
+        const offsetRadius = crownRadius * layer.spread * randRange(0.82, 1.08);
+        const tint = new THREE.Color().setHSL((crownHue + i * 0.08 + layer.y * 0.1 + 1) % 1, 0.82, 0.64);
+        const orbSize = crownRadius * randRange(layer.size, layer.size + 0.12);
+        const orb = new THREE.Mesh(
+          new THREE.SphereGeometry(orbSize, 16, 14),
+          new THREE.MeshStandardMaterial({
+            color: tint,
+            emissive: tint,
+            emissiveIntensity: 0.8,
+            roughness: 0.22,
+            metalness: 0.04,
+          }),
+        );
+        orb.position.set(
+          Math.cos(angle) * offsetRadius,
+          crownY + layer.y * crownHeight + randRange(-0.12, 0.16) * crownHeight,
+          Math.sin(angle) * offsetRadius,
+        );
+        group.add(orb);
+        crownPieces.push({ mesh: orb, phase: Math.random() * Math.PI * 2, pulse: randRange(0.8, 1.3) });
+      }
+    }
+
+    let collisionTop = crownY + crownHeight * 1.1;
+    const collisionNodes = [
+      { offsetX: 0, offsetZ: 0, radius: trunkRadius * 0.85, top: trunkHeight * 0.56 },
+      { offsetX: 0, offsetZ: 0, radius: Math.max(trunkRadius * 1.12, crownRadius * 0.58), top: trunkHeight + crownHeight * 0.34 },
+      { offsetX: 0, offsetZ: 0, radius: crownRadius * 0.92, top: collisionTop },
+    ];
+
+    const heightScale = THREE.MathUtils.clamp(targetHeight / Math.max(0.001, collisionTop), 0.42, 3.8);
+    if (Math.abs(heightScale - 1) > 0.001) {
+      group.scale.y = heightScale;
+      collisionTop *= heightScale;
+      for (const node of collisionNodes) {
+        node.top *= heightScale;
+      }
+    }
+
+    return {
+      group,
+      radius: crownRadius * 0.96,
+      placementRadius: crownRadius * 1.18,
+      collisionTop,
+      collisionNodes,
+      clusterHeightBias: trunkHeight * 0.18,
+      bubbles: bubbleColumn.bubbles,
+      bubbleColumn,
+      crownPieces,
+    };
   }
 
   _getFlightCorridorClearance() {
-    return FAIRY_CLOUD_CAPTURE_RADIUS * 3.2;
+    return FAIRY_CLOUD_CAPTURE_RADIUS * 4.0;
   }
 
   _getFloorInteriorRadius(extraRadius = 0) {
@@ -447,22 +618,6 @@ export class Greenhouse {
     return FAIRY_CLOUD_CAPTURE_RADIUS * 4.3;
   }
 
-  _buildGrassCollisionNodes(patch, scale, heightBias) {
-    const template = patch?.userData?.collisionTemplate ?? [];
-    if (template.length > 0) {
-      return template.map((node) => ({
-        offsetX: node.offsetX * scale,
-        offsetZ: node.offsetZ * scale,
-        radius: Math.max(0.42, node.radius * scale),
-        top: node.top * scale + heightBias,
-      }));
-    }
-
-    return [
-      { offsetX: 0, offsetZ: 0, radius: 0.84 * scale, top: 1.8 * scale + heightBias },
-    ];
-  }
-
   _updateShellBubbleColumns() {
     for (const column of this._shellBubbleColumns) {
       const span = Math.max(0.5, (column.maxY ?? 4.5) - (column.minY ?? 0.5));
@@ -476,6 +631,29 @@ export class Greenhouse {
         if (bubble.material) {
           bubble.material.opacity = 0.16 + Math.sin((cycle * Math.PI * 2) + (bubble.userData.phase ?? 0)) * 0.08 + 0.14;
         }
+      }
+    }
+  }
+
+  _updateGlassTrees() {
+    for (const tree of this._glassTrees) {
+      const column = tree.bubbleColumn;
+      const span = Math.max(0.4, (column?.maxY ?? 2.4) - (column?.minY ?? 0.4));
+      const sway = column?.sway ?? 0.08;
+      for (const bubble of tree.bubbles ?? []) {
+        const cycle = ((this._time * (bubble.userData.speed ?? 0.22)) + (bubble.userData.phase ?? 0)) % 1;
+        const angle = this._time * (bubble.userData.spin ?? 0.8) + (bubble.userData.orbitPhase ?? 0);
+        bubble.position.x = (bubble.userData.baseX ?? 0) + Math.cos(angle) * sway;
+        bubble.position.z = (bubble.userData.baseZ ?? 0) + Math.sin(angle) * sway;
+        bubble.position.y = (column?.minY ?? 0.5) + cycle * span;
+        bubble.material.opacity = 0.14 + Math.sin(cycle * Math.PI * 2) * 0.05 + 0.12;
+      }
+
+      for (const piece of tree.crownPieces ?? []) {
+        const pulse = 0.9 + Math.sin(this._time * piece.pulse + piece.phase) * 0.1;
+        piece.mesh.material.emissiveIntensity = 0.71 * pulse;
+        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * 0.04;
+        piece.mesh.scale.setScalar(scale);
       }
     }
   }

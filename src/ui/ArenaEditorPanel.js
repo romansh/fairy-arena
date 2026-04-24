@@ -2,35 +2,34 @@ import {
   DEFAULT_ARENA_CONFIG,
   ARENA_SHAPES,
   ARENA_TEXTURE_PRESETS,
+  GLASS_TREE_HEIGHT_MIN,
+  GLASS_TREE_HEIGHT_MAX,
+  TRAIL_LENGTH_MIN,
+  TRAIL_LENGTH_MAX,
+  ROUND_COUNT_MIN,
+  ROUND_COUNT_MAX,
   normalizeArenaConfig,
+  saveArenaConfig,
   saveArenaConfigToStorage,
 } from '../core/ArenaConfig.js';
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
 export class ArenaEditorPanel {
   constructor(initialConfig, handlers = {}) {
     this._value = normalizeArenaConfig(initialConfig);
     this._handlers = handlers;
     this._isOpen = false;
+    this._saveTimer = null;
+    this._pendingSavePromise = null;
 
+    ensureInternalUiTheme();
     this._root = document.createElement('div');
-    this._root.style.cssText = [
-      'position:fixed',
-      'top:20px',
-      'left:20px',
-      'width:min(420px,calc(100vw - 32px))',
-      'max-height:calc(100vh - 40px)',
-      'overflow:auto',
-      'padding:16px',
-      'border:1px solid rgba(187,227,255,0.24)',
-      'border-radius:18px',
-      'background:rgba(6,10,18,0.95)',
-      'box-shadow:0 22px 64px rgba(0,0,0,0.46)',
-      'color:#e6f3ff',
-      'font:13px/1.45 system-ui,sans-serif',
-      'z-index:10023',
-      'display:none',
-      'pointer-events:auto',
-    ].join(';');
+    this._root.className = 'fa-ui-floating-panel fa-ui-floating-panel--left';
+    this._root.style.width = 'min(420px,calc(100vw - 32px))';
+    this._root.style.maxHeight = 'calc(100vh - 40px)';
+    this._root.style.overflow = 'auto';
+    this._root.style.display = 'none';
+    this._root.style.zIndex = '10023';
     document.body.appendChild(this._root);
 
     this._render();
@@ -49,21 +48,23 @@ export class ArenaEditorPanel {
 
   _render() {
     this._root.innerHTML = [
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">',
-      '<div><div style="font-size:17px;font-weight:800">Arena Editor</div><div style="margin-top:2px;color:#9eb5c8;font-size:12px">F10 toggles. Only geometry and wall or ceiling materials are editable.</div></div>',
-      '<button data-action="close" style="border:0;border-radius:10px;background:#173047;color:#d9eeff;padding:8px 10px;cursor:pointer">Close</button>',
+      '<div class="fa-ui-panel-head">',
+      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Geometry, wall/ceiling materials and trail length apply instantly.</div></div>',
+      '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._selectMarkup('shape', 'Arena shape', ARENA_SHAPES),
       this._rangeMarkup('width', 'Width', 12, 220, 0.5),
       this._rangeMarkup('depth', 'Depth', 12, 220, 0.5),
       this._rangeMarkup('height', 'Height', 8, 120, 0.5),
-      this._rangeMarkup('roundingStartHeight', 'Rounding start', 1, 120, 0.5),
+      this._rangeMarkup('glassTreeHeight', 'Glass tree max height (m)', GLASS_TREE_HEIGHT_MIN, GLASS_TREE_HEIGHT_MAX, 0.5),
+      this._rangeMarkup('trailLengthMeters', 'Trail length (m)', TRAIL_LENGTH_MIN, TRAIL_LENGTH_MAX, 0.5),
+      this._rangeMarkup('roundCount', 'Round count', ROUND_COUNT_MIN, ROUND_COUNT_MAX, 1),
       this._selectMarkup('wallTexture', 'Wall texture', ARENA_TEXTURE_PRESETS),
       this._selectMarkup('ceilingTexture', 'Ceiling texture', ARENA_TEXTURE_PRESETS),
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:16px">',
-      '<button data-action="reset" style="border:0;border-radius:10px;background:#362121;color:#ffd6cf;padding:9px 10px;cursor:pointer">Reset</button>',
+      '<div class="fa-ui-panel-row">',
+      '<button data-action="reset" class="fa-ui-action fa-ui-action--danger" style="width:auto;margin:0;padding:8px 14px;font-size:13px">Reset</button>',
       '</div>',
-      '<div data-role="status" style="margin-top:10px;color:#8fc7a0;font-size:12px">Ready</div>',
+      '<div data-role="status" class="fa-ui-status">Ready</div>',
     ].join('');
 
     this._statusEl = this._root.querySelector('[data-role="status"]');
@@ -82,18 +83,18 @@ export class ArenaEditorPanel {
 
   _selectMarkup(key, label, options) {
     return [
-      '<label style="display:block;margin-top:10px">',
-      `<div style="margin-bottom:6px">${label}</div>`,
-      `<select data-key="${key}" style="width:100%;border-radius:10px;border:1px solid rgba(170,210,240,0.2);background:#101b28;color:#e6f3ff;padding:9px">${options.map((option) => `<option value="${option}">${option}</option>`).join('')}</select>`,
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row" style="justify-content:flex-start">${label}</div>`,
+      `<select data-key="${key}" class="fa-ui-select">${options.map((option) => `<option value="${option}">${option}</option>`).join('')}</select>`,
       '</label>',
     ].join('');
   }
 
   _rangeMarkup(key, label, min, max, step) {
     return [
-      '<label style="display:block;margin-top:10px">',
-      `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px"><span>${label}</span><span data-out="${key}" style="color:#8fe1ff;font-variant-numeric:tabular-nums"></span></div>`,
-      `<input data-key="${key}" type="range" min="${min}" max="${max}" step="${step}" style="width:100%;accent-color:#7de0ff;cursor:pointer" />`,
+      '<label class="fa-ui-control">',
+      `<div class="fa-ui-control-row"><span>${label}</span><span data-out="${key}" class="fa-ui-control-value"></span></div>`,
+      `<input data-key="${key}" class="fa-ui-range" type="range" min="${min}" max="${max}" step="${step}" />`,
       '</label>',
     ].join('');
   }
@@ -119,7 +120,40 @@ export class ArenaEditorPanel {
   _handleInput(event) {
     const key = event.currentTarget.dataset.key;
     const rawValue = event.currentTarget.type === 'range' ? Number(event.currentTarget.value) : event.currentTarget.value;
-    this._apply(this._setByPath(this._value, key, rawValue));
+    this._apply(this._coerceEditorArenaConfig(this._setByPath(this._value, key, rawValue), key));
+  }
+
+  _coerceEditorArenaConfig(nextValue, changedKey = '') {
+    const next = typeof globalThis.structuredClone === 'function'
+      ? globalThis.structuredClone(nextValue)
+      : JSON.parse(JSON.stringify(nextValue));
+    if (changedKey === 'height' || changedKey === 'shape' || changedKey === '') {
+      if (next.shape === 'spherical') {
+        const roofThickness = Math.min(8, Math.max(2.8, next.height * 0.18));
+        next.roundingStartHeight = Math.max(1, next.height - roofThickness);
+      } else {
+        next.roundingStartHeight = next.height;
+      }
+    }
+    if (Number.isFinite(next.glassTreeHeight)) {
+      next.glassTreeHeight = Math.min(
+        GLASS_TREE_HEIGHT_MAX,
+        Math.max(GLASS_TREE_HEIGHT_MIN, Number(next.glassTreeHeight ?? GLASS_TREE_HEIGHT_MIN)),
+      );
+    }
+    if (Number.isFinite(next.trailLengthMeters)) {
+      next.trailLengthMeters = Math.min(
+        TRAIL_LENGTH_MAX,
+        Math.max(TRAIL_LENGTH_MIN, Number(next.trailLengthMeters ?? TRAIL_LENGTH_MIN)),
+      );
+    }
+    if (Number.isFinite(next.roundCount)) {
+      next.roundCount = Math.min(
+        ROUND_COUNT_MAX,
+        Math.max(ROUND_COUNT_MIN, Math.round(Number(next.roundCount ?? ROUND_COUNT_MIN))),
+      );
+    }
+    return next;
   }
 
   _syncInputs() {
@@ -131,18 +165,49 @@ export class ArenaEditorPanel {
       }
       const out = this._root.querySelector(`[data-out="${key}"]`);
       if (out) out.textContent = Number.isFinite(value) ? value.toFixed(1) : value;
+      if (out && key === 'roundCount') out.textContent = `${Math.round(value)}`;
     }
   }
 
   _apply(nextValue) {
-    this._value = normalizeArenaConfig(nextValue);
+    this._value = normalizeArenaConfig(this._coerceEditorArenaConfig(nextValue));
     saveArenaConfigToStorage(this._value);
+    this._statusEl.textContent = 'Applying...';
+    clearTimeout(this._saveTimer);
+    this._saveTimer = setTimeout(() => {
+      this._pendingSavePromise = saveArenaConfig(this._value);
+      this._pendingSavePromise
+        .then(() => {
+          this._statusEl.textContent = 'Saved';
+        })
+        .catch(() => {
+          this._statusEl.textContent = 'Saved locally';
+        })
+        .finally(() => {
+          this._pendingSavePromise = null;
+        });
+    }, 180);
     this._syncInputs();
     this._handlers.onChange?.(this._value);
   }
 
+  async _flushSave() {
+    clearTimeout(this._saveTimer);
+    if (!this._pendingSavePromise) {
+      this._pendingSavePromise = saveArenaConfig(this._value);
+    }
+    try {
+      await this._pendingSavePromise;
+      this._statusEl.textContent = 'Saved';
+    } catch {
+      this._statusEl.textContent = 'Saved locally';
+    } finally {
+      this._pendingSavePromise = null;
+    }
+  }
+
   setValue(nextValue) {
-    this._value = normalizeArenaConfig(nextValue);
+    this._value = normalizeArenaConfig(this._coerceEditorArenaConfig(nextValue));
     this._syncInputs();
   }
 
@@ -150,6 +215,9 @@ export class ArenaEditorPanel {
     this._isOpen = typeof force === 'boolean' ? force : !this._isOpen;
     this._root.style.display = this._isOpen ? 'block' : 'none';
     this._handlers.onToggle?.(this._isOpen);
+    if (!this._isOpen) {
+      void this._flushSave();
+    }
     if (this._isOpen) this._syncInputs();
   }
 
@@ -158,6 +226,7 @@ export class ArenaEditorPanel {
   }
 
   destroy() {
+    clearTimeout(this._saveTimer);
     window.removeEventListener('keydown', this._onKeyDown);
     this._root.remove();
   }

@@ -12,7 +12,7 @@ export class ParticleSystem {
     // GPU particle mesh using instanced mesh
     const geo = new THREE.SphereGeometry(0.11, 6, 5);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.8,
+      color: 0xffffff, transparent: true, opacity: 0.9,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     });
     this._instancedMesh = new THREE.InstancedMesh(geo, mat, MAX_PARTICLES);
@@ -22,6 +22,7 @@ export class ParticleSystem {
     this.scene.add(this._instancedMesh);
 
     this._dummy = new THREE.Object3D();
+    this._velocityDirection = new THREE.Vector3();
     this._colorAttr = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
     this._instancedMesh.instanceColor = this._colorAttr;
   }
@@ -106,9 +107,17 @@ export class ParticleSystem {
     for (let i = 0; i < count; i++) {
       const p = this._particles[i];
       const alpha = p.life / p.maxLife;
+      const speed = this._velocityDirection.set(p.vx, p.vy, p.vz).length();
+      const stretch = THREE.MathUtils.clamp(1 + speed * 0.18, 1, 2.4);
+      const thickness = p.size * (0.45 + alpha * 0.5);
 
       this._dummy.position.set(p.x, p.y, p.z);
-      this._dummy.scale.setScalar(p.size * (0.5 + alpha * 0.5));
+      if (speed > 0.14) {
+        this._dummy.lookAt(p.x + this._velocityDirection.x, p.y + this._velocityDirection.y, p.z + this._velocityDirection.z);
+      } else {
+        this._dummy.quaternion.identity();
+      }
+      this._dummy.scale.set(thickness * 0.82, thickness * 0.82, thickness * stretch);
       this._dummy.updateMatrix();
       this._instancedMesh.setMatrixAt(i, this._dummy.matrix);
 
@@ -129,23 +138,23 @@ export class ParticleSystem {
 
 const PARTICLE_PRESETS = {
   rocketTrail: {
-    count: 3, color: 0x8d8b88, speed: 0.26, life: 1.05, size: 0.34,
+    count: 3, color: 0xdac8ff, speed: 0.26, life: 1.05, size: 0.34,
     spread: 0.14, gravity: 0.02, drag: 0.985, upward: 0.1,
   },
   rocketFire: {
-    count: 3, color: 0xffa326, speed: 1.3, life: 0.28, size: 0.36,
+    count: 3, color: 0xffc38a, speed: 1.3, life: 0.28, size: 0.36,
     spread: 0.09, gravity: -0.1, drag: 0.9, upward: 0.08,
   },
   explosion: {
-    count: 18, color: 0xffaa33, speed: 7.2, life: 0.7, size: 0.28,
+    count: 18, color: 0xffbd86, speed: 7.2, life: 0.7, size: 0.28,
     spread: 0.42, gravity: -4.8, drag: 0.92, upward: 2.8,
   },
   wingTrail: {
-    count: 2, color: 0xff88cc, speed: 0.3, life: 0.55, size: 0.08,
+    count: 2, color: 0xffa9df, speed: 0.3, life: 0.55, size: 0.08,
     spread: 0.15, gravity: -0.5, drag: 0.97, upward: 0.2,
   },
   chargeGlow: {
-    count: 1, color: 0xaa44ff, speed: 1.5, life: 0.35, size: 0.1,
+    count: 1, color: 0xb79dff, speed: 1.5, life: 0.35, size: 0.1,
     spread: 0.3, gravity: 0, drag: 0.90, upward: 0.5,
   },
   nectarStream: {
@@ -165,24 +174,32 @@ const PARTICLE_PRESETS = {
     spread: 0.3, gravity: -1, drag: 0.94, upward: 2,
   },
   deathShard: {
-    count: 18, color: 0xffe0f3, speed: 5.6, life: 0.8, size: 0.18,
+    count: 18, color: 0xffd0f0, speed: 5.6, life: 0.8, size: 0.18,
     spread: 0.22, gravity: -6.4, drag: 0.92, upward: 2.6,
   },
   deathCloud: {
-    count: 16, color: 0xf7f0ff, speed: 1.8, life: 0.85, size: 0.34,
+    count: 16, color: 0xf8f3ff, speed: 1.8, life: 0.85, size: 0.34,
     spread: 0.42, gravity: 0.5, drag: 0.97, upward: 0.35,
   },
   spawnShimmer: {
-    count: 5, color: 0xffffaa, speed: 1, life: 0.55, size: 0.08,
+    count: 5, color: 0xfff4b8, speed: 1, life: 0.55, size: 0.08,
     spread: 0.5, gravity: 0.5, drag: 0.97, upward: 1,
   },
   killFlash: {
-    count: 24, color: 0xffff44, speed: 9, life: 0.35, size: 0.24,
+    count: 24, color: 0xfff2a0, speed: 9, life: 0.35, size: 0.24,
     spread: 0.12, gravity: -3, drag: 0.90, upward: 0,
   },
   laserImpact: {
-    count: 6, color: 0x88eeff, speed: 3.6, life: 0.18, size: 0.12,
+    count: 6, color: 0xa8efff, speed: 3.6, life: 0.18, size: 0.12,
     spread: 0.08, gravity: -0.5, drag: 0.9, upward: 0.2,
+  },
+  plasmaMuzzle: {
+    count: 7, color: 0xb8e9ff, speed: 4.6, life: 0.16, size: 0.16,
+    spread: 0.1, gravity: -0.45, drag: 0.9, upward: 0.08,
+  },
+  plasmaTrailBurst: {
+    count: 5, color: 0x9fe3ff, speed: 2.8, life: 0.22, size: 0.1,
+    spread: 0.06, gravity: -0.22, drag: 0.92, upward: 0.02,
   },
   bubblePop: {
     count: 8, color: 0xcceeFF, speed: 3.5, life: 0.4, size: 0.09,

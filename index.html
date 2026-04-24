@@ -11,19 +11,60 @@
     #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
     #hud {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-      pointer-events: none; z-index: 10; font-family: 'Segoe UI', sans-serif;
+      pointer-events: none; z-index: 10; font-family: 'Rajdhani', 'Segoe UI', sans-serif;
     }
     #kill-feed {
-      position: absolute; top: 16px; right: 16px;
-      display: flex; flex-direction: column; gap: 4px; align-items: flex-end;
+      position: fixed;
+      right: 20px;
+      bottom: 26px;
+      width: min(360px, 42vw);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      z-index: 140;
+      pointer-events: none;
     }
-    .kill-entry {
-      background: rgba(0,0,0,0.6); color: #fff; padding: 4px 10px;
-      border-radius: 4px; font-size: 13px; white-space: nowrap;
-      animation: killSlide 0.3s ease-out, killFade 3s ease-in forwards;
+    #kill-feed .kill-entry {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      padding: 10px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(236, 215, 175, 0.26);
+      background: linear-gradient(135deg, rgba(52, 38, 24, 0.56), rgba(16, 26, 38, 0.54), rgba(76, 28, 26, 0.48));
+      color: #f4ead6;
+      font: 800 14px/1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.35px;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.34);
+      backdrop-filter: blur(14px) saturate(118%);
+      opacity: 0;
+      transform: translateX(10px) scale(0.98);
+      transition: transform 120ms ease, opacity 120ms ease;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
     }
-    @keyframes killSlide { from { transform: translateX(40px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
-    @keyframes killFade { 0%,70% { opacity: 1; } 100% { opacity: 0; } }
+    #kill-feed .kill-entry.active {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+    #kill-feed .kill-killer {
+      color: #8cc8ea;
+      text-shadow: 0 0 10px rgba(102,169,214,0.36);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #kill-feed .kill-arrow {
+      color: rgba(248, 224, 181, 0.9);
+      font-weight: 900;
+    }
+    #kill-feed .kill-victim {
+      color: #da8e7d;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .damage-number {
       position: absolute; pointer-events: none; font-weight: 700;
       font-size: 18px; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
@@ -34,13 +75,14 @@
     @keyframes dmgFloat { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-60px); } }
     #crosshair {
       position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
-      width: 20px; height: 20px; opacity: 0.6;
+      width: 38px; height: 38px; opacity: 0.84;
+      filter: drop-shadow(0 0 8px rgba(255,255,255,0.28));
     }
     #crosshair::before, #crosshair::after {
       content: ''; position: absolute; background: #fff;
     }
-    #crosshair::before { width: 2px; height: 100%; left: 50%; transform: translateX(-50%); }
-    #crosshair::after { height: 2px; width: 100%; top: 50%; transform: translateY(-50%); }
+    #crosshair::before { width: 4px; height: 100%; left: 50%; transform: translateX(-50%); }
+    #crosshair::after { height: 4px; width: 100%; top: 50%; transform: translateY(-50%); }
     #intro-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;
@@ -48,21 +90,32 @@
     }
     #click-prompt {
       display: flex; flex-direction: column; align-items: center; gap: 8px;
+      padding: 24px 28px;
+      border-radius: 28px;
+      border: 1px solid rgba(239, 220, 182, 0.24);
+      background: linear-gradient(145deg, rgba(52, 38, 24, 0.46), rgba(16, 26, 38, 0.44), rgba(76, 28, 26, 0.38));
+      backdrop-filter: blur(18px) saturate(118%);
+      box-shadow: 0 18px 54px rgba(0,0,0,0.3);
       opacity: 0; transition: opacity 0.5s;
     }
     #click-prompt.visible { opacity: 1; }
+    #click-prompt.attract .text, #click-prompt.attract .sub { animation: promptPulse 2s ease-in-out infinite; }
     #click-prompt .mouse-icon {
-      width: 40px; height: 60px; border: 2px solid rgba(255,255,255,0.8);
+      width: 40px; height: 60px; border: 2px solid rgba(246,214,150,0.92);
       border-radius: 20px; position: relative;
       animation: mousePulse 1.5s infinite;
+      box-shadow: 0 0 18px rgba(128,186,220,0.22);
     }
     #click-prompt .mouse-icon::after {
       content: ''; position: absolute; top: 12px; left: 50%;
       transform: translateX(-50%); width: 4px; height: 10px;
-      background: rgba(255,255,255,0.8); border-radius: 2px;
+      background: rgba(144,196,229,0.92); border-radius: 2px;
     }
     @keyframes mousePulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
-    #click-prompt .text { color: rgba(255,255,255,0.6); font-size: 14px; }
+    #click-prompt .title { color:#fff0cd; font:900 56px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.6px; text-shadow:0 0 18px rgba(255,202,127,0.34), 0 0 22px rgba(117,193,230,0.28); text-align:center; }
+    #click-prompt .text { color: rgba(222,237,246,0.96); font:800 24px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.8px; text-shadow:0 0 10px rgba(0,0,0,0.5); }
+    #click-prompt .sub { color: rgba(240,222,192,0.9); font:700 17px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; }
+    @keyframes promptPulse { 0%,100% { opacity: 0.76; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
     #replay-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: none; align-items: center; justify-content: center;
@@ -70,41 +123,72 @@
     }
     #replay-overlay.active { display: flex; }
     #replay-text {
-      color: #fff; font-size: 48px; font-weight: 900; letter-spacing: 4px;
+      color: #ffd991; font: 900 48px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing: 4px;
       text-shadow: 0 0 20px rgba(255,100,100,0.8), 0 2px 8px rgba(0,0,0,0.9);
       animation: replayPop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
     }
+    #killcam-panel {
+      position: fixed;
+      right: 26px;
+      top: 50%;
+      width: min(32vw, 420px);
+      max-width: calc(80vh * 1.22);
+      max-height: 80vh;
+      aspect-ratio: 1.22;
+      transform: translateY(-40%);
+      display: none;
+      z-index: 24;
+      pointer-events: none;
+      border-radius: 18px;
+      border: 1px solid rgba(172, 232, 255, 0.28);
+      box-shadow: 0 18px 60px rgba(0,0,0,0.34), inset 0 0 0 1px rgba(255,255,255,0.04);
+      overflow: hidden;
+      background: linear-gradient(180deg, rgba(4,12,20,0.04), rgba(3,8,14,0.08));
+    }
+    #killcam-panel.active { display: block; }
+    #killcam-panel::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: linear-gradient(180deg, rgba(150,225,255,0.1), rgba(255,255,255,0.02) 22%, rgba(255,255,255,0) 40%);
+    }
+    #killcam-panel .chrome {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      border: 1px solid rgba(255,255,255,0.05);
+    }
+    #killcam-panel .label {
+      position: absolute;
+      left: 14px;
+      top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      background: rgba(3, 11, 18, 0.54);
+      color: #ffe9b5;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+    }
+    #killcam-panel .eyebrow {
+      font: 800 10px/1 'Rajdhani','Segoe UI',sans-serif;
+      letter-spacing: 1.4px;
+      text-transform: uppercase;
+      color: rgba(150, 226, 255, 0.9);
+    }
+    #killcam-panel .title {
+      font: 900 20px/1 'Orbitron','Rajdhani',sans-serif;
+      letter-spacing: 0.4px;
+    }
+    #killcam-panel .sub {
+      font: 700 12px/1.25 'Rajdhani','Segoe UI',sans-serif;
+      color: rgba(171, 255, 228, 0.88);
+    }
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
-    #stats-bar {
-      position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
-      display: flex; gap: 24px; color: rgba(255,255,255,0.7); font-size: 13px;
-    }
-    #tuning-readout {
-      position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
-      color: rgba(210,235,255,0.82); font-size: 12px; letter-spacing: 0.2px;
-      padding: 6px 10px; border-radius: 10px; background: rgba(4,10,18,0.44);
-      backdrop-filter: blur(6px);
-      white-space: nowrap;
-    }
-    .stat { display: flex; align-items: center; gap: 4px; }
-    .stat-val { color: #fff; font-weight: 700; font-size: 16px; }
-    #health-container {
-      position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%);
-      width: 200px; height: 6px; background: rgba(0,0,0,0.5); border-radius: 3px;
-    }
-    #health-bar {
-      height: 100%; background: linear-gradient(90deg, #ff4444, #ffaa00, #44ff44);
-      border-radius: 3px; transition: width 0.2s;
-    }
-    #momentum-bar-container {
-      position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
-      width: 200px; height: 3px; background: rgba(0,0,0,0.3); border-radius: 2px;
-    }
-    #momentum-bar {
-      height: 100%; background: linear-gradient(90deg, #8844ff, #ff44ff);
-      border-radius: 2px; transition: width 0.1s; width: 0%;
-    }
+    #tuning-readout { display:none; }
   </style>
 </head>
 <body>
@@ -112,22 +196,25 @@
   <div id="hud">
     <div id="kill-feed"></div>
     <div id="crosshair"></div>
-    <div id="round-timer" style="position:absolute;top:16px;left:50%;transform:translateX(-50%);color:rgba(255,255,255,0.85);font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;text-shadow:0 1px 4px rgba(0,0,0,0.7)">0:00 | 0</div>
-    <div id="tuning-readout"><span id="stat-tuning">Cloud aggr 0.00 | speed 0.0 | catch 0.0 | fan lift x0.00 | fan 0.0</span></div>
-    <div id="stats-bar">
-      <div class="stat">Cloud HP | Tail <span class="stat-val" id="stat-kills">0 | 0</span></div>
-    </div>
-    <div id="momentum-bar-container"><div id="momentum-bar"></div></div>
-    <div id="health-container"><div id="health-bar" style="width:100%"></div></div>
   </div>
   <div id="intro-overlay">
     <div id="click-prompt">
       <div class="mouse-icon"></div>
-      <div class="text">Left Click: Shoot | 📱 Left drag: Look, Right tap: Fire<br>Cloud Touch = Defeat, Bot Touch = Tail</div>
+      <div class="title" data-role="title">Push enemies into the Cloud</div>
+      <div class="text" data-role="text">Click to shoot</div>
+      <div class="sub" data-role="sub">Your first shot starts the round</div>
     </div>
   </div>
   <div id="replay-overlay">
     <div id="replay-text"></div>
+  </div>
+  <div id="killcam-panel">
+    <div class="chrome"></div>
+    <div class="label">
+      <div class="eyebrow">Last moments</div>
+      <div class="title" data-role="killcam-title">Close replay</div>
+      <div class="sub" data-role="killcam-sub">The last push stays in view while you rejoin.</div>
+    </div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

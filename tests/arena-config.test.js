@@ -19,9 +19,10 @@ describe('ArenaConfig normalization', () => {
       width: 999,
       depth: 4,
       height: 3,
-      roundingStartHeight: 999,
       wallTexture: 'bad',
       ceilingTexture: 'bad',
+      glassTreeHeight: 999,
+      trailLengthMeters: 999,
       visualOffset: { x: 120, y: -55, z: -120 },
       collisionOffset: { x: -120, y: 55, z: 120 },
       staticObjects: [{ x: 999, y: -999, z: 999, scaleX: 0.01, scaleY: 100, scaleZ: 0.01 }],
@@ -32,8 +33,10 @@ describe('ArenaConfig normalization', () => {
     expect(result.depth).toBe(12);
     expect(result.height).toBe(8);
     expect(result.roundingStartHeight).toBe(8);
-    expect(result.wallTexture).toBe('sky-panels');
+    expect(result.wallTexture).toBe('glass-grid');
     expect(result.ceilingTexture).toBe('ion-mesh');
+    expect(result.glassTreeHeight).toBe(220);
+    expect(result.trailLengthMeters).toBe(30);
     expect(result.visualOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.collisionOffset).toEqual({ x: 80, y: -40, z: -80 });
     expect(result.staticObjects).toEqual([]);
@@ -47,6 +50,12 @@ describe('ArenaConfig normalization', () => {
 
     expect(result.wallTexture).toBe('cement');
     expect(result.ceilingTexture).toBe('brick');
+  });
+
+  it('clamps and rounds roundCount within supported limits', () => {
+    expect(normalizeArenaConfig({ roundCount: -9 }).roundCount).toBe(1);
+    expect(normalizeArenaConfig({ roundCount: 7.6 }).roundCount).toBe(8);
+    expect(normalizeArenaConfig({ roundCount: 999 }).roundCount).toBe(20);
   });
 
   it('keeps collision and visual shell offsets aligned', () => {

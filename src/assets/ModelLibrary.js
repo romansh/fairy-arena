@@ -1,13 +1,21 @@
 import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
 
 const loader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/draco/');
+loader.setDRACOLoader(dracoLoader);
 loader.setMeshoptDecoder(MeshoptDecoder);
 
 const MODEL_URLS = {
   fairy: '/models/fairy.glb',
+  'cloud-head': '/models/cloud-head.glb',
+  'cloud-segment': '/models/cloud-segment.glb',
+  fan: '/models/fan.glb',
   rocket: '/models/rocket.glb',
   'flower-daisy': '/models/flower-daisy.glb',
   'flower-lavender': '/models/flower-lavender.glb',
@@ -19,6 +27,14 @@ const MODEL_URLS = {
   mushroom: '/models/mushroom.glb',
   grass: '/models/grass.glb',
 };
+
+const DEV_MODEL_CACHE_TAG = import.meta.env?.DEV ? `${Date.now()}` : '';
+
+function withCacheTag(url) {
+  if (!DEV_MODEL_CACHE_TAG) return url;
+  const delimiter = url.includes('?') ? '&' : '?';
+  return `${url}${delimiter}v=${DEV_MODEL_CACHE_TAG}`;
+}
 
 const templates = new Map();
 let preloadPromise = null;
@@ -50,13 +66,19 @@ export function computeFairyCeilingClearance(root, groundOffset = FAIRY_VISUAL_G
 
 function cloneMaterials(root) {
   root.traverse((node) => {
-    if (!node.isMesh) return;
+    if (!node?.isMesh) return;
     if (Array.isArray(node.material)) {
       node.material = node.material.map((material) => material.clone());
       return;
     }
     node.material = node.material.clone();
   });
+}
+
+export function cloneModelTemplate(template) {
+  const instance = cloneSkinnedScene(template);
+  cloneMaterials(instance);
+  return instance;
 }
 
 function applyShadowProfile(key, root) {
@@ -100,6 +122,22 @@ function attachRuntimeHandles(key, root) {
     root.userData.exhaust = root.getObjectByName('rocketExhaust') ?? null;
   }
 
+  if (key === 'fan') {
+    root.userData.bladeGroup = root.getObjectByName('fanBladeGroup') ?? null;
+    root.userData.coreGlow = root.getObjectByName('fanCoreGlow') ?? null;
+  }
+
+  if (key === 'cloud-head' || key === 'cloud-segment') {
+    const puffs = [];
+    root.traverse((node) => {
+      if (node?.isMesh && node.name.startsWith('cloudPuff')) {
+        puffs.push(node);
+      }
+    });
+    root.userData.puffs = puffs;
+    root.userData.lightning = root.getObjectByName('lightning') ?? null;
+  }
+
   if (key === 'dome') {
     root.traverse((node) => {
       if (!node.isMesh || !node.material?.transparent) return;
@@ -122,7 +160,7 @@ export async function preloadModelLibrary() {
 
   preloadPromise = Promise.all(Object.entries(MODEL_URLS).map(async ([key, url]) => {
     try {
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.loadAsync(withCacheTag(url));
       const template = gltf.scene;
       applyShadowProfile(key, template);
       templates.set(key, template);
@@ -138,8 +176,7 @@ export function createModelInstance(key) {
   const template = templates.get(key);
   if (!template) return null;
 
-  const instance = template.clone(true);
-  cloneMaterials(instance);
+  const instance = cloneModelTemplate(template);
   applyShadowProfile(key, instance);
   return attachRuntimeHandles(key, instance);
 }

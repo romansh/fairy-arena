@@ -32,6 +32,7 @@ describe('RuntimeTuning normalization', () => {
       playerFlightSpeed: 99,
       botFlightSpeed: 0.1,
       pointBlankPushRadii: 999,
+      shotPower: 999,
       freezeDuration: 100,
       initialTeamSize: 999,
       crystalSpeedMul: 0.1,
@@ -43,7 +44,8 @@ describe('RuntimeTuning normalization', () => {
     expect(result.fanLift).toBe(8.0); // max
     expect(result.playerFlightSpeed).toBe(2.2); // max
     expect(result.botFlightSpeed).toBe(0.6); // min
-    expect(result.pointBlankPushRadii).toBe(100); // max
+    expect(result.pointBlankPushRadii).toBe(50); // max
+    expect(result.shotPower).toBe(20); // max
     expect(result.freezeDuration).toBe(3.0); // max
     expect(result.teamCount).toBe(2); // fixed
     expect(result.initialTeamSize).toBe(10); // max

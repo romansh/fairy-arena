@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Entity } from './Entity.js';
 import {
   MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, MOMENTUM_DECAY,
-  STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, COLOR_PLAYER
+  STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, FAIRY_AIM_COLLISION_RADIUS, COLOR_PLAYER
 } from '../constants.js';
 import { createFairyMesh } from '../utils/ProceduralModels.js';
 
@@ -18,6 +18,7 @@ export class Fairy extends Entity {
     this.color = color;
     this.radius = FAIRY_RADIUS;
     this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
+    this.aimCollisionRadius = FAIRY_AIM_COLLISION_RADIUS;
     this.staticCollisionRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
 
     // momentum weapon system
@@ -159,41 +160,48 @@ export class Fairy extends Entity {
     const downwardDrag = Math.max(0, -this.velocity.y) * 0.12;
     const flapRate = 2.4 + upwardBoost + (this._isStalling ? 0.9 : 0) - downwardDrag;
     this._wingTime += dt * Math.max(1.8, flapRate);
-    const wings = this.mesh?.userData.wings;
-    if (!wings) return;
-    const baseLeftZ = wings[0].userData.baseRotZ ?? wings[0].rotation.z;
-    const baseRightZ = wings[1].userData.baseRotZ ?? wings[1].rotation.z;
-    const baseLeftX = wings[0].userData.baseRotX ?? wings[0].rotation.x;
-    const baseRightX = wings[1].userData.baseRotX ?? wings[1].rotation.x;
+    const [leftWing, rightWing] = this.mesh?.userData.wings ?? [];
+    if (!leftWing || !rightWing) return;
+    const baseLeftZ = leftWing.userData.baseRotZ ?? leftWing.rotation.z;
+    const baseRightZ = rightWing.userData.baseRotZ ?? rightWing.rotation.z;
+    const baseLeftX = leftWing.userData.baseRotX ?? leftWing.rotation.x;
+    const baseRightX = rightWing.userData.baseRotX ?? rightWing.rotation.x;
     const swing = Math.sin(this._wingTime);
     const flutter = swing > 0 ? swing * 0.18 : swing * 0.34;
     const lift = Math.cos(this._wingTime * 0.5) * 0.06;
-    wings[0].rotation.z = baseLeftZ + flutter;
-    wings[1].rotation.z = baseRightZ - flutter;
-    wings[0].rotation.x = baseLeftX + lift;
-    wings[1].rotation.x = baseRightX + lift;
+    leftWing.rotation.z = baseLeftZ + flutter;
+    rightWing.rotation.z = baseRightZ - flutter;
+    leftWing.rotation.x = baseLeftX + lift;
+    rightWing.rotation.x = baseRightX + lift;
   }
 
   _updateVisuals() {
     if (!this.mesh) return;
 
     // wing glow based on charge
-    const wingMat = this.mesh.userData.wingMat;
-    if (wingMat) {
-      wingMat.emissiveIntensity = 0.06 + this.chargeLevel * 0.18 + (this.isObjective ? 0.12 : 0);
-      wingMat.opacity = 0.82;
+    const wingMaterials = this.mesh.userData.wingMaterials?.length
+      ? this.mesh.userData.wingMaterials
+      : (this.mesh.userData.wingMat ? [this.mesh.userData.wingMat] : []);
+    for (const wingMat of wingMaterials) {
+      if (!wingMat) continue;
+      wingMat.emissiveIntensity = 0.34 + this.chargeLevel * 0.34 + (this.isObjective ? 0.14 : 0);
+      wingMat.transparent = true;
+      wingMat.opacity = THREE.MathUtils.clamp(0.58 - this.chargeLevel * 0.06 - this._fireVisual * 0.04, 0.42, 0.62);
+      wingMat.depthWrite = true;
+      wingMat.depthTest = true;
+      wingMat.side = THREE.DoubleSide;
     }
 
     // body glow on invulnerability
     const glow = this.mesh.userData.glow;
     if (glow?.material) {
       const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
-      glow.material.emissiveIntensity = this.isInvulnerable
-        ? 1.3
-        : (0.18 + this.chargeLevel * 0.22 + this._fireVisual * 0.35 + objectivePulse);
+      glow.material.emissiveIntensity = (this.isInvulnerable
+        ? 1.45
+        : (0.56 + this.chargeLevel * 0.46 + this._fireVisual * 0.56 + objectivePulse)) * 0.62;
       const scale = this.isInvulnerable
-        ? 1.28
-        : (0.9 + this.chargeLevel * 0.12 + this._fireVisual * 0.08 + (this.isObjective ? 0.2 : 0));
+        ? 1.32
+        : (1.04 + this.chargeLevel * 0.2 + this._fireVisual * 0.14 + (this.isObjective ? 0.24 : 0));
       glow.scale.setScalar(scale);
     }
 
@@ -218,16 +226,16 @@ export class Fairy extends Entity {
       const starScale = 0.8 + this.chargeLevel * 0.8 + this._fireVisual * 1.25;
       star.scale.setScalar(starScale);
       if (star.material) {
-        star.material.emissiveIntensity = 0.5 + this.chargeLevel * 0.6 + this._fireVisual * 1.1 + (this.isObjective ? 1.4 : 0);
+        star.material.emissiveIntensity = (0.7 + this.chargeLevel * 0.72 + this._fireVisual * 1.2 + (this.isObjective ? 1.5 : 0)) * 0.5;
       }
     }
 
     // invulnerability shimmer
     const bodyMat = this.mesh.userData.bodyMat;
     if (bodyMat && this.isInvulnerable) {
-      bodyMat.emissiveIntensity = 0.3 + Math.sin(performance.now() * 0.01) * 0.2;
+      bodyMat.emissiveIntensity = (0.46 + Math.sin(performance.now() * 0.01) * 0.22) * 0.5;
     } else if (bodyMat) {
-      bodyMat.emissiveIntensity = 0.15 + this.chargeLevel * 0.15 + (this.isObjective ? 0.28 : 0);
+      bodyMat.emissiveIntensity = (0.42 + this.chargeLevel * 0.34 + (this.isObjective ? 0.38 : 0)) * 0.62;
     }
   }
 
@@ -237,6 +245,10 @@ export class Fairy extends Entity {
 
   getCloudCaptureRadius() {
     return this.cloudCaptureRadius ?? this.radius;
+  }
+
+  getAimCollisionRadius() {
+    return Math.max(this.aimCollisionRadius ?? 0, this.cloudCaptureRadius ?? 0, this.radius);
   }
 
   getStaticCollisionRadius() {

@@ -1,4 +1,5 @@
 import { ASSISTED_PHASE_1_DURATION, ASSISTED_PHASE_2_DURATION } from '../constants.js';
+import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
 const COUNTDOWN_STEP_MS = 320;
 const COUNTDOWN_SEQUENCE = ['3', '2', '1', 'GO'];
@@ -10,24 +11,12 @@ export class IntroFlow {
     this._timer = 0;
     this._clickPrompt = document.getElementById('click-prompt');
     this._clickPromptText = this._clickPrompt?.querySelector?.('.text') ?? null;
+    ensureInternalUiTheme();
     this._countdownEl = document.getElementById('intro-countdown');
     if (!this._countdownEl && typeof document !== 'undefined') {
       this._countdownEl = document.createElement('div');
       this._countdownEl.id = 'intro-countdown';
-      this._countdownEl.style.cssText = [
-        'position:fixed',
-        'left:50%',
-        'top:50%',
-        'transform:translate(-50%,-54%)',
-        'z-index:24',
-        'pointer-events:none',
-        'font:900 112px/1 system-ui,sans-serif',
-        'letter-spacing:6px',
-        'color:#f5fbff',
-        'text-shadow:0 0 24px rgba(122,225,255,0.5), 0 0 56px rgba(255,130,220,0.22)',
-        'opacity:0',
-        'transition:opacity 120ms ease',
-      ].join(';');
+      this._countdownEl.className = 'fa-ui-countdown';
       document.body.appendChild(this._countdownEl);
     }
     this._stateStartTime = performance.now();

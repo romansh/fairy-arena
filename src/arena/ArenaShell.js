@@ -6,15 +6,28 @@ const _textureVariantCache = new Map();
 const _floorTextureCache = new Map();
 const REALISTIC_TEXTURE_PRESETS = new Set(['brick', 'cement', 'tiles', 'concrete']);
 const ARENA_ROLE_COLORS = Object.freeze({
-  shell: 0xe3edf6,
-  shellDark: 0x89a4bb,
-  accent: 0x36d9ff,
-  accentSoft: 0x9aefff,
-  accentWarm: 0xff8fcb,
-  deck: 0xcfd9e2,
-  deckShadow: 0x8b9bab,
+  shell: 0xfff4ff,
+  shellDark: 0xcdb8dc,
+  accent: 0x7cd8ff,
+  accentSoft: 0xc7f3ff,
+  accentWarm: 0xff9dcd,
+  deck: 0xf6e0ff,
+  deckShadow: 0xc6afd8,
 });
 const AUDIENCE_COLORS = [0xdff7ff, 0xffd0ea, 0xaef0ff, 0xffedb0, 0xc6d4ff, 0xd4ffe2, 0xfde0c7];
+const TEXTURE_STYLE_PRESETS = Object.freeze({
+  'sky-panels': Object.freeze({ color: 0xf4f3ff, roughness: 0.42, metalness: 0.04, emissive: 0xd4a6ea, emissiveIntensity: 0.18, opacity: 0.94 }),
+  'ion-mesh': Object.freeze({ color: 0xe8f8ff, roughness: 0.34, metalness: 0.08, emissive: 0x8bcfff, emissiveIntensity: 0.22, opacity: 0.95 }),
+  'neon-grid': Object.freeze({ color: 0xf8efff, roughness: 0.28, metalness: 0.08, emissive: 0xff9bcc, emissiveIntensity: 0.26, opacity: 0.95 }),
+  'glass-grid': Object.freeze({ color: 0xfffeff, roughness: 0.62, metalness: 0.01, emissive: 0xd7c0e9, emissiveIntensity: 0.12, opacity: 0.2, transparent: true }),
+  'hex-grid': Object.freeze({ color: 0xeef5ff, roughness: 0.4, metalness: 0.08, emissive: 0x9ccfff, emissiveIntensity: 0.18, opacity: 0.96 }),
+  concrete: Object.freeze({ color: 0xbfae95, roughness: 0.92, metalness: 0.02, emissive: 0x2b241d, emissiveIntensity: 0.04, opacity: 1 }),
+  brick: Object.freeze({ color: 0xb88562, roughness: 0.86, metalness: 0.02, emissive: 0x3b2418, emissiveIntensity: 0.05, opacity: 1 }),
+  cement: Object.freeze({ color: 0xcab9a1, roughness: 0.9, metalness: 0.03, emissive: 0x2d281f, emissiveIntensity: 0.04, opacity: 1 }),
+  tiles: Object.freeze({ color: 0xe3d6c4, roughness: 0.64, metalness: 0.04, emissive: 0x241d17, emissiveIntensity: 0.05, opacity: 1 }),
+  'warning-stripes': Object.freeze({ color: 0xc7853e, roughness: 0.44, metalness: 0.18, emissive: 0x5e3208, emissiveIntensity: 0.22, opacity: 0.96 }),
+});
+const CEILING_LED_COLORS = [0x87ddff, 0xffb1d6, 0xffe39b, 0xb8f7ff, 0xd2c4ff, 0xffc7a8];
 
 function createNoise(ctx, width, height, count, palette, minSize = 0.5, maxSize = 3) {
   for (let i = 0; i < count; i++) {
@@ -125,7 +138,7 @@ function createPatternTexture(preset) {
       ctx.stroke();
     }
   } else if (preset === 'glass-grid') {
-    ctx.strokeStyle = 'rgba(165, 230, 255, 0.45)';
+    ctx.strokeStyle = 'rgba(215, 185, 155, 0.45)';
     ctx.lineWidth = 2;
     for (let x = 0; x <= canvas.width; x += 32) {
       ctx.beginPath();
@@ -198,9 +211,9 @@ function createPatternTexture(preset) {
     }
   } else if (preset === 'cement') {
     const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-    gradient.addColorStop(0, '#9a9b97');
-    gradient.addColorStop(0.5, '#7f817d');
-    gradient.addColorStop(1, '#6b6d69');
+    gradient.addColorStop(0, '#cfbea7');
+    gradient.addColorStop(0.5, '#b8a48a');
+    gradient.addColorStop(1, '#98836a');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -232,8 +245,8 @@ function createPatternTexture(preset) {
 
     for (let y = 0; y < canvas.height; y += tileSize) {
       for (let x = 0; x < canvas.width; x += tileSize) {
-        const shade = 218 + ((x + y) / tileSize) % 3 * 6;
-        ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 2})`;
+        const shade = 220 + ((x + y) / tileSize) % 3 * 5;
+        ctx.fillStyle = `rgb(${shade + 10}, ${shade + 3}, ${shade - 8})`;
         ctx.fillRect(x + 1, y + 1, tileSize - 2, tileSize - 2);
       }
     }
@@ -293,24 +306,51 @@ function getTextureVariant(preset, repeatX = 3, repeatY = 2) {
 }
 
 function createMaterial(preset, color, options = {}) {
+  const style = TEXTURE_STYLE_PRESETS[preset] ?? TEXTURE_STYLE_PRESETS['sky-panels'];
   const isRealistic = REALISTIC_TEXTURE_PRESETS.has(preset);
   const repeatX = options.repeatX ?? 3;
   const repeatY = options.repeatY ?? 2;
-  const material = new THREE.MeshStandardMaterial({
-    color: isRealistic && !options.debug ? 0xffffff : color,
-    roughness: isRealistic ? 0.78 : (options.roughness ?? 0.34),
-    metalness: isRealistic ? 0.05 : (options.metalness ?? 0.1),
-    transparent: isRealistic && !options.debug ? false : (options.transparent ?? true),
-    opacity: isRealistic && !options.debug ? 1 : (options.opacity ?? 0.74),
-    side: THREE.DoubleSide,
-    emissive: isRealistic && !options.debug ? 0x000000 : (options.emissive ?? 0x103244),
-    emissiveIntensity: isRealistic && !options.debug ? 0 : (options.emissiveIntensity ?? 0.11),
-    wireframe: options.wireframe ?? false,
-  });
+  const transparent = options.transparent ?? false;
+  const role = options.role ?? 'wall';
+  const roleBrightness = role === 'ceiling' ? 0.05 : 0;
   const texture = getTextureVariant(preset, repeatX, repeatY);
-  if (texture) {
-    material.map = texture;
+  if (preset === 'glass-grid' && !options.debug) {
+    const glass = new THREE.MeshStandardMaterial({
+      color: 0xfffaf5,
+      roughness: Math.min(0.82, style.roughness + 0.08),
+      metalness: style.metalness,
+      transparent: true,
+      opacity: role === 'ceiling' ? Math.max(0.24, style.opacity - 0.01) : Math.max(0.28, style.opacity),
+      side: THREE.DoubleSide,
+      emissive: 0xe6d4c0,
+      emissiveIntensity: role === 'ceiling' ? 0.15 : 0.12,
+      depthWrite: false,
+    });
+    if (texture) glass.map = texture;
+    return glass;
   }
+
+  const materialColor = new THREE.Color(options.debug ? color : style.color);
+  if (!options.debug && roleBrightness > 0) {
+    materialColor.offsetHSL(0, 0, roleBrightness);
+  }
+
+  const material = new THREE.MeshStandardMaterial({
+    color: materialColor,
+    roughness: options.debug ? (options.roughness ?? 0.34) : style.roughness,
+    metalness: options.debug ? (options.metalness ?? 0.1) : style.metalness,
+    transparent: options.debug ? transparent : (style.transparent ?? false),
+    opacity: options.debug ? (options.opacity ?? 0.74) : style.opacity,
+    side: THREE.DoubleSide,
+    emissive: options.debug ? (options.emissive ?? 0x103244) : style.emissive,
+    emissiveIntensity: options.debug ? (options.emissiveIntensity ?? 0.11) : style.emissiveIntensity,
+    wireframe: options.wireframe ?? false,
+    depthWrite: options.depthWrite ?? !(options.debug ? transparent : (style.transparent ?? false)),
+  });
+  if (!options.debug && isRealistic) {
+    material.envMapIntensity = role === 'ceiling' ? 0.8 : 0.65;
+  }
+  if (texture) material.map = texture;
   return material;
 }
 
@@ -337,14 +377,18 @@ function createLabelTexture(label, options = {}) {
   ctx.strokeRect(26, 26, width - 52, height - 52);
 
   ctx.font = `900 ${options.titleSize ?? 70}px sans-serif`;
-  ctx.fillStyle = options.titleColor ?? '#dffaff';
+  const titleGradient = ctx.createLinearGradient(width * 0.18, 0, width * 0.82, height);
+  titleGradient.addColorStop(0, options.titleColorStart ?? '#78f7ff');
+  titleGradient.addColorStop(0.5, options.titleColorMid ?? '#fff27f');
+  titleGradient.addColorStop(1, options.titleColorEnd ?? '#ff97d1');
+  ctx.fillStyle = options.titleColor ?? titleGradient;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, width * 0.5, height * 0.48);
 
   if (options.subLabel) {
     ctx.font = `700 ${options.subSize ?? 26}px sans-serif`;
-    ctx.fillStyle = options.subColor ?? '#7ce3ff';
+    ctx.fillStyle = options.subColor ?? '#9effc9';
     ctx.fillText(options.subLabel, width * 0.5, height * 0.76);
   }
 
@@ -403,7 +447,7 @@ function createMirrorDeckTexture(config) {
     const mid = (start + end) * 0.5;
     const tx = center + Math.cos(mid) * radius * 0.76;
     const ty = center + Math.sin(mid) * radius * 0.76;
-    ctx.fillStyle = 'rgba(226, 247, 255, 0.9)';
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(132, 248, 255, 0.92)' : 'rgba(255, 228, 129, 0.9)';
     ctx.font = '900 54px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -546,6 +590,75 @@ function getPerimeterAnchor(config, angle, inset = 0.7) {
   return { x, z, yaw: Math.atan2(x, z) + Math.PI };
 }
 
+function pseudoRandom(index, seed = 0) {
+  const value = Math.sin(index * 127.1 + seed * 311.7) * 43758.5453123;
+  return value - Math.floor(value);
+}
+
+function getDistributedInteriorAnchors(config, count, inset = 2.2) {
+  const anchors = [];
+  if (count <= 0) return anchors;
+
+  const centerClearance = Math.max(2.2, Math.min(config.width, config.depth) * 0.12);
+  if (config.shape === 'rectangular') {
+    const halfWidth = Math.max(2, config.width * 0.5 - inset);
+    const halfDepth = Math.max(2, config.depth * 0.5 - inset);
+    const cols = Math.max(1, Math.ceil(Math.sqrt(count * (halfWidth / Math.max(0.001, halfDepth)))));
+    const rows = Math.max(1, Math.ceil(count / cols));
+
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const u = (col + 0.5) / cols;
+      const v = (row + 0.5) / rows;
+      const jitterX = (pseudoRandom(i, 1) - 0.5) * (halfWidth / Math.max(6, cols * 3));
+      const jitterZ = (pseudoRandom(i, 2) - 0.5) * (halfDepth / Math.max(6, rows * 3));
+      let x = THREE.MathUtils.lerp(-halfWidth, halfWidth, u) + jitterX;
+      let z = THREE.MathUtils.lerp(-halfDepth, halfDepth, v) + jitterZ;
+
+      const centerDist = Math.hypot(x, z);
+      if (centerDist < centerClearance) {
+        if (centerDist < 0.001) {
+          x = centerClearance;
+          z = 0;
+        } else {
+          const scale = centerClearance / centerDist;
+          x *= scale;
+          z *= scale;
+        }
+      }
+
+      anchors.push({ x, z, yaw: Math.atan2(x, z) + Math.PI });
+    }
+    return anchors;
+  }
+
+  const maxX = Math.max(2, config.width * 0.5 - inset);
+  const maxZ = Math.max(2, config.depth * 0.5 - inset);
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const t = (i + 0.5) / count;
+    const radius = Math.sqrt(t);
+    const jitter = (pseudoRandom(i, 3) - 0.5) * 0.32;
+    const angle = i * goldenAngle + jitter;
+    let x = Math.cos(angle) * maxX * radius;
+    let z = Math.sin(angle) * maxZ * radius;
+    const centerDist = Math.hypot(x, z);
+    if (centerDist < centerClearance) {
+      if (centerDist < 0.001) {
+        x = centerClearance;
+        z = 0;
+      } else {
+        const scale = centerClearance / centerDist;
+        x *= scale;
+        z *= scale;
+      }
+    }
+    anchors.push({ x, z, yaw: Math.atan2(x, z) + Math.PI });
+  }
+  return anchors;
+}
+
 function createArenaFloorGeometry(config, inset = 0) {
   if (config.shape === 'rectangular') {
     return new THREE.PlaneGeometry(
@@ -565,15 +678,16 @@ function createGround(config) {
   const geometry = createArenaFloorGeometry(config, groundInset);
   const groundSize = Math.max(config.width, config.depth) + 16;
   const material = new THREE.MeshStandardMaterial({
-    color: 0xdff7ff,
-    roughness: 0.16,
-    metalness: 0.68,
-    emissive: 0x2f7fa1,
-    emissiveIntensity: 0.2,
+    color: 0xfff0ff,
+    roughness: 0.42,
+    metalness: 0.08,
+    emissive: 0xd8a6df,
+    emissiveIntensity: 0.18,
+    flatShading: true,
   });
-  material.map = getTextureVariant('neon-grid', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
-    ?? createMirrorDeckTexture(config)
-    ?? getTextureVariant('sky-panels', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18));
+  material.map = getTextureVariant('sky-panels', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
+    ?? getTextureVariant('neon-grid', Math.max(3, groundSize / 18), Math.max(3, groundSize / 18))
+    ?? createMirrorDeckTexture(config);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'arena-ground';
   mesh.rotation.x = -Math.PI / 2;
@@ -586,25 +700,32 @@ function createAccentMaterial(color, options = {}) {
   return new THREE.MeshStandardMaterial({
     color,
     emissive: options.emissive ?? color,
-    emissiveIntensity: options.emissiveIntensity ?? 0.22,
-    metalness: options.metalness ?? 0.36,
-    roughness: options.roughness ?? 0.28,
+    emissiveIntensity: options.emissiveIntensity ?? 0.3,
+    metalness: options.metalness ?? 0.08,
+    roughness: options.roughness ?? 0.44,
     transparent: options.transparent ?? false,
     opacity: options.opacity ?? 1,
     side: options.side ?? THREE.DoubleSide,
     depthWrite: options.depthWrite ?? true,
+    depthTest: options.depthTest ?? true,
+    flatShading: options.flatShading ?? true,
   });
 }
 
 function createStructuralMaterial(color, options = {}) {
   return new THREE.MeshStandardMaterial({
     color,
-    emissive: options.emissive ?? 0x182736,
-    emissiveIntensity: options.emissiveIntensity ?? 0.05,
-    metalness: options.metalness ?? 0.28,
-    roughness: options.roughness ?? 0.42,
+    emissive: options.emissive ?? 0x5f6eb0,
+    emissiveIntensity: options.emissiveIntensity ?? 0.08,
+    metalness: options.metalness ?? 0.06,
+    roughness: options.roughness ?? 0.58,
     side: options.side ?? THREE.DoubleSide,
+    flatShading: options.flatShading ?? true,
   });
+}
+
+function getLedColor(index) {
+  return CEILING_LED_COLORS[index % CEILING_LED_COLORS.length];
 }
 
 function addFloorStage(root, config) {
@@ -651,14 +772,6 @@ function addAudienceSeats(root, config) {
 
 function addCylindricalAccents(root, config) {
   const radius = Math.max(4, Math.min(config.width, config.depth) * 0.5 - 0.65);
-  const topRing = new THREE.Mesh(
-    new THREE.TorusGeometry(radius, 0.12, 8, 72),
-    createAccentMaterial(ARENA_ROLE_COLORS.accentSoft, { emissiveIntensity: 0.42, transparent: true, opacity: 0.88, depthWrite: false }),
-  );
-  topRing.rotation.x = Math.PI * 0.5;
-  topRing.position.y = config.height - 0.42;
-  root.add(topRing);
-
   const bottomRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius - 0.15, 0.1, 8, 72),
     createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1c4054, emissiveIntensity: 0.12, roughness: 0.28 }),
@@ -670,17 +783,35 @@ function addCylindricalAccents(root, config) {
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x20455d, emissiveIntensity: 0.1, roughness: 0.3 });
   const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.28, transparent: true, opacity: 0.78, depthWrite: false });
   const ribCount = 14;
+  const ribGeometry = new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22);
+  const ribInstances = new THREE.InstancedMesh(ribGeometry, ribMat, ribCount);
+  const ribDummy = new THREE.Object3D();
   for (let index = 0; index < ribCount; index++) {
     const angle = (index / ribCount) * Math.PI * 2;
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22), ribMat);
-    rib.position.set(Math.cos(angle) * (radius - 0.14), config.height * 0.5, Math.sin(angle) * (radius - 0.14));
-    rib.lookAt(0, rib.position.y, 0);
-    root.add(rib);
+    ribDummy.position.set(Math.cos(angle) * (radius - 0.14), config.height * 0.5, Math.sin(angle) * (radius - 0.14));
+    ribDummy.lookAt(0, ribDummy.position.y, 0);
+    ribDummy.updateMatrix();
+    ribInstances.setMatrixAt(index, ribDummy.matrix);
 
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), lightMat);
+    const ledColor = getLedColor(index);
+    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), createAccentMaterial(ledColor, { emissiveIntensity: 0.36, transparent: true, opacity: 0.8, depthWrite: false }));
     light.position.set(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
     light.lookAt(0, light.position.y, 0);
     root.add(light);
+  }
+  ribInstances.instanceMatrix.needsUpdate = true;
+  root.add(ribInstances);
+
+  for (let index = 0; index < ribCount; index++) {
+    const ledColor = getLedColor(index);
+    const arc = new THREE.Mesh(
+      new THREE.TorusGeometry(radius - 0.04, 0.035, 8, 16, (Math.PI * 2) / ribCount * 0.82),
+      createAccentMaterial(ledColor, { emissiveIntensity: 0.52, transparent: true, opacity: 0.86, depthWrite: false }),
+    );
+    arc.rotation.x = Math.PI * 0.5;
+    arc.rotation.z = (index / ribCount) * Math.PI * 2;
+    arc.position.y = config.height - 0.22;
+    root.add(arc);
   }
 }
 
@@ -689,6 +820,7 @@ function addRectangularAccents(root, config) {
   const halfDepth = config.depth * 0.5;
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1d3950, emissiveIntensity: 0.1, roughness: 0.32 });
   const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: false });
+  const topTrimMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.24, transparent: false, opacity: 1, depthWrite: true });
   const cornerPositions = [
     [-halfWidth + 0.45, halfDepth - 0.45],
     [halfWidth - 0.45, halfDepth - 0.45],
@@ -706,15 +838,22 @@ function addRectangularAccents(root, config) {
     root.add(strip);
   }
 
-  const topX = new THREE.Mesh(new THREE.BoxGeometry(config.width - 1.2, 0.18, 0.12), lightMat);
-  topX.position.set(0, config.height - 0.35, -halfDepth + 0.22);
-  const topX2 = topX.clone();
-  topX2.position.z *= -1;
-  const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, config.depth - 1.2), lightMat);
-  topZ.position.set(-halfWidth + 0.22, config.height - 0.35, 0);
-  const topZ2 = topZ.clone();
-  topZ2.position.x *= -1;
-  root.add(topX, topX2, topZ, topZ2);
+  const segmentCount = 8;
+  const widthSegment = (config.width - 1.2) / segmentCount;
+  const depthSegment = (config.depth - 1.2) / segmentCount;
+  for (let index = 0; index < segmentCount; index++) {
+    const ledColor = getLedColor(index);
+    const ledMat = createAccentMaterial(ledColor, { emissiveIntensity: 0.46, transparent: true, opacity: 0.84, depthWrite: false });
+    const topX = new THREE.Mesh(new THREE.BoxGeometry(widthSegment - 0.08, 0.18, 0.12), ledMat);
+    topX.position.set(-halfWidth + 0.6 + widthSegment * (index + 0.5), config.height - 0.35, -halfDepth + 0.22);
+    const topX2 = topX.clone();
+    topX2.position.z *= -1;
+    const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, depthSegment - 0.08), ledMat);
+    topZ.position.set(-halfWidth + 0.22, config.height - 0.35, -halfDepth + 0.6 + depthSegment * (index + 0.5));
+    const topZ2 = topZ.clone();
+    topZ2.position.x *= -1;
+    root.add(topX, topX2, topZ, topZ2);
+  }
 }
 
 function addCyberAccents(root, config) {
@@ -786,10 +925,17 @@ function addGlassColumns(root, config) {
   const obstacleDefs = [];
   const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: false, roughness: 0.08, metalness: 0.22 });
   const ringMat = createAccentMaterial(0x90efff, { emissiveIntensity: 0.42, transparent: true, opacity: 0.76, depthWrite: false });
-  for (let i = 0; i < 6; i++) {
-    const anchor = getPerimeterAnchor(config, (i / 6) * Math.PI * 2 + Math.PI / 6, 1.85);
+  const footprint = Math.sqrt(Math.max(1, config.width * config.depth));
+  const columnCount = THREE.MathUtils.clamp(Math.round(4 + footprint / 28), 4, 8);
+  const anchors = getDistributedInteriorAnchors(config, columnCount, 2.8);
+  const columnBaseY = Math.max(0.9, config.height * 0.08);
+  const stepCount = Math.max(1, Math.round(config.glassColumnHeightFifths));
+  for (let i = 0; i < anchors.length; i++) {
+    const anchor = anchors[i];
     const column = new THREE.Group();
-    const height = 7.4 + (i % 3) * 0.95;
+    const columnHeightFifths = 1 + (i % stepCount);
+    const maxHeight = Math.max(2.2, config.height - columnBaseY - 1.25);
+    const height = Math.min(config.height * (columnHeightFifths / 5), maxHeight);
     const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, height, 14, 1, true), glassMat);
     shell.position.y = height * 0.5;
     const ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 8, 20), ringMat);
@@ -828,7 +974,7 @@ function addGlassColumns(root, config) {
       columnInfo.bubbles.push(bubble);
     }
 
-    column.position.set(anchor.x * 0.76, 0, anchor.z * 0.76);
+    column.position.set(anchor.x, columnBaseY, anchor.z);
     root.add(column);
     columns.push(columnInfo);
     obstacleDefs.push({
@@ -836,7 +982,7 @@ function addGlassColumns(root, config) {
       y: column.position.y,
       z: column.position.z,
       radius: 0.78,
-      collisionTop: height + 0.12,
+      collisionTop: height + 0.16,
     });
   }
 
@@ -852,11 +998,14 @@ function addCircularShell(root, config, wallMaterial, ceilingMaterial) {
     : Math.max(0.25, Math.min(config.roundingStartHeight, config.height));
   const capHeight = Math.max(0, config.height - wallHeight);
 
+  const matteGlassWall = config.wallTexture === 'glass-grid';
+  const matteGlassCeiling = config.ceilingTexture === 'glass-grid';
+
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 48, 1, true), wallMaterial);
   wall.scale.set(halfWidth, wallHeight, halfDepth);
   wall.position.y = wallHeight * 0.5;
-  wall.castShadow = true;
-  wall.receiveShadow = true;
+  wall.castShadow = !matteGlassWall;
+  wall.receiveShadow = !matteGlassWall;
   root.add(wall);
 
   if (capHeight > 0.05 && config.shape !== 'cylindrical') {
@@ -866,15 +1015,15 @@ function addCircularShell(root, config, wallMaterial, ceilingMaterial) {
     );
     cap.scale.set(halfWidth, capHeight, halfDepth);
     cap.position.y = wallHeight;
-    cap.castShadow = true;
-    cap.receiveShadow = true;
+    cap.castShadow = !matteGlassCeiling;
+    cap.receiveShadow = !matteGlassCeiling;
     root.add(cap);
   } else {
     const ceiling = new THREE.Mesh(new THREE.CircleGeometry(1, 48), ceilingMaterial);
     ceiling.rotation.x = Math.PI / 2;
     ceiling.scale.set(halfWidth, halfDepth, 1);
     ceiling.position.y = config.height;
-    ceiling.receiveShadow = true;
+    ceiling.receiveShadow = !matteGlassCeiling;
     root.add(ceiling);
   }
 }
@@ -884,37 +1033,40 @@ function addRectangularShell(root, config, wallMaterial, ceilingMaterial) {
   const halfDepth = config.depth * 0.5;
   const wallHeight = config.height;
 
+  const matteGlassWall = config.wallTexture === 'glass-grid';
+  const matteGlassCeiling = config.ceilingTexture === 'glass-grid';
+
   const north = new THREE.Mesh(new THREE.PlaneGeometry(config.width, wallHeight), wallMaterial);
   north.position.set(0, wallHeight * 0.5, -halfDepth);
-  north.receiveShadow = true;
-  north.castShadow = true;
+  north.receiveShadow = !matteGlassWall;
+  north.castShadow = !matteGlassWall;
   root.add(north);
 
   const south = new THREE.Mesh(new THREE.PlaneGeometry(config.width, wallHeight), wallMaterial);
   south.position.set(0, wallHeight * 0.5, halfDepth);
   south.rotation.y = Math.PI;
-  south.receiveShadow = true;
-  south.castShadow = true;
+  south.receiveShadow = !matteGlassWall;
+  south.castShadow = !matteGlassWall;
   root.add(south);
 
   const west = new THREE.Mesh(new THREE.PlaneGeometry(config.depth, wallHeight), wallMaterial);
   west.position.set(-halfWidth, wallHeight * 0.5, 0);
   west.rotation.y = Math.PI * 0.5;
-  west.receiveShadow = true;
-  west.castShadow = true;
+  west.receiveShadow = !matteGlassWall;
+  west.castShadow = !matteGlassWall;
   root.add(west);
 
   const east = new THREE.Mesh(new THREE.PlaneGeometry(config.depth, wallHeight), wallMaterial);
   east.position.set(halfWidth, wallHeight * 0.5, 0);
   east.rotation.y = -Math.PI * 0.5;
-  east.receiveShadow = true;
-  east.castShadow = true;
+  east.receiveShadow = !matteGlassWall;
+  east.castShadow = !matteGlassWall;
   root.add(east);
 
   const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(config.width, config.depth), ceilingMaterial);
   ceiling.rotation.x = Math.PI * 0.5;
   ceiling.position.y = config.height;
-  ceiling.receiveShadow = true;
+  ceiling.receiveShadow = !matteGlassCeiling;
   root.add(ceiling);
 }
 
@@ -926,12 +1078,14 @@ export function buildArenaShell(configValue, options = {}) {
 
   const wallMaterial = options.wallMaterial ?? createMaterial(
     config.wallTexture,
-    options.debug ? 0x2de2ff : 0x9fbed3,
+    options.debug ? 0x2de2ff : 0xfff6ff,
     {
+      role: 'wall',
       debug: options.debug ?? false,
-      opacity: options.debug ? 0.18 : 0.58,
-      emissive: options.debug ? 0x0e6d85 : 0x14202c,
-      emissiveIntensity: options.debug ? 0.75 : 0.22,
+      transparent: options.debug ?? false,
+      opacity: options.debug ? 0.18 : 1,
+      emissive: options.debug ? 0x0e6d85 : 0xf1b9dd,
+      emissiveIntensity: options.debug ? 0.75 : 0.2,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 18),
       repeatY: Math.max(2, config.height / 14),
@@ -939,12 +1093,14 @@ export function buildArenaShell(configValue, options = {}) {
   );
   const ceilingMaterial = options.ceilingMaterial ?? createMaterial(
     config.ceilingTexture,
-    options.debug ? 0xff9866 : 0xe7fbff,
+    options.debug ? 0xff9866 : 0xf4f3ff,
     {
+      role: 'ceiling',
       debug: options.debug ?? false,
+      transparent: options.debug ?? false,
       opacity: options.debug ? 0.16 : 1,
-      emissive: options.debug ? 0x7b2d08 : 0x224d68,
-      emissiveIntensity: options.debug ? 0.7 : 0.22,
+      emissive: options.debug ? 0x7b2d08 : 0xb7cbff,
+      emissiveIntensity: options.debug ? 0.7 : 0.18,
       wireframe: options.debug ?? false,
       repeatX: Math.max(2, config.width / 22),
       repeatY: Math.max(2, config.depth / 22),
@@ -964,7 +1120,6 @@ export function buildArenaShell(configValue, options = {}) {
 
   if (!options.debug) {
     addCyberAccents(root, config);
-    addGlassColumns(root, config);
     addAudienceSeats(root, config);
   }
 

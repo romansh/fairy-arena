@@ -490,10 +490,23 @@ export class Physics {
         const normal = _tmpNormal.set(hitX ? Math.sign(localX) : 0, 0, hitZ ? Math.sign(localZ) : 0);
         if (normal.lengthSq() < 0.0001) normal.set(1, 0, 0);
         normal.normalize();
-        const dot = entity.velocity.dot(normal);
-        if (dot > 0) {
-          entity.velocity.addScaledVector(normal, -dot * (entity.knockbackTimer > 0 ? 1.94 : 1.28));
-          entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * (entity.knockbackTimer > 0 ? 0.32 : 0.08));
+        const outwardSpeed = entity.velocity.dot(normal);
+        if (outwardSpeed > 0) {
+          const knockback = entity.knockbackTimer > 0;
+          const bounceScale = knockback ? 1.72 : 1.24;
+          entity.velocity.addScaledVector(normal, -outwardSpeed * bounceScale);
+
+          const tangentX = -normal.z;
+          const tangentZ = normal.x;
+          const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
+          const tangentRetention = knockback ? 0.42 : 0.58;
+          const inwardSpeed = Math.abs(outwardSpeed) * (knockback ? 0.78 : 0.46);
+          entity.velocity.x = -normal.x * inwardSpeed + tangentX * tangentSpeed * tangentRetention;
+          entity.velocity.z = -normal.z * inwardSpeed + tangentZ * tangentSpeed * tangentRetention;
+
+          const verticalSeed = Math.sin((localX * 0.19) + (localZ * 0.23) + (localY * 0.17));
+          const verticalBias = localY > config.height * 0.56 ? -0.26 : 0.24;
+          entity.velocity.y += (verticalBias + verticalSeed * 0.22) * Math.max(0.55, Math.abs(outwardSpeed) * 0.22);
         }
       }
       return;
@@ -513,19 +526,23 @@ export class Physics {
         0,
         localZ / Math.max(0.001, constrainedHalfDepth * constrainedHalfDepth),
       ).normalize();
-      const dot = entity.velocity.dot(normal);
-      if (dot > 0) {
-        const reflectScale = entity.knockbackTimer > 0 ? 1.96 : (1.34 - roofEdgeBlend * 0.24);
-        entity.velocity.addScaledVector(normal, -dot * reflectScale);
+      const outwardSpeed = entity.velocity.dot(normal);
+      if (outwardSpeed > 0) {
+        const knockback = entity.knockbackTimer > 0;
+        const bounceScale = knockback ? 1.84 : (1.24 - roofEdgeBlend * 0.1);
+        entity.velocity.addScaledVector(normal, -outwardSpeed * bounceScale);
+
         const tangentX = -normal.z;
         const tangentZ = normal.x;
         const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
-        const tangentRetention = entity.knockbackTimer > 0 ? 1.01 : (0.96 + roofEdgeBlend * 0.05);
-        const reflectedNormal = entity.velocity.dot(normal);
-        entity.velocity.x = normal.x * reflectedNormal + tangentX * tangentSpeed * tangentRetention;
-        entity.velocity.z = normal.z * reflectedNormal + tangentZ * tangentSpeed * tangentRetention;
-        const liftScale = entity.knockbackTimer > 0 ? 0.32 : (0.1 - roofEdgeBlend * 0.05);
-        entity.velocity.y = Math.max(entity.velocity.y, Math.abs(dot) * liftScale);
+        const tangentRetention = knockback ? 0.38 : (0.54 + roofEdgeBlend * 0.08);
+        const inwardSpeed = Math.abs(outwardSpeed) * (knockback ? 0.82 : (0.48 + roofEdgeBlend * 0.14));
+        entity.velocity.x = -normal.x * inwardSpeed + tangentX * tangentSpeed * tangentRetention;
+        entity.velocity.z = -normal.z * inwardSpeed + tangentZ * tangentSpeed * tangentRetention;
+
+        const verticalSeed = Math.sin((localX * 0.17) + (localZ * 0.21) + (localY * 0.13));
+        const verticalBias = localY > config.roundingStartHeight ? -0.28 : 0.26;
+        entity.velocity.y += (verticalBias + verticalSeed * 0.22) * Math.max(0.52, Math.abs(outwardSpeed) * (knockback ? 0.26 : 0.17));
       }
     }
   }

@@ -37,6 +37,26 @@ function createFakeFairyMesh() {
 }
 
 describe('Game pause on pointer unlock', () => {
+  it('clears transient input state while paused so restart cannot reuse stale look input', () => {
+    const game = Object.create(Game.prototype);
+    game._running = true;
+    game._update = Game.prototype._update.bind(game);
+    game.pauseMenu = { isPaused: true };
+    game.input = {
+      consumeLookDelta: vi.fn(() => ({ x: 12, y: -4 })),
+      endFrame: vi.fn(),
+    };
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = vi.fn(() => 0);
+
+    game._update();
+
+    expect(game.input.consumeLookDelta).toHaveBeenCalledTimes(1);
+    expect(game.input.endFrame).toHaveBeenCalledTimes(1);
+    globalThis.requestAnimationFrame = prevRaf;
+  });
+
   it('opens pause menu when pointer lock is lost during active play', () => {
     const game = Object.create(Game.prototype);
     game.input = { anyClickEver: true, isTouchDevice: false };
@@ -157,7 +177,7 @@ describe('Game pause on pointer unlock', () => {
     expect(pauseMenu._overlay.style.display).toBe('none');
   });
 
-  it('passes current round info and a reset-current-round action into the pause menu', () => {
+  it('passes current round info into the pause menu without reset-current-round action', () => {
     const game = Object.create(Game.prototype);
     game._freeSpectatorState = { active: false };
     game.pauseMenu = { pause: vi.fn() };
@@ -171,11 +191,47 @@ describe('Game pause on pointer unlock', () => {
     game._openPauseMenu();
 
     expect(game.pauseMenu.pause).toHaveBeenCalledTimes(1);
-    const options = game.pauseMenu.pause.mock.calls[0][4];
+    const options = game.pauseMenu.pause.mock.calls[0][3];
     expect(options.roundLabel).toContain('ROUND 4');
     expect(options.roundLabel).toContain('6 PER TEAM');
-    options.onResetCurrentRound();
-    expect(game._resetRound).toHaveBeenCalledWith({ rebuildBots: true });
+    expect(options.onResetCurrentRound).toBeUndefined();
+  });
+
+  it('resets the arena state before handing the player back in on rejoin', () => {
+    const game = Object.create(Game.prototype);
+    game._resetCombatLoop = vi.fn();
+    game.startFlow = { beginHandoff: vi.fn() };
+
+    game._handleRejoinRequest();
+
+    expect(game._resetCombatLoop).toHaveBeenCalledWith();
+    expect(game.startFlow.beginHandoff).toHaveBeenCalledWith({ duration: 0.52, queueShot: true });
+  });
+
+  it('does not start replay screen or killcam when the player dies', () => {
+    const game = Object.create(Game.prototype);
+    const player = {
+      id: 1,
+      position: new THREE.Vector3(2, 3, 4),
+      color: 0xffffff,
+      mesh: { visible: true },
+      onDeath: vi.fn(),
+    };
+    const killer = { position: new THREE.Vector3(5, 6, 7) };
+    game.player = player;
+    game.particles = { emit: vi.fn() };
+    game.audio = { play: vi.fn() };
+    game.juice = { addScreenShake: vi.fn() };
+    game.renderer = { startDeathBeat: vi.fn(), startInsetReplay: vi.fn() };
+    game.replayOverlay = { showKillcam: vi.fn() };
+    game.respawnFlow = { beginDeathBeat: vi.fn() };
+
+    game._onFairyDeath(player, killer);
+
+    expect(game.renderer.startDeathBeat).toHaveBeenCalledTimes(1);
+    expect(game.renderer.startInsetReplay).not.toHaveBeenCalled();
+    expect(game.replayOverlay.showKillcam).not.toHaveBeenCalled();
+    expect(game.respawnFlow.beginDeathBeat).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the current round team size when resetting only the current round', () => {
@@ -209,7 +265,48 @@ describe('Game pause on pointer unlock', () => {
     expect(game._persistRoundProgress).toHaveBeenCalled();
   });
 
-  it('loads the highest reached round team size from storage', () => {
+  it('clears free spectator state and resets renderer camera state on restart', () => {
+    const game = Object.create(Game.prototype);
+    game.weapon = { cleanup: vi.fn() };
+    game.renderer = { scene: {}, setCameraMode: vi.fn(), resetCameraState: vi.fn(), stopInsetReplay: vi.fn() };
+    game.replayOverlay = { hideKillcam: vi.fn() };
+    game.replayCamera = { stop: vi.fn() };
+    game.combat = { recentExplosions: [] };
+    game._respawnTimers = new Map();
+    game.cloud = { reset: vi.fn() };
+    game.scoring = { resetSession: vi.fn(), resetRound: vi.fn() };
+    game._resetCloudCatchSummary = vi.fn();
+    game.startFlow = { resetToAttract: vi.fn() };
+    game.respawnFlow = { reset: vi.fn() };
+    game._rebuildBotRoster = vi.fn();
+    game._persistRoundProgress = vi.fn();
+    game._setPointerUnlockGrace = vi.fn();
+    game._getDesiredBotCount = () => 1;
+    game._getCurrentTeamSize = () => 4;
+    game._getInitialTeamSize = () => 3;
+    game.bots = [{}];
+    game.allFairies = [{ gameState: 'active' }];
+    game._freeSpectatorState = { active: true, savedPlayerState: { position: new THREE.Vector3(1, 2, 3) } };
+    game._currentTeamSize = 6;
+    game.player = {
+      isDead: false,
+      gameState: 'active',
+      velocity: new THREE.Vector3(1, 2, 3),
+      position: new THREE.Vector3(4, 5, 6),
+      mesh: { visible: true },
+    };
+
+    game._resetRound({ rebuildBots: true, resetTeamSize: true });
+
+    expect(game._freeSpectatorState.active).toBe(false);
+    expect(game._freeSpectatorState.savedPlayerState).toBe(null);
+    expect(game._currentTeamSize).toBe(3);
+    expect(game.replayCamera.stop).toHaveBeenCalled();
+    expect(game.renderer.setCameraMode).toHaveBeenCalledWith('spectator');
+    expect(game.renderer.resetCameraState).toHaveBeenCalledWith({ mode: 'spectator', allEntities: game.allFairies });
+  });
+
+  it('loads the current saved team size from storage', () => {
     const game = Object.create(Game.prototype);
     game.runtimeTuning = { initialTeamSize: 3 };
     const originalStorage = globalThis.localStorage;
@@ -220,7 +317,7 @@ describe('Game pause on pointer unlock', () => {
 
     try {
       globalThis.localStorage = storage;
-      expect(game._loadPersistedCurrentTeamSize()).toBe(7);
+      expect(game._loadPersistedCurrentTeamSize()).toBe(4);
     } finally {
       globalThis.localStorage = originalStorage;
     }
@@ -246,13 +343,16 @@ describe('Game pause on pointer unlock', () => {
       TEAM_COLORS[1] = DEFAULT_TEAM_COLORS[1];
       game._applyTeamColors();
 
+      const playerTorsoEmissive = playerMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+      const allyTorsoEmissive = allyMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+      const enemyTorsoEmissive = enemyMesh.getObjectByName('fairyTorso').material.emissive.getHex();
+
       expect(TEAM_COLORS.slice(0, 2)).toEqual(DEFAULT_TEAM_COLORS);
       expect(game.player.color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(playerMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[0].color).toBe(DEFAULT_TEAM_COLORS[0]);
-      expect(allyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[0]);
       expect(game.bots[1].color).toBe(DEFAULT_TEAM_COLORS[1]);
-      expect(enemyMesh.getObjectByName('fairyTorso').material.color.getHex()).toBe(DEFAULT_TEAM_COLORS[1]);
+      expect(playerTorsoEmissive).toBe(allyTorsoEmissive);
+      expect(enemyTorsoEmissive).not.toBe(playerTorsoEmissive);
       expect(game.hud.updateCloudCatchSummary).toHaveBeenCalled();
     } finally {
       TEAM_COLORS[0] = originalColors[0];

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
@@ -62,23 +64,44 @@ export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
 
   lookAt.copy(target.position);
   if (typeof target.getLookDirection === 'function') {
-    lookAt.addScaledVector(target.getLookDirection(lookDir), 4.2);
+    // Aim farther down the fairy's look line so the screen-center ray stays aligned
+    // with shots even with an over-the-shoulder camera offset.
+    target.getLookDirection(lookDir);
+    lookDir.y = THREE.MathUtils.clamp(lookDir.y, -0.55, 0.46);
+    if (lookDir.lengthSq() > 0.0001) lookDir.normalize();
+    lookAt.addScaledVector(lookDir, 12);
   }
   lookAt.y += 1.02;
 
   return { desiredPos, lookAt };
 }
 
+export function getViewportFromPanelRect(panelRect, canvasRect, bufferWidth, bufferHeight) {
+  const rawWidth = Math.round(panelRect.width * (bufferWidth / Math.max(1, canvasRect.width)));
+  const rawHeight = Math.round(panelRect.height * (bufferHeight / Math.max(1, canvasRect.height)));
+  const rawX = Math.round((panelRect.left - canvasRect.left) * (bufferWidth / Math.max(1, canvasRect.width)));
+  const rawY = Math.round((canvasRect.bottom - panelRect.bottom) * (bufferHeight / Math.max(1, canvasRect.height)));
+
+  const x = Math.max(0, Math.min(rawX, bufferWidth - 1));
+  const y = Math.max(0, Math.min(rawY, bufferHeight - 1));
+  const width = Math.max(1, Math.min(rawWidth, bufferWidth - x));
+  const height = Math.max(1, Math.min(rawHeight, bufferHeight - y));
+
+  return { x, y, width, height };
+}
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0xa7bccd, 0.0082);
-    this.scene.background = new THREE.Color(0xaebfd1);
+    this.scene.fog = new THREE.FogExp2(0xf6eaff, 0.0074);
+    this.scene.background = new THREE.Color(0xf6eaff);
 
     this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
     this.camera.position.set(0, 12, 20);
     this.camera.lookAt(0, 5, 0);
+    this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
+    this._insetCamera = new THREE.PerspectiveCamera(62, 1, 0.1, 200);
     this._initialCameraPositioned = false;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -87,9 +110,9 @@ export class Renderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.0 : 1.25));
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    // Keep a bright arena, but preserve local contrast for neon accents and characters.
+    // Keep a bright anime-style presentation while preserving stable performance.
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.14;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this._composer = new EffectComposer(this.renderer);
@@ -97,19 +120,23 @@ export class Renderer {
     this._renderPass = new RenderPass(this.scene, this.camera);
     this._bloomPass = new UnrealBloomPass(
       new THREE.Vector2(canvas.clientWidth, canvas.clientHeight),
-      0.34,
-      0.48,
-      0.98,
+      0.46,
+      0.4,
+      0.9,
     );
+    this._chromaticPass = new ShaderPass(RGBShiftShader);
+    this._chromaticPass.uniforms.amount.value = 0.00022;
+    this._chromaticPulse = 0;
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
+    this._composer.addPass(this._chromaticPass);
 
     // lights
-    this.ambientLight = new THREE.AmbientLight(0xe2edf8, 0.48);
+    this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
     this.scene.add(this.ambientLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xf2f7ff, 0.84);
-    this.sunLight.position.set(10, 25, 8);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.02);
+    this.sunLight.position.set(8, 24, 12);
     this.sunLight.castShadow = false;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 0.5;
@@ -121,40 +148,40 @@ export class Renderer {
     this.sunLight.shadow.bias = -0.001;
     this.scene.add(this.sunLight);
 
-    const fillLight = new THREE.HemisphereLight(0xe4f5ff, 0x5d7184, 0.32);
+    const fillLight = new THREE.HemisphereLight(0xf7dfff, 0x7a93c9, 0.38);
     this.scene.add(fillLight);
     this.fillLight = fillLight;
 
-    const rimLight = new THREE.DirectionalLight(0x48d6ff, 0.72);
-    rimLight.position.set(-8, 15, -10);
+    const rimLight = new THREE.DirectionalLight(0x86d9ff, 0.86);
+    rimLight.position.set(-10, 16, -8);
     this.scene.add(rimLight);
     this.rimLight = rimLight;
 
-    const warmRim = new THREE.DirectionalLight(0xffd6a6, 0.16);
-    warmRim.position.set(7, 11, -4);
+    const warmRim = new THREE.DirectionalLight(0xffb1d7, 0.24);
+    warmRim.position.set(9, 12, -2);
     this.scene.add(warmRim);
     this.warmRim = warmRim;
 
-    const topGlow = new THREE.PointLight(0x9ee7ff, 0.18, 82, 2.4);
+    const topGlow = new THREE.PointLight(0xffc7f6, 0.24, 78, 2.2);
     topGlow.position.set(0, 16, 0);
     this.scene.add(topGlow);
     this.topGlow = topGlow;
 
-    const sideAccent = new THREE.PointLight(0x00d2ff, 0.18, 42, 1.8);
+    const sideAccent = new THREE.PointLight(0x78dcff, 0.2, 38, 1.9);
     sideAccent.position.set(-12, 8, 10);
     this.scene.add(sideAccent);
     this.sideAccent = sideAccent;
 
-    const magentaAccent = new THREE.PointLight(0xff77cc, 0.08, 32, 2.1);
+    const magentaAccent = new THREE.PointLight(0xff89c8, 0.12, 30, 2.0);
     magentaAccent.position.set(9, 6, -8);
     this.scene.add(magentaAccent);
     this.magentaAccent = magentaAccent;
 
-    this.threatLight = new THREE.PointLight(0xb8f7ff, 0.22, 52, 1.6);
+    this.threatLight = new THREE.PointLight(0xc8f3ff, 0.24, 50, 1.55);
     this.threatLight.position.set(0, 10, 0);
     this.scene.add(this.threatLight);
 
-    this.threatHalo = new THREE.PointLight(0x63d9ff, 0.14, 30, 1.9);
+    this.threatHalo = new THREE.PointLight(0xffb0eb, 0.15, 28, 1.85);
     this.threatHalo.position.set(0, 5.5, 0);
     this.scene.add(this.threatHalo);
 
@@ -177,7 +204,33 @@ export class Renderer {
       pitch: -0.18,
     };
     this._shakeOffset = new THREE.Vector3();
-    this._flyIn = { active: false, progress: 0, duration: 1.2, startPosition: new THREE.Vector3() };
+    this._flyIn = {
+      active: false,
+      progress: 0,
+      duration: 1.2,
+      startPosition: new THREE.Vector3(),
+      startTarget: new THREE.Vector3(),
+    };
+    this._deathBeat = {
+      active: false,
+      timer: 0,
+      duration: 0,
+      focus: new THREE.Vector3(),
+      source: new THREE.Vector3(),
+      side: new THREE.Vector3(1, 0, 0),
+    };
+    this._insetReplay = {
+      active: false,
+      focus: new THREE.Vector3(),
+      source: new THREE.Vector3(),
+      side: new THREE.Vector3(1, 0, 0),
+      angle: 0,
+      time: 0,
+    };
+    this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
+    this._drawingBufferSize = new THREE.Vector2();
+    this._savedViewport = new THREE.Vector4();
+    this._savedScissor = new THREE.Vector4();
     this._arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
 
     this._onResize = this._onResize.bind(this);
@@ -294,7 +347,18 @@ export class Renderer {
     }
   }
 
+  triggerChromaticPulse(intensity = 1) {
+    this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
+  }
+
+  _updateChromaticPulse(dt) {
+    this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
+    if (!this._chromaticPass?.uniforms?.amount) return;
+    this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
+  }
+
   updateThreatLighting(dt, cloud) {
+    this._updateChromaticPulse(dt);
     const targetIntensity = cloud && cloud.health > 0 ? 1 : 0;
     const cloudPosition = cloud?.position ?? this._cameraTarget;
     this.threatLight.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z), dt * 2.4);
@@ -313,6 +377,129 @@ export class Renderer {
     this._flyIn.progress = 0;
     this._flyIn.duration = duration;
     this._flyIn.startPosition.copy(this.camera.position);
+    this._flyIn.startTarget.copy(this._cameraTarget);
+  }
+
+  startDeathBeat(position, sourcePosition, duration = 0.46) {
+    this._deathBeat.active = true;
+    this._deathBeat.timer = duration;
+    this._deathBeat.duration = duration;
+    this._deathBeat.focus.copy(position ?? this._cameraTarget);
+    this._deathBeat.source.copy(sourcePosition ?? position ?? this._cameraTarget);
+    this._tmpForward.subVectors(this._deathBeat.focus, this._deathBeat.source);
+    if (this._tmpForward.lengthSq() < 0.0001) this._tmpForward.set(0, 0, 1);
+    this._tmpForward.normalize();
+    this._deathBeat.side.crossVectors(this._tmpUp, this._tmpForward);
+    if (this._deathBeat.side.lengthSq() < 0.0001) this._deathBeat.side.set(1, 0, 0);
+    this._deathBeat.side.normalize();
+  }
+
+  startInsetReplay(position, sourcePosition) {
+    if (!this._killcamPanel || !this._killcamPanel.isConnected) {
+      this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
+    }
+
+    this._insetReplay.active = true;
+    this._killcamPanel?.classList?.add('active');
+    this._insetReplay.focus.copy(position ?? this._cameraTarget);
+    this._insetReplay.source.copy(sourcePosition ?? position ?? this._cameraTarget);
+    this._insetReplay.angle = Math.atan2(
+      this._insetReplay.focus.x - this._insetReplay.source.x,
+      this._insetReplay.focus.z - this._insetReplay.source.z,
+    );
+    this._insetReplay.time = 0;
+    this._tmpForward.subVectors(this._insetReplay.focus, this._insetReplay.source);
+    if (this._tmpForward.lengthSq() < 0.0001) this._tmpForward.set(0, 0, 1);
+    this._tmpForward.normalize();
+    this._insetReplay.side.crossVectors(this._tmpUp, this._tmpForward);
+    if (this._insetReplay.side.lengthSq() < 0.0001) this._insetReplay.side.set(1, 0, 0);
+    this._insetReplay.side.normalize();
+  }
+
+  stopInsetReplay() {
+    this._insetReplay.active = false;
+    this._killcamPanel?.classList?.remove('active');
+  }
+
+  _renderInsetReplay() {
+    if (!this._insetReplay.active) return;
+
+    if (!this._killcamPanel || !this._killcamPanel.isConnected) {
+      this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
+    }
+
+    const panelRect = this._killcamPanel?.getBoundingClientRect?.();
+    const canvasRect = this.canvas.getBoundingClientRect();
+    this.renderer.getDrawingBufferSize(this._drawingBufferSize);
+    const fallbackWidth = this.canvas.clientWidth || window.innerWidth;
+    const fallbackHeight = this.canvas.clientHeight || window.innerHeight;
+    const fallbackPanelRect = panelRect?.width > 0 && panelRect?.height > 0
+      ? panelRect
+      : {
+        left: canvasRect.left + fallbackWidth - Math.round(Math.min(fallbackWidth * 0.32, 420)) - 26,
+        top: canvasRect.top + Math.round(fallbackHeight * 0.5 - (Math.round(Math.min(fallbackWidth * 0.32, 420) / 1.22) * 0.4)),
+        width: Math.round(Math.min(fallbackWidth * 0.32, 420)),
+        height: Math.round(Math.min(fallbackWidth * 0.32, 420) / 1.22),
+        bottom: 0,
+      };
+    if (!fallbackPanelRect.bottom) {
+      fallbackPanelRect.bottom = fallbackPanelRect.top + fallbackPanelRect.height;
+    }
+    let viewport = getViewportFromPanelRect(
+      fallbackPanelRect,
+      canvasRect,
+      this._drawingBufferSize.x,
+      this._drawingBufferSize.y,
+    );
+
+    if (viewport.width < 24 || viewport.height < 18) {
+      const fallbackWidthPx = Math.max(
+        1,
+        Math.round(
+          Math.min(
+            this._drawingBufferSize.x * 0.32,
+            420 * (this._drawingBufferSize.x / Math.max(1, canvasRect.width)),
+          ),
+        ),
+      );
+      const fallbackHeightPx = Math.max(1, Math.round(fallbackWidthPx / 1.22));
+      const safeWidth = Math.min(fallbackWidthPx, this._drawingBufferSize.x);
+      const safeHeight = Math.min(fallbackHeightPx, this._drawingBufferSize.y);
+      viewport = {
+        x: Math.max(0, this._drawingBufferSize.x - safeWidth - 24),
+        y: Math.max(0, Math.round((this._drawingBufferSize.y - safeHeight) * 0.42)),
+        width: safeWidth,
+        height: safeHeight,
+      };
+    }
+
+    this._insetCamera.aspect = viewport.width / viewport.height;
+    this._insetCamera.updateProjectionMatrix();
+
+    this._insetReplay.time += 1 / 60;
+    this._insetReplay.angle += 0.028;
+    const radius = 4.4 + Math.sin(this._insetReplay.time * 1.5) * 0.55;
+    const orbitLift = 1.5 + Math.sin(this._insetReplay.time * 1.1) * 0.45;
+    this._tmpDesired.copy(this._insetReplay.focus)
+      .addScaledVector(this._insetReplay.side, Math.cos(this._insetReplay.angle) * radius)
+      .addScaledVector(this._tmpForward, Math.sin(this._insetReplay.angle) * radius * 0.56 - 2.2)
+      .addScaledVector(this._tmpUp, orbitLift);
+    this._insetCamera.position.copy(this._tmpDesired);
+    this._tmpLookAt.copy(this._insetReplay.focus).addScaledVector(this._tmpUp, 0.45);
+    this._insetCamera.lookAt(this._tmpLookAt);
+
+    const prevScissorTest = this.renderer.getScissorTest?.() ?? false;
+    this.renderer.getViewport?.(this._savedViewport);
+    this.renderer.getScissor?.(this._savedScissor);
+
+    this.renderer.clearDepth();
+    this.renderer.setScissorTest(true);
+    this.renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
+    this.renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height);
+    this.renderer.render(this.scene, this._insetCamera);
+    this.renderer.setViewport(this._savedViewport.x, this._savedViewport.y, this._savedViewport.z, this._savedViewport.w);
+    this.renderer.setScissor(this._savedScissor.x, this._savedScissor.y, this._savedScissor.z, this._savedScissor.w);
+    this.renderer.setScissorTest(prevScissorTest);
   }
 
   _getFollowPose(target) {
@@ -326,22 +513,38 @@ export class Renderer {
     });
   }
 
-  _constrainCameraToArena() {
+  _getSpectatorPose(allEntities, angle = this._spectatorAngle) {
+    getSpectatorFocusPoint(allEntities, this._arenaConfig, this._tmpCenter);
+    const maxOrbitR = Math.min(this._arenaConfig.width * 0.5, this._arenaConfig.depth * 0.5) - 4;
+    const baseRadius = Math.min(21.5, Math.max(7.5, maxOrbitR * 0.66));
+    const radius = THREE.MathUtils.clamp(baseRadius + Math.sin(angle * 1.4) * 2.8, 6.5, Math.max(6.5, maxOrbitR));
+    const oY = this._arenaConfig.visualOffset?.y ?? 0;
+    const orbitY = Math.min(this._tmpCenter.y + 9.5 + Math.sin(angle * 0.8) * 1.7, oY + this._arenaConfig.height - 2.4);
+    this._tmpDesired.set(
+      this._tmpCenter.x + Math.cos(angle) * radius,
+      orbitY,
+      this._tmpCenter.z + Math.sin(angle * 0.86) * (radius * 0.82),
+    );
+    this._tmpLookAt.copy(this._tmpCenter).addScaledVector(this._tmpUp, 0.55 + Math.sin(angle * 1.2) * 0.35);
+    return { desiredPos: this._tmpDesired, lookAt: this._tmpLookAt };
+  }
+
+  _constrainCameraToArena(camera = this.camera) {
     const visualOffset = this._arenaConfig.visualOffset;
     const localConfig = {
       ...this._arenaConfig,
       collisionOffset: visualOffset,
     };
     const ceilingY = visualOffset.y + this._arenaConfig.height - 0.6;
-    this.camera.position.y = Math.min(this.camera.position.y, ceilingY);
+    camera.position.y = Math.min(camera.position.y, ceilingY);
 
-    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(this.camera.position.y, 0.48, localConfig);
-    const localX = this.camera.position.x - visualOffset.x;
-    const localZ = this.camera.position.z - visualOffset.z;
+    const { halfWidth, halfDepth } = getArenaHalfExtentsAtHeight(camera.position.y, 0.48, localConfig);
+    const localX = camera.position.x - visualOffset.x;
+    const localZ = camera.position.z - visualOffset.z;
 
     if (this._arenaConfig.shape === 'rectangular') {
-      this.camera.position.x = visualOffset.x + THREE.MathUtils.clamp(localX, -halfWidth, halfWidth);
-      this.camera.position.z = visualOffset.z + THREE.MathUtils.clamp(localZ, -halfDepth, halfDepth);
+      camera.position.x = visualOffset.x + THREE.MathUtils.clamp(localX, -halfWidth, halfWidth);
+      camera.position.z = visualOffset.z + THREE.MathUtils.clamp(localZ, -halfDepth, halfDepth);
       return;
     }
 
@@ -351,27 +554,120 @@ export class Renderer {
     );
     if (radial <= 0.985) return;
     const scale = 0.985 / radial;
-    this.camera.position.x = visualOffset.x + localX * scale;
-    this.camera.position.z = visualOffset.z + localZ * scale;
+    camera.position.x = visualOffset.x + localX * scale;
+    camera.position.z = visualOffset.z + localZ * scale;
+  }
+
+  getShotCamera(target, dt = 1 / 60) {
+    this._aimCamera.position.copy(this.camera.position);
+    this._aimCamera.quaternion.copy(this.camera.quaternion);
+    this._aimCamera.up.copy(this.camera.up);
+
+    if (this._cameraMode === 'follow' && target && !this._deathBeat.active) {
+      const pose = this._getFollowPose(target);
+      if (this._flyIn.active) {
+        const duration = Math.max(0.001, this._flyIn.duration);
+        const nextProgress = Math.min(1, this._flyIn.progress + (dt / duration));
+        const t = 1 - ((1 - nextProgress) ** 3);
+        this._aimCamera.position.lerpVectors(this._flyIn.startPosition, pose.desiredPos, t);
+        this._tmpLookAt ??= new THREE.Vector3();
+        this._tmpLookAt.copy(target.position);
+        this._tmpLookAt.y += 1.3;
+        this._aimCamera.lookAt(this._tmpLookAt);
+      } else {
+        this._aimCamera.position.copy(pose.desiredPos);
+        this._aimCamera.lookAt(pose.lookAt);
+      }
+      this._constrainCameraToArena(this._aimCamera);
+    }
+
+    this._aimCamera.fov = this.camera.fov;
+    this._aimCamera.aspect = this.camera.aspect;
+    this._aimCamera.near = this.camera.near;
+    this._aimCamera.far = this.camera.far;
+    this._aimCamera.updateProjectionMatrix();
+    this._aimCamera.updateMatrixWorld(true);
+    return this._aimCamera;
+  }
+
+  resetCameraState({ mode = this._cameraMode, allEntities = [] } = {}) {
+    this._flyIn.active = false;
+    this._flyIn.progress = 0;
+    this._deathBeat.active = false;
+    this._deathBeat.timer = 0;
+    this._deathBeat.duration = 0;
+    this.stopInsetReplay();
+    this._shakeOffset.set(0, 0, 0);
+    this._spectatorAngle = 0;
+    this._cameraMode = mode;
+
+    if (Math.abs(this.camera.fov - 75) > 0.05) {
+      this.camera.fov = 75;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (mode === 'spectator') {
+      const pose = this._getSpectatorPose(allEntities, 0);
+      this.camera.position.copy(pose.desiredPos);
+      this._cameraTarget.copy(pose.lookAt);
+      this.camera.lookAt(this._cameraTarget);
+      this._constrainCameraToArena();
+    }
+
+    this.camera.updateMatrixWorld(true);
+    this._aimCamera.position.copy(this.camera.position);
+    this._aimCamera.quaternion.copy(this.camera.quaternion);
+    this._aimCamera.up.copy(this.camera.up);
+    this._aimCamera.fov = this.camera.fov;
+    this._aimCamera.aspect = this.camera.aspect;
+    this._aimCamera.near = this.camera.near;
+    this._aimCamera.far = this.camera.far;
+    this._aimCamera.updateProjectionMatrix();
+    this._aimCamera.updateMatrixWorld(true);
   }
 
   updateCamera(dt, target, allEntities) {
-    if (this._cameraMode === 'spectator') {
-      this._spectatorAngle += dt * 0.3;
-      getSpectatorFocusPoint(allEntities, this._arenaConfig, this._tmpCenter);
-      const maxOrbitR = Math.min(this._arenaConfig.width * 0.5, this._arenaConfig.depth * 0.5) - 4;
-      const radius = Math.min(18, Math.max(4, maxOrbitR));
-      const oY = this._arenaConfig.visualOffset?.y ?? 0;
-      const orbitY = Math.min(this._tmpCenter.y + 8, oY + this._arenaConfig.height - 3);
-      this._tmpDesired.set(
-        this._tmpCenter.x + Math.cos(this._spectatorAngle) * radius,
-        orbitY,
-        this._tmpCenter.z + Math.sin(this._spectatorAngle) * radius,
-      );
-      this.camera.position.lerp(this._tmpDesired, dt * 2);
-
-      this._cameraTarget.lerp(this._tmpCenter, dt * 3);
+    if (this._deathBeat.active) {
+      this._deathBeat.timer = Math.max(0, this._deathBeat.timer - dt);
+      const progress = 1 - (this._deathBeat.timer / Math.max(0.0001, this._deathBeat.duration));
+      const arc = Math.sin(progress * Math.PI);
+      this._tmpForward.subVectors(this._deathBeat.focus, this._deathBeat.source);
+      if (this._tmpForward.lengthSq() < 0.0001) this._tmpForward.set(0, 0, 1);
+      this._tmpForward.normalize();
+      this._tmpDesired.copy(this._deathBeat.focus)
+        .addScaledVector(this._tmpForward, THREE.MathUtils.lerp(-7.4, -2.6, progress))
+        .addScaledVector(this._deathBeat.side, arc * 2.35)
+        .addScaledVector(this._tmpUp, THREE.MathUtils.lerp(2.4, 1.0, progress));
+      this.camera.position.lerp(this._tmpDesired, dt * 10.5);
+      this._tmpLookAt.copy(this._deathBeat.focus)
+        .addScaledVector(this._tmpForward, 0.8)
+        .addScaledVector(this._tmpUp, 0.45 + arc * 0.3);
+      this._cameraTarget.lerp(this._tmpLookAt, dt * 13);
       this.camera.lookAt(this._cameraTarget);
+      const deathFov = THREE.MathUtils.lerp(84, 72, progress);
+      if (Math.abs(this.camera.fov - deathFov) > 0.05) {
+        this.camera.fov += (deathFov - this.camera.fov) * dt * 10;
+        this.camera.updateProjectionMatrix();
+      }
+      if (this._deathBeat.timer <= 0) {
+        this._deathBeat.active = false;
+      }
+      this.camera.position.add(this._shakeOffset);
+      this._constrainCameraToArena();
+      return;
+    }
+    if (this._cameraMode === 'spectator') {
+      this._spectatorAngle += dt * 0.48;
+      const pose = this._getSpectatorPose(allEntities, this._spectatorAngle);
+      this.camera.position.lerp(this._tmpDesired, dt * 2.9);
+
+      this._cameraTarget.lerp(pose.lookAt, dt * 3.8);
+      this.camera.lookAt(this._cameraTarget);
+      const spectatorFov = 73 + Math.sin(this._spectatorAngle * 0.9) * 4.5;
+      if (Math.abs(this.camera.fov - spectatorFov) > 0.05) {
+        this.camera.fov += (spectatorFov - this.camera.fov) * dt * 3.2;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this._cameraMode === 'spectator-free') {
       this._applyFreeSpectatorPose();
     } else if (this._cameraMode === 'follow' && target) {
@@ -389,7 +685,9 @@ export class Renderer {
         this._flyIn.progress = Math.min(1, this._flyIn.progress + dt / this._flyIn.duration);
         const t = 1 - ((1 - this._flyIn.progress) ** 3);
         this.camera.position.lerpVectors(this._flyIn.startPosition, pose.desiredPos, t);
-        this._tmpLookAt.copy(target.position); this._tmpLookAt.y += 1.3;
+        this._tmpLookAt ??= new THREE.Vector3();
+        this._tmpLookAt.copy(target.position);
+        this._tmpLookAt.y += 1.3;
         this._cameraTarget.lerp(this._tmpLookAt, dt * 6);
         if (this._flyIn.progress >= 1) {
           this._flyIn.active = false;
@@ -411,9 +709,11 @@ export class Renderer {
   render() {
     if (this._composer) {
       this._composer.render();
+      this._renderInsetReplay();
       return;
     }
     this.renderer.render(this.scene, this.camera);
+    this._renderInsetReplay();
   }
 
   add(obj) { this.scene.add(obj); }

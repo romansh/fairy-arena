@@ -306,7 +306,7 @@ describe('Fairy collisions', () => {
     expect(fairy.velocity.x).toBeGreaterThan(-2.7);
   });
 
-  it('slides along the arena wall and gains lift instead of stopping dead', () => {
+  it('bounces inward from the arena wall with vertical deviation', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);
     fairy.isDead = false;
@@ -316,8 +316,9 @@ describe('Fairy collisions', () => {
 
     physics.enforceBounds(fairy);
 
-    expect(fairy.velocity.z).toBeGreaterThan(4);
-    expect(fairy.velocity.y).toBeGreaterThan(0);
+    expect(fairy.velocity.x).toBeLessThan(-1.5);
+    expect(Math.abs(fairy.velocity.z)).toBeLessThan(4.8);
+    expect(Math.abs(fairy.velocity.y)).toBeGreaterThan(0.1);
   });
 
   it('keeps wing span outside the arena wall instead of letting it clip through', () => {
