@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "name": "arena",
+  "shape": "cylindrical",
+  "width": 50,
+  "depth": 50,
+  "height": 22,
+  "roundingStartHeight": 22,
+  "wallTexture": "glass-grid",
+  "ceilingTexture": "neon-grid",
+  "glassTreeHeight": 18,
+  "trailLengthMeters": 20,
+  "roundCount": 1,
+  "visualOffset": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "collisionOffset": {
+    "x": 0,
+    "y": 0,
+    "z": 0
+  },
+  "staticObjects": []
+}
