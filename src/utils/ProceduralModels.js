@@ -50,6 +50,12 @@ function applyFairyAnimeProfile(group) {
   const blushL = group.getObjectByName('fairyBlushL');
   const blushR = group.getObjectByName('fairyBlushR');
 
+  // Ensure scale vectors exist on nodes so we can safely multiply them.
+  for (const node of [head, torso, vest, skirt, hair, ponyL, ponyR, eyeL, eyeR, sparkleL, sparkleR, blushL, blushR]) {
+    if (!node) continue;
+    if (node.scale === undefined) node.scale = new THREE.Vector3(1, 1, 1);
+    if (node.position === undefined) node.position = new THREE.Vector3(0, 0, 0);
+  }
   if (head) {
     head.scale.multiply(new THREE.Vector3(1.14, 1.18, 1.08));
     head.position.y += FAIRY_RADIUS * 0.04;
