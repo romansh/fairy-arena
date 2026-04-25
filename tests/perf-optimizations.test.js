@@ -156,7 +156,7 @@ describe('CloudMonster.touchesEntity', () => {
 // ---------------------------------------------------------------------------
 
 describe('CloudMonster tail visual culling', () => {
-  it('hides tail segments beyond _maxVisibleTailSegments after update', () => {
+  it('caps visible segments and keeps far tail growth visible after update', () => {
     const cloud = makeCloud();
     // Push more segments than the visible limit (default 8).
     for (let i = 0; i < 10; i++) {
@@ -193,13 +193,13 @@ describe('CloudMonster tail visual culling', () => {
     cloud.update(1 / 60, player, []);
 
     const maxVisible = cloud._maxVisibleTailSegments;
-    for (let i = 0; i < cloud.tail.length; i++) {
-      if (i < maxVisible) {
-        expect(cloud.tail[i].segmentMesh.visible).toBe(true);
-      } else {
-        expect(cloud.tail[i].segmentMesh.visible).toBe(false);
-      }
-    }
+    const visibleIndices = cloud.tail
+      .map((node, index) => (node.segmentMesh.visible ? index : -1))
+      .filter((index) => index >= 0);
+
+    expect(visibleIndices.length).toBeLessThanOrEqual(maxVisible);
+    expect(visibleIndices.at(-1)).toBe(cloud.tail.length - 1);
+    expect(visibleIndices.some((index) => index > maxVisible - 1)).toBe(true);
   });
 });
 

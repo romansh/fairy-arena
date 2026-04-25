@@ -11,6 +11,8 @@ export class HUD {
     this._killFeed = document.getElementById('kill-feed');
     this._statTuning = document.getElementById('stat-tuning');
     this._hud = document.getElementById('hud');
+    this._crosshair = document.getElementById('crosshair');
+    this._crosshairFireTimeout = null;
     this._damageNumbers = [];
     this._alertQueue = [];
     this._activeAlert = null;
@@ -35,7 +37,7 @@ export class HUD {
 
 
   _getRoundPanelTargetHeight(total = 10) {
-    return 108;
+    return 140;
   }
 
   _syncCloudCounterHeight(total = 10) {
@@ -222,9 +224,19 @@ export class HUD {
 
     const label = document.createElement('div');
     label.textContent = 'Round Attempts';
-    label.style.cssText = 'color:#fff0c9;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
+    label.style.cssText = 'color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;white-space:nowrap;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
     header.appendChild(label);
     this._roundLabelEl = label;
+
+    this._roundProgress.appendChild(header);
+
+    this._progressSlots = [];
+    this._progressCounts = [];
+    this._roundSlotsRow = document.createElement('div');
+    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:12px;width:100%;flex-wrap:nowrap';
+    this._ensureRoundSlots(total);
+
+    this._roundProgress.appendChild(this._roundSlotsRow);
 
     this._totalAttemptsBadge = document.createElement('div');
     this._totalAttemptsBadge.style.cssText = [
@@ -232,24 +244,15 @@ export class HUD {
       'border-radius:0',
       'border:none',
       'background:transparent',
-      'color:#ffe9b0',
-      'font:900 15px/1.1 system-ui,sans-serif',
-      'letter-spacing:0.75px',
+      'color:#ffffff',
+      'font:900 36px/1 system-ui,sans-serif',
+      'letter-spacing:1px',
       'text-transform:uppercase',
       'white-space:nowrap',
       'text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)',
     ].join(';');
     this._totalAttemptsBadge.textContent = 'Total: 0';
-    header.appendChild(this._totalAttemptsBadge);
-    this._roundProgress.appendChild(header);
-
-    this._progressSlots = [];
-    this._progressCounts = [];
-    this._roundSlotsRow = document.createElement('div');
-    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:9px;width:100%;flex-wrap:nowrap';
-    this._ensureRoundSlots(total);
-
-    this._roundProgress.appendChild(this._roundSlotsRow);
+    this._roundProgress.appendChild(this._totalAttemptsBadge);
 
     document.body.appendChild(this._roundProgress);
     this._syncCloudCounterHeight(total);
@@ -260,8 +263,8 @@ export class HUD {
     const slot = document.createElement('div');
     slot.style.cssText = [
       'position:relative',
-      'width:32px',
-      'height:32px',
+      'width:34px',
+      'height:34px',
       'border-radius:999px',
       'border:1px solid rgba(255,223,132,0.3)',
       'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
@@ -275,8 +278,8 @@ export class HUD {
       'position:absolute',
       'right:-6px',
       'bottom:-5px',
-      'min-width:16px',
-      'height:16px',
+      'min-width:18px',
+      'height:18px',
       'padding:0 4px',
       'border-radius:999px',
       'display:none',
@@ -285,7 +288,7 @@ export class HUD {
       'background:rgba(12,18,28,0.92)',
       'border:1px solid rgba(255,231,140,0.38)',
       'color:#ffe8a1',
-      'font:900 10px/1 system-ui,sans-serif',
+      'font:900 11px/1 system-ui,sans-serif',
       'box-shadow:0 0 14px rgba(255,214,84,0.24)',
     ].join(';');
     slot.appendChild(countBadge);
@@ -324,7 +327,7 @@ export class HUD {
     if (!this._roundProgress || !this._teamScoreBadge || !this._cloudDangerBadge) return;
     const { width, compact, mobile, micro } = this._getViewportProfile();
 
-    const roundBottom = mobile ? 8 : compact ? 10 : 18;
+    const roundBottom = mobile ? 4 : compact ? 7 : 12;
     const roundWidth = Math.max(260, Math.round(
       mobile
         ? width - 14
@@ -336,35 +339,36 @@ export class HUD {
     this._roundProgress.style.top = 'auto';
     this._roundProgress.style.bottom = `${roundBottom}px`;
     this._roundProgress.style.width = `${roundWidth}px`;
-    this._roundProgress.style.gap = mobile ? '8px' : '12px';
+    this._roundProgress.style.gap = mobile ? '10px' : '14px';
 
     if (this._roundLabelEl) {
       this._roundLabelEl.style.fontSize = mobile ? '11px' : compact ? '12px' : '14px';
-      this._roundLabelEl.style.letterSpacing = mobile ? '0.9px' : compact ? '1.1px' : '1.4px';
+      this._roundLabelEl.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
     }
     if (this._totalAttemptsBadge) {
-      this._totalAttemptsBadge.style.fontSize = mobile ? '12px' : compact ? '13px' : '15px';
+      this._totalAttemptsBadge.style.fontSize = mobile ? '16px' : compact ? '18px' : '20px';
+      this._totalAttemptsBadge.style.letterSpacing = '0.8px';
     }
 
     if (this._roundSlotsRow) {
       this._roundSlotsRow.style.flexWrap = compact ? 'wrap' : 'nowrap';
-      this._roundSlotsRow.style.columnGap = mobile ? '6px' : compact ? '7px' : '9px';
-      this._roundSlotsRow.style.rowGap = compact ? '6px' : '0';
+      this._roundSlotsRow.style.columnGap = mobile ? '7px' : compact ? '8px' : '10px';
+      this._roundSlotsRow.style.rowGap = compact ? '8px' : '0';
     }
 
-    const slotSize = mobile ? 24 : compact ? 28 : 32;
+    const slotSize = mobile ? 25 : compact ? 29 : 34;
     for (const slot of this._progressSlots ?? []) {
       slot.style.width = `${slotSize}px`;
       slot.style.height = `${slotSize}px`;
     }
     for (const badge of this._progressCounts ?? []) {
       if (!badge) continue;
-      const badgeSize = mobile ? 14 : 16;
+      const badgeSize = mobile ? 15 : 18;
       badge.style.minWidth = `${badgeSize}px`;
       badge.style.height = `${badgeSize}px`;
       badge.style.right = mobile ? '-5px' : '-6px';
       badge.style.bottom = mobile ? '-4px' : '-5px';
-      badge.style.fontSize = mobile ? '9px' : '10px';
+      badge.style.fontSize = mobile ? '9px' : '11px';
     }
 
     const scoreTop = mobile ? 14 : compact ? 16 : 20;
@@ -437,10 +441,14 @@ export class HUD {
       : [...Array.from({ length: safeAlive }, () => 'alive'), ...Array.from({ length: deadCount }, () => 'dead')];
 
     return states.map((state) => {
-      const fill = state === 'alive' ? color : 'rgba(255,255,255,0.74)';
-      const border = state === 'alive' ? `${color}aa` : 'rgba(255,255,255,0.42)';
-      const glow = state === 'alive' ? `0 0 10px ${color}66` : 'none';
-      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${dotSize}px;height:${dotSize}px;border-radius:999px;background:${fill};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.86'}"></span>`;
+      const activeBackground = `radial-gradient(circle at 30% 28%, #ffffff 0%, ${color} 34%, ${color} 58%, rgba(24,24,24,0.86) 100%)`;
+      const inactiveBackground = 'radial-gradient(circle at 30% 28%, #f5efe3 0%, #c0b199 40%, #8e7f69 70%, #5c5143 100%)';
+      const background = state === 'alive' ? activeBackground : inactiveBackground;
+      const border = state === 'alive' ? `${color}cc` : 'rgba(232,214,184,0.7)';
+      const glow = state === 'alive'
+        ? `0 0 10px ${color}88, inset 0 0 0 1px rgba(255,255,255,0.28), inset 0 -2px 6px rgba(0,0,0,0.42)`
+        : '0 0 6px rgba(190,170,136,0.3), inset 0 0 0 1px rgba(255,255,255,0.18), inset 0 -2px 5px rgba(0,0,0,0.35)';
+      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${dotSize}px;height:${dotSize}px;border-radius:999px;background:${background};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.92'}"></span>`;
     }).join('');
   }
 
@@ -933,34 +941,42 @@ export class HUD {
     }
 
     const coin = document.createElement('div');
+    const startSize = 88;
+    const endSize = 28;
+    const startLeft = window.innerWidth * 0.5 - startSize * 0.5;
+    const startTop = window.innerHeight * 0.5 - startSize * 0.5;
     coin.style.cssText = [
       'position:fixed',
-      'left:50%',
-      'top:50%',
-      'width:88px',
-      'height:88px',
+      `left:${startLeft}px`,
+      `top:${startTop}px`,
+      `width:${startSize}px`,
+      `height:${startSize}px`,
       'border-radius:999px',
-      'transform:translate(-50%, -50%) scale(0.72)',
+      'transform:scale(0.72)',
       'background:radial-gradient(circle at 30% 28%, #fff6be 0%, #ffe482 16%, #ffc93c 44%, #c38212 76%, #6c3e05 100%)',
       'border:2px solid rgba(255,241,173,0.88)',
       'box-shadow:0 0 42px rgba(255,215,96,0.72), inset 0 0 0 3px rgba(255,255,255,0.22)',
       'z-index:10020',
       'pointer-events:none',
-      'transition:transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
+      'transition:left 900ms cubic-bezier(0.2, 0.8, 0.2, 1), top 900ms cubic-bezier(0.2, 0.8, 0.2, 1), width 900ms cubic-bezier(0.2, 0.8, 0.2, 1), height 900ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
     ].join(';');
     coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">WIN</div>';
     document.body.appendChild(coin);
 
     requestAnimationFrame(() => {
-      coin.style.transform = 'translate(-50%, -50%) scale(1.04)';
+      coin.style.transform = 'scale(1.04)';
     });
 
     setTimeout(() => {
       const targetRect = targetSlot.getBoundingClientRect();
-      const dx = targetRect.left + targetRect.width * 0.5 - window.innerWidth * 0.5;
-      const dy = targetRect.top + targetRect.height * 0.5 - window.innerHeight * 0.5;
+      const targetLeft = targetRect.left + targetRect.width * 0.5 - endSize * 0.5;
+      const targetTop = targetRect.top + targetRect.height * 0.5 - endSize * 0.5;
       coin.style.opacity = '0.92';
-      coin.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.34)`;
+      coin.style.left = `${targetLeft}px`;
+      coin.style.top = `${targetTop}px`;
+      coin.style.width = `${endSize}px`;
+      coin.style.height = `${endSize}px`;
+      coin.style.transform = 'scale(0.34)';
     }, 820);
 
     setTimeout(() => {
@@ -1021,6 +1037,21 @@ export class HUD {
   }
 
   updateObjectiveScore() {}
+
+  setCrosshairTargeting(active = false) {
+    if (!this._crosshair?.classList) return;
+    this._crosshair.classList.toggle('targeting', active === true);
+  }
+
+  pulseCrosshairFire(durationMs = 120) {
+    if (!this._crosshair?.classList) return;
+    this._crosshair.classList.add('firing');
+    if (this._crosshairFireTimeout) clearTimeout(this._crosshairFireTimeout);
+    this._crosshairFireTimeout = setTimeout(() => {
+      this._crosshair?.classList?.remove('firing');
+      this._crosshairFireTimeout = null;
+    }, Math.max(60, durationMs));
+  }
 
   _esc(str) {
     const d = document.createElement('div');

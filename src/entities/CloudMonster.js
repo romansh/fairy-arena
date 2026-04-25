@@ -97,6 +97,19 @@ export class CloudMonster {
     this._lightningMesh = this.mesh.getObjectByName('lightning'); // cache for perf
     this._facePivot = this.mesh.userData?.facePivot ?? this.mesh.getObjectByName('cloudFacePivot');
     this._facePupils = this.mesh.userData?.pupils ?? [];
+    this._faceEyes = [
+      this.mesh.getObjectByName('cloudEyeL'),
+      this.mesh.getObjectByName('cloudEyeR'),
+    ].filter(Boolean);
+    this._faceSmile = this.mesh.getObjectByName('cloudSmile');
+    this._blinkTimer = 0.45 + Math.random() * 1.8;
+    this._blinkPhase = 0;
+    this._blinkDuration = 0.12;
+    for (const eye of this._faceEyes) {
+      if (!eye) continue;
+      eye.userData ??= {};
+      eye.userData.baseScaleY = eye.scale.y;
+    }
     for (const pupil of this._facePupils) {
       if (!pupil?.userData) continue;
       pupil.userData.basePosition = pupil.position.clone();
@@ -569,9 +582,28 @@ export class CloudMonster {
   _updateFaceGaze(candidates, dt) {
     if (!this._facePivot) return;
 
+    // Soft blink: eyes never fully disappear.
+    this._blinkTimer -= dt;
+    if (this._blinkTimer <= 0) {
+      this._blinkPhase = 0;
+      this._blinkDuration = 0.1 + Math.random() * 0.08;
+      this._blinkTimer = 1.4 + Math.random() * 2.1;
+    }
+    this._blinkPhase = Math.min(1, this._blinkPhase + dt / Math.max(0.0001, this._blinkDuration));
+    const blinkCurve = this._blinkPhase < 1
+      ? Math.sin(this._blinkPhase * Math.PI)
+      : 0;
+    const eyeOpenScaleY = THREE.MathUtils.lerp(1, 0.28, blinkCurve);
+    for (const eye of this._faceEyes) {
+      if (!eye) continue;
+      eye.scale.y = (eye.userData?.baseScaleY ?? 1) * eyeOpenScaleY;
+    }
+
     const isRelaxed = performance.now() < this._faceRelaxUntil;
     let pupilOffsetX = 0;
     let pupilOffsetY = 0;
+    let headYawTarget = 0;
+    let headPitchTarget = 0;
 
     if (!isRelaxed) {
       const target = this._selectFaceLookTarget(candidates);
@@ -584,15 +616,32 @@ export class CloudMonster {
         const forwardFactor = THREE.MathUtils.clamp((_faceDirectionLocal.z + 0.18) / 1.18, 0, 1);
         const xRange = 0.012 + forwardFactor * 0.012;
         const yRange = 0.008 + forwardFactor * 0.009;
-        pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * xRange;
-        pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * yRange;
+        const localX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1);
+        const localY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1);
+
+        // Eyes track first; when target moves too far, rotate head smoothly.
+        const eyeOnlyLimit = 0.8;
+        pupilOffsetX = THREE.MathUtils.clamp(localX, -eyeOnlyLimit, eyeOnlyLimit) * xRange;
+        pupilOffsetY = THREE.MathUtils.clamp(localY, -eyeOnlyLimit, eyeOnlyLimit) * yRange;
+
+        const yawOverflow = THREE.MathUtils.clamp(Math.abs(localX) - eyeOnlyLimit, 0, 1);
+        const pitchOverflow = THREE.MathUtils.clamp(Math.abs(localY) - eyeOnlyLimit, 0, 1);
+        const yawTurn = THREE.MathUtils.clamp((yawOverflow - 0.03) / 0.97, 0, 1);
+        const pitchTurn = THREE.MathUtils.clamp((pitchOverflow - 0.03) / 0.97, 0, 1);
+        headYawTarget = Math.sign(localX) * yawTurn * 0.18;
+        headPitchTarget = -Math.sign(localY) * pitchTurn * 0.1;
       }
     } else {
       this._smoothedFaceDirection.lerp(_faceLookTarget.set(0, 0, 1), Math.min(1, dt * 2.8)).normalize();
     }
 
-    this._facePivot.rotation.y += (0 - this._facePivot.rotation.y) * Math.min(1, dt * 6.8);
-    this._facePivot.rotation.x += (0 - this._facePivot.rotation.x) * Math.min(1, dt * 6.8);
+    this._facePivot.rotation.y += (headYawTarget - this._facePivot.rotation.y) * Math.min(1, dt * 6.2);
+    this._facePivot.rotation.x += (headPitchTarget - this._facePivot.rotation.x) * Math.min(1, dt * 6.2);
+
+    if (this._faceSmile?.rotation) {
+      const smilePitch = this._facePivot.rotation.x * 0.36;
+      this._faceSmile.rotation.x += (smilePitch - this._faceSmile.rotation.x) * Math.min(1, dt * 5.6);
+    }
 
     const smooth = Math.min(1, dt * (isRelaxed ? 11 : 5.4));
     for (const pupil of this._facePupils) {
@@ -752,6 +801,11 @@ export class CloudMonster {
   _updateTail(dt) {
     const now = performance.now();
     this._tailVisualTick = (this._tailVisualTick + 1) % 2;
+    const visibleBudget = Math.max(1, Math.round(this._maxVisibleTailSegments));
+    const tailLength = this.tail.length;
+    const visibilityStep = tailLength > visibleBudget
+      ? Math.ceil(tailLength / visibleBudget)
+      : 1;
     let anchor = this.position;
     for (let i = 0; i < this.tail.length; i++) {
       const node = this.tail[i];
@@ -796,7 +850,11 @@ export class CloudMonster {
         node.bot.mesh.rotation.y = node.bot.facingYaw;
       }
 
-      const segmentVisible = i < this._maxVisibleTailSegments;
+      // Distribute visible segments along the whole tail so growth stays visible
+      // even when the tail is much longer than the rendering budget.
+      const segmentVisible = tailLength <= visibleBudget
+        ? true
+        : (i % visibilityStep === 0 || i === tailLength - 1);
       node.segmentMesh.visible = segmentVisible;
       if (segmentVisible) {
         node.segmentMesh.position.copy(node.segmentPosition);

@@ -36,6 +36,7 @@ const _beamQuat = new THREE.Quaternion();
 // Geometry and material caches — keyed by rounded slug length / color
 const _beamGeoCache = new Map();
 const _beamMatCache = new Map();
+const _rayCandidates = []; // reusable buffer for spatial-grid ray queries
 
 function _getBeamGeo(typeKey, r, len, segH, segV) {
   const roundedLen = Math.round(len * 10) / 10;
@@ -258,7 +259,7 @@ export class MomentumWeapon {
     this._arena = null;
   }
 
-  update(fairies, dt, scene, arena, cloud = null, camera = null) {
+  update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
     const newShots = [];
     this._arena = arena ?? null;
 
@@ -296,9 +297,15 @@ export class MomentumWeapon {
         let hit = null;
         let hitCloud = false;
         let hitDistance = LASER_RANGE;
-        
-        for (let i = 0; i < fairies.length; i++) {
-          const target = fairies[i];
+
+        // Broad-phase: narrow entity candidates to cells along the ray.
+        // Falls back to full fairies array when no grid is supplied.
+        const hitCandidates = spatialGrid
+          ? (spatialGrid.queryRayInto(origin, dir, LASER_RANGE, _rayCandidates), _rayCandidates)
+          : fairies;
+
+        for (let i = 0; i < hitCandidates.length; i++) {
+          const target = hitCandidates[i];
           if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
 
           const distance = intersectRayMovingSphere(

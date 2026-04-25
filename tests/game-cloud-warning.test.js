@@ -200,7 +200,7 @@ describe('Game cloud warning', () => {
     game._handleFullTeamCapture(1);
 
     expect(game._roundClearCounts[2]).toBe(1);
-    expect(game.hud.playCoinAward).toHaveBeenCalledWith(2, 10, false, expect.arrayContaining([0, 0, 1]));
+    expect(game.hud.playCoinAward).toHaveBeenCalledWith(0, 10, false, expect.arrayContaining([0, 0, 1]));
   });
 
   it('uses scripted round copy for round progression overlays', () => {

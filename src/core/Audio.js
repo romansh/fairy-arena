@@ -48,6 +48,7 @@ export class Audio {
     this._proceduralBuffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
     this._proceduralBuffers.charge = this._makeSineSweep(0.3, 220, 880);
     this._proceduralBuffers.shoot = this._makeShoot();
+    this._proceduralBuffers.shootSupport = this._makeShootSupport();
     this._proceduralBuffers.explosion = this._makeExplosion();
     this._proceduralBuffers.hit = this._makeImpact(0.1, 800);
     this._proceduralBuffers.damage = this._makeImpact(0.15, 300);
@@ -361,6 +362,19 @@ export class Audio {
         const freq = 600 - 400 * t;
         const noise = (Math.random() * 2 - 1) * 0.3 * (1 - t);
         d[i] = (Math.sin(2 * Math.PI * freq * i / sr) * 0.4 + noise) * (1 - t);
+      }
+    });
+  }
+
+  _makeShootSupport() {
+    return this._createBuffer(0.14, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const freq = 110 - 44 * t;
+        const env = Math.exp(-t * 5.4);
+        const body = Math.sin(2 * Math.PI * freq * i / sr) * 0.45;
+        const sub = Math.sin(2 * Math.PI * freq * 0.5 * i / sr) * 0.22;
+        d[i] = (body + sub) * env;
       }
     });
   }

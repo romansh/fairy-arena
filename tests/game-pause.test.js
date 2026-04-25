@@ -177,6 +177,27 @@ describe('Game pause on pointer unlock', () => {
     expect(pauseMenu._overlay.style.display).toBe('none');
   });
 
+  it('dismiss callback closes pause without forcing spectator restore when pause opened from spectator', () => {
+    const game = Object.create(Game.prototype);
+    game._freeSpectatorState = { active: true };
+    game.pauseMenu = { pause: vi.fn(), close: vi.fn() };
+    game.hud = { setPauseMode: vi.fn() };
+    game._restorePlayerFromFreeSpectator = vi.fn();
+    game._resetRound = vi.fn();
+    game._enterFreeSpectatorMode = vi.fn();
+    game._getRoundNumber = () => 2;
+    game._getCurrentTeamSize = () => 5;
+
+    game._openPauseMenu();
+
+    const pauseOptions = game.pauseMenu.pause.mock.calls[0][3];
+    pauseOptions.onDismiss();
+
+    expect(game.pauseMenu.close).toHaveBeenCalledWith({ invokeResume: false });
+    expect(game.hud.setPauseMode).toHaveBeenCalledWith(false);
+    expect(game._restorePlayerFromFreeSpectator).not.toHaveBeenCalled();
+  });
+
   it('passes current round info into the pause menu without reset-current-round action', () => {
     const game = Object.create(Game.prototype);
     game._freeSpectatorState = { active: false };

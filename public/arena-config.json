@@ -7,7 +7,7 @@
   "height": 25,
   "roundingStartHeight": 25,
   "wallTexture": "glass-grid",
-  "ceilingTexture": "neon-grid",
+  "ceilingTexture": "sky-panels",
   "ceilingNeonEnabled": true,
   "dividerNeonEnabled": true,
   "glassTreeHeight": 18,

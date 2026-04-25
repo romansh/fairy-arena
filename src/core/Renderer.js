@@ -33,7 +33,8 @@ export function getSpectatorFocusPoint(allEntities = [], arenaConfig = DEFAULT_A
   }
 
   target.divideScalar(count);
-  const minY = getArenaCenterPoint(arenaConfig, new THREE.Vector3()).y;
+  const normalized = normalizeArenaConfig(arenaConfig);
+  const minY = normalized.visualOffset.y + Math.max(3, normalized.height * 0.35);
   target.y = Math.max(target.y, minY);
   return target;
 }
@@ -201,6 +202,8 @@ export class Renderer {
     this._tmpDesired = new THREE.Vector3();
     this._tmpLookAt = new THREE.Vector3();
     this._tmpCenter = new THREE.Vector3();
+    this._tmpThreatLightPos = new THREE.Vector3();
+    this._tmpThreatHaloPos = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
     this._freeSpectator = {
@@ -413,8 +416,10 @@ export class Renderer {
     this._updateChromaticPulse(dt);
     const targetIntensity = cloud && cloud.health > 0 ? 1 : 0;
     const cloudPosition = cloud?.position ?? this._cameraTarget;
-    this.threatLight.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z), dt * 2.4);
-    this.threatHalo.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 1.4, cloudPosition.z), dt * 3.1);
+    this._tmpThreatLightPos.set(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z);
+    this._tmpThreatHaloPos.set(cloudPosition.x, cloudPosition.y + 1.4, cloudPosition.z);
+    this.threatLight.position.lerp(this._tmpThreatLightPos, dt * 2.4);
+    this.threatHalo.position.lerp(this._tmpThreatHaloPos, dt * 3.1);
     this.threatLight.intensity += ((0.92 * targetIntensity) - this.threatLight.intensity) * dt * 2.6;
     this.threatHalo.intensity += ((0.44 * targetIntensity) - this.threatHalo.intensity) * dt * 2.8;
     this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06) - this.ambientLight.intensity) * dt * 1.4;

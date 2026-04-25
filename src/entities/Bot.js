@@ -9,6 +9,7 @@ import { randRange, dist } from '../utils/math.js';
 
 const _tmpDir = new THREE.Vector3();
 const _separationDir = new THREE.Vector3();
+const _spatialCandidates = []; // reusable buffer for grid queries
 const _desiredAttackPoint = new THREE.Vector3();
 const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
 const _botAimDirection = new THREE.Vector3();
@@ -286,7 +287,13 @@ export class Bot extends Fairy {
     // Priority 3: Attack nearest enemy
     if (entities && this.health > 30) {
       let nearest = null, nearestScore = Infinity;
-      for (const e of entities) {
+      // Broad-phase: query within combat range (25 units covers whole small arena).
+      // Falls back to full entity list when no grid is provided.
+      const spatialGrid = gameState?.spatialGrid;
+      const attackCandidates = spatialGrid
+        ? (spatialGrid.queryRadiusInto(this.position.x, this.position.y, this.position.z, 25, _spatialCandidates), _spatialCandidates)
+        : entities;
+      for (const e of attackCandidates) {
         if (!isEnemyTarget(this, e)) continue;
         const d = dist(this.position, e.position);
         const cloudDistance = cloud ? dist(cloud.position, e.position) : 999;
@@ -406,7 +413,7 @@ export class Bot extends Fairy {
       default: this._doRoam(dt, gameState); break;
     }
 
-    this._applySeparation(dt, gameState?.entities);
+    this._applySeparation(dt, gameState);
 
     // always thrust to stay airborne
     if (this.position.y < 2 || this.speed < STALL_SPEED) {
@@ -419,11 +426,17 @@ export class Bot extends Fairy {
     this.name = pickBotName();
   }
 
-  _applySeparation(dt, entities) {
+  _applySeparation(dt, gameState) {
+    const entities = gameState?.entities;
     if (!entities) return;
     _separationDir.set(0, 0, 0);
     const yNudge = Math.sin(this.id + performance.now() * 0.002) * 0.1;
-    for (const entity of entities) {
+    // Broad-phase via spatial grid if available (separation cutoff = sqrt(20) ≈ 4.47).
+    const grid = gameState?.spatialGrid;
+    const candidates = grid
+      ? (grid.queryRadiusInto(this.position.x, this.position.y, this.position.z, 4.5, _spatialCandidates), _spatialCandidates)
+      : entities;
+    for (const entity of candidates) {
       if (entity === this || entity.type !== 'bot' || entity.isDead || entity.gameState !== 'active') continue;
       const dx = this.position.x - entity.position.x;
       const dy = this.position.y - entity.position.y;

@@ -37,6 +37,7 @@ import { loadArenaConfigFromStorage, normalizeArenaConfig } from './ArenaConfig.
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
+import { SpatialGrid } from '../utils/SpatialGrid.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -199,6 +200,7 @@ export class Game {
     this.allFairies = [];
     this.allEntities = []; // fairies + rockets
     this._physicsEntities = []; // reusable array to avoid filter() per frame
+    this._spatialGrid = new SpatialGrid(4.5); // rebuilt each frame for O(1) neighbour lookups
     this._cloudFrame = 0;
 
     // state
@@ -261,6 +263,14 @@ export class Game {
       this._handlePointerLockChange(isLocked);
     });
 
+    this._crosshairRaycaster = new THREE.Raycaster();
+    this._crosshairPointerNdc = new THREE.Vector2();
+    this._crosshairRayTargets = [];
+    this._crosshairRaycastMinIntervalMs = 34;
+    this._crosshairLastRaycastAt = 0;
+    this._crosshairTargetsRefreshAt = 0;
+    this._crosshairTargetsSourceCount = -1;
+
     this._update = this._update.bind(this);
 
     this._openPauseMenu = this._openPauseMenu.bind(this);
@@ -268,6 +278,7 @@ export class Game {
     this._restorePlayerFromFreeSpectator = this._restorePlayerFromFreeSpectator.bind(this);
     this._updateFreeSpectator = this._updateFreeSpectator.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
+    this._onCrosshairPointerMove = this._onCrosshairPointerMove.bind(this);
 
     // Esc → pause menu (item 24)
     this._onKeyDown = (e) => {
@@ -278,6 +289,8 @@ export class Game {
       }
     };
     window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('pointermove', this._onCrosshairPointerMove, { passive: true });
+    window.addEventListener('mousemove', this._onCrosshairPointerMove, { passive: true });
 
     // Page Visibility API: reset frame timer when tab returns to foreground so
     // the first frame after hiding (e.g. screen recording, alt-tab) doesn't
@@ -291,10 +304,14 @@ export class Game {
   }
 
   _openPauseMenu({ toggle = false } = {}) {
+    const wasFreeSpectator = this._freeSpectatorState?.active === true;
     const onResume = () => {
       this.hud?.setPauseMode?.(false);
       if (this._freeSpectatorState.active) {
         this._restorePlayerFromFreeSpectator();
+      }
+      if (!this.input?.isTouchDevice && !this.input?.isPointerLocked && this.canvas?.requestPointerLock) {
+        this.canvas.requestPointerLock();
       }
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
@@ -304,6 +321,13 @@ export class Game {
     };
     const pauseOptions = {
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
+      onDismiss: () => {
+        this.pauseMenu?.close?.({ invokeResume: false });
+        this.hud?.setPauseMode?.(false);
+        if (!wasFreeSpectator && this._freeSpectatorState.active) {
+          this._restorePlayerFromFreeSpectator();
+        }
+      },
     };
     if (toggle) {
       this.pauseMenu.toggle(onResume, onRestart, onExit, pauseOptions);
@@ -1195,15 +1219,105 @@ export class Game {
     if (this.player) {
       this.player.color = TEAM_COLORS[0];
       if (this.player.mesh) recolorFairyMesh(this.player.mesh, TEAM_COLORS[0]);
+      if (this.player.mesh?.userData) this.player.mesh.userData.isEnemyTarget = false;
     }
 
     for (const bot of this.bots) {
       if (TEAM_COLORS[bot.teamId] == null) continue;
       bot.color = TEAM_COLORS[bot.teamId];
       if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
+      if (bot.mesh?.userData) bot.mesh.userData.isEnemyTarget = this._isEnemyForCrosshair(bot);
     }
 
+    this._refreshCrosshairRayTargets();
     this._updateTeamObjectivesUI();
+  }
+
+  _isEnemyForCrosshair(entity) {
+    if (!entity || entity === this.player) return false;
+    if (entity.isDead || entity.gameState !== 'active') return false;
+    return !this._isPlayerTeam(entity);
+  }
+
+  _refreshCrosshairRayTargets(force = false) {
+    const now = performance.now();
+    const fairyCount = this.allFairies?.length ?? 0;
+    if (!force && fairyCount === this._crosshairTargetsSourceCount && now < this._crosshairTargetsRefreshAt) {
+      return;
+    }
+    if (!Array.isArray(this._crosshairRayTargets)) this._crosshairRayTargets = [];
+    this._crosshairRayTargets.length = 0;
+    for (const fairy of this.allFairies ?? []) {
+      if (!this._isEnemyForCrosshair(fairy)) continue;
+      if (fairy.mesh) this._crosshairRayTargets.push(fairy.mesh);
+    }
+    this._crosshairTargetsSourceCount = fairyCount;
+    this._crosshairTargetsRefreshAt = now + 140;
+  }
+
+  _onCrosshairPointerMove(event) {
+    if (!this._running || !this.hud || !this.renderer?.camera) return;
+    const now = performance.now();
+    if (now - this._crosshairLastRaycastAt < this._crosshairRaycastMinIntervalMs) return;
+    this._crosshairLastRaycastAt = now;
+    this._crosshairRaycaster ??= new THREE.Raycaster();
+    this._crosshairPointerNdc ??= new THREE.Vector2();
+    this._crosshairRayTargets ??= [];
+    if (this.pauseMenu?.isPaused || this._freeSpectatorState?.active) {
+      this.hud.setCrosshairTargeting(false);
+      return;
+    }
+
+    this._refreshCrosshairRayTargets();
+    if (this._crosshairRayTargets.length === 0) {
+      this.hud.setCrosshairTargeting(false);
+      return;
+    }
+
+    const rect = this.canvas?.getBoundingClientRect?.();
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      this.hud.setCrosshairTargeting(false);
+      return;
+    }
+
+    if (this.input?.isPointerLocked) {
+      this._crosshairPointerNdc.set(0, 0);
+    } else {
+      const x = event?.clientX;
+      const y = event?.clientY;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        this.hud.setCrosshairTargeting(false);
+        return;
+      }
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+        this.hud.setCrosshairTargeting(false);
+        return;
+      }
+      this._crosshairPointerNdc.set(
+        ((x - rect.left) / rect.width) * 2 - 1,
+        -(((y - rect.top) / rect.height) * 2 - 1),
+      );
+    }
+
+    this._crosshairRaycaster.setFromCamera(this._crosshairPointerNdc, this.renderer.camera);
+    const hits = this._crosshairRaycaster.intersectObjects(this._crosshairRayTargets, true);
+    let targeting = false;
+    for (const hit of hits) {
+      let node = hit.object;
+      while (node) {
+        if (node.userData?.isEnemyTarget === true) {
+          targeting = true;
+          break;
+        }
+        if (node.userData?.entity && this._isEnemyForCrosshair(node.userData.entity)) {
+          targeting = true;
+          break;
+        }
+        node = node.parent;
+      }
+      if (targeting) break;
+    }
+    this.hud.setCrosshairTargeting(targeting);
   }
 
   _showCloudCaptureAlert(bot) {
@@ -1273,15 +1387,21 @@ export class Game {
     }
 
     this.hud?.showKillFeed?.('Arena', `${teamLabel} fully on the cloud`);
+    const roundLimit = this._getRoundLimit();
+    const clearCountsBeforeWin = Array.isArray(this._roundClearCounts)
+      ? this._roundClearCounts
+      : Array.from({ length: roundLimit }, () => 0);
+    const firstEmptySlotBeforeWin = clearCountsBeforeWin.findIndex((count) => Math.max(0, Math.round(count ?? 0)) === 0);
     this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
     if (teamId === 1) {
-      const roundLimit = this._getRoundLimit();
       const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
       const reachedMastery = completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
-      this.hud?.playCoinAward?.(Math.max(0, completedAfterWin - 1), roundLimit, reachedMastery, this._roundClearCounts);
+      const fallbackSlot = Math.max(0, completedAfterWin - 1);
+      const awardSlot = firstEmptySlotBeforeWin >= 0 ? firstEmptySlotBeforeWin : fallbackSlot;
+      this.hud?.playCoinAward?.(awardSlot, roundLimit, reachedMastery, this._roundClearCounts);
       if (reachedMastery) {
         this._startFinalVictoryCelebration(FINAL_CYCLE_DELAY_MS);
         this._scheduleRoundReset(
@@ -1610,6 +1730,13 @@ export class Game {
 
     // update bots AI
     const cloudFrame = ++this._cloudFrame;
+
+    // Rebuild spatial grid once per frame — bots and weapons read from it
+    this._spatialGrid.clear();
+    for (const f of this.allFairies) {
+      if (!f.isDead && f.gameState === 'active') this._spatialGrid.insert(f);
+    }
+
     const gameState = {
       entities: this.allFairies,
       flowers: [],
@@ -1620,6 +1747,7 @@ export class Game {
       teamCloudCaptures: this.teamCloudCaptures,
       roundTimeRemainingSec: this._roundTimeRemainingSec,
       playerKillStreak: this.player?.killStreak ?? 0,
+      spatialGrid: this._spatialGrid,
     };
     for (const bot of this.bots) {
       if ((roundInteractive || attractBattle) && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
@@ -1654,12 +1782,13 @@ export class Game {
     }
     const shotCamera = this.renderer.camera;
     const newShots = (roundInteractive || attractBattle)
-      ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera)
+      ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera, this._spatialGrid)
       : [];
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
       if (shot.owner === this.player) {
         this.audio.play('shoot', 0.34);
+        this.audio.play('shootSupport', 0.18);
       } else if (this.player) {
         const shooter = this.allFairies.find((entity) => entity.id === shot.shooterId);
         const distance = shooter ? shooter.position.distanceTo(this.player.position) : 0;
@@ -1940,6 +2069,7 @@ export class Game {
       emitLauncherBackblast(this.particles, shot.owner, shot.direction);
       if (shot.owner === this.player) {
         this.juice?.addScreenShake?.(0.03);
+        this.hud?.pulseCrosshairFire?.(120);
       }
     }
     if (shot.position && shot.direction) {
@@ -2392,7 +2522,14 @@ export class Game {
     // Store the reset callback so click-skip can invoke it immediately
     this._pendingResetCallback = doReset;
 
-    if (options.showOverlay !== false) this._showRoundOverlay(title, subtitle, null, options.overlayOptions ?? {});
+    if (options.showOverlay !== false) {
+      const isRoundAdvance = resetOptions?.resetScore === false && resetOptions?.resetTeamSize === false;
+      const overlayOptions = {
+        ...(isRoundAdvance ? { disableBlur: true } : {}),
+        ...(options.overlayOptions ?? {}),
+      };
+      this._showRoundOverlay(title, subtitle, null, overlayOptions);
+    }
     else this._hideRoundOverlay();
 
     this._roundResetTimer = setTimeout(() => {

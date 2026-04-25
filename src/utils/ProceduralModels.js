@@ -191,21 +191,21 @@ function applyCloudRuntimeProfile(group, radius, isHead) {
       transparent: true,
       opacity: 0.96,
       depthWrite: false,
-      depthTest: true,
+      depthTest: false,
     });
     const pupilMat = new THREE.MeshBasicMaterial({
       color: 0x45648a,
       transparent: true,
       opacity: 0.98,
       depthWrite: false,
-      depthTest: true,
+      depthTest: false,
     });
     const smileMat = new THREE.MeshBasicMaterial({
       color: 0x8e6f88,
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
-      depthTest: true,
+      depthTest: false,
     });
 
     const facePivot = new THREE.Group();
@@ -254,7 +254,7 @@ function applyCloudRuntimeProfile(group, radius, isHead) {
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
-      depthTest: true,
+      depthTest: false,
     });
     const cheekL = new THREE.Mesh(cheekGeo, cheekMat);
     cheekL.name = 'cloudCheekL';
