@@ -43,6 +43,7 @@ export class Fairy extends Entity {
     this._wingTime = Math.random() * Math.PI * 2;
     this._isStalling = false;
     this._fireVisual = 0;
+    this._botVisualTick = 0;
 
     // create mesh
     this.mesh = createFairyMesh(color);
@@ -58,8 +59,13 @@ export class Fairy extends Entity {
     if (this.useVelocityFacing && this.velocity.lengthSq() > 0.2) {
       this.facingYaw = Math.atan2(this.velocity.x, this.velocity.z);
     }
+
+    const isPlayer = this.type === 'player';
+    const needsHighFreqVisuals = this.isInvulnerable || this._fireVisual > 0.01 || this.chargeLevel > 0.45 || this.isObjective;
+    const shouldUpdateVisuals = isPlayer || needsHighFreqVisuals || ((this._botVisualTick++ & 1) === 0);
+
     this._animateWings(dt);
-    this._updateVisuals();
+    if (shouldUpdateVisuals) this._updateVisuals();
     this.syncMesh();
   }
 
@@ -177,6 +183,9 @@ export class Fairy extends Entity {
 
   _updateVisuals() {
     if (!this.mesh) return;
+    const isEnemyTeam = this.teamId === 1;
+    const enemyTeamGlowBoost = isEnemyTeam ? 0.5 : 0;
+    const enemyPulse = isEnemyTeam ? (0.6 + Math.sin(performance.now() * 0.01 + this.id * 0.37) * 0.4) : 0;
 
     // wing glow based on charge
     const wingMaterials = this.mesh.userData.wingMaterials?.length
@@ -184,12 +193,8 @@ export class Fairy extends Entity {
       : (this.mesh.userData.wingMat ? [this.mesh.userData.wingMat] : []);
     for (const wingMat of wingMaterials) {
       if (!wingMat) continue;
-      wingMat.emissiveIntensity = 0.34 + this.chargeLevel * 0.34 + (this.isObjective ? 0.14 : 0);
-      wingMat.transparent = true;
+      wingMat.emissiveIntensity = 0.34 + this.chargeLevel * 0.34 + (this.isObjective ? 0.14 : 0) + enemyTeamGlowBoost * 0.8 + enemyPulse * 0.22;
       wingMat.opacity = THREE.MathUtils.clamp(0.58 - this.chargeLevel * 0.06 - this._fireVisual * 0.04, 0.42, 0.62);
-      wingMat.depthWrite = true;
-      wingMat.depthTest = true;
-      wingMat.side = THREE.DoubleSide;
     }
 
     // body glow on invulnerability
@@ -198,11 +203,45 @@ export class Fairy extends Entity {
       const objectivePulse = this.isObjective ? (0.55 + Math.sin(performance.now() * 0.012 + this.id) * 0.18) : 0;
       glow.material.emissiveIntensity = (this.isInvulnerable
         ? 1.45
-        : (0.56 + this.chargeLevel * 0.46 + this._fireVisual * 0.56 + objectivePulse)) * 0.62;
+        : (0.46 + this.chargeLevel * 0.34 + this._fireVisual * 0.42 + objectivePulse * 0.56 + enemyTeamGlowBoost * 1.35 + enemyPulse * 0.38)) * 0.48;
+      if (typeof glow.material.opacity === 'number') {
+        const maxGlowOpacity = isEnemyTeam ? 0.74 : 0.52;
+        glow.material.opacity = THREE.MathUtils.clamp(
+          this.isInvulnerable ? maxGlowOpacity : (0.24 + this.chargeLevel * 0.14 + this._fireVisual * 0.16 + objectivePulse * 0.06 + enemyTeamGlowBoost * 0.24 + enemyPulse * 0.12),
+          0.22,
+          maxGlowOpacity,
+        );
+      }
       const scale = this.isInvulnerable
-        ? 1.32
-        : (1.04 + this.chargeLevel * 0.2 + this._fireVisual * 0.14 + (this.isObjective ? 0.24 : 0));
+        ? 1.18
+        : (0.94 + this.chargeLevel * 0.16 + this._fireVisual * 0.12 + (this.isObjective ? 0.16 : 0) + enemyTeamGlowBoost * 0.07 + enemyPulse * 0.05);
       glow.scale.setScalar(scale);
+    }
+
+    const halo = this.mesh.userData.halo;
+    if (halo?.material) {
+      if (typeof halo.material.opacity === 'number') {
+        halo.material.opacity = THREE.MathUtils.clamp(
+          0.72 + this.chargeLevel * 0.08 + this._fireVisual * 0.08 + enemyTeamGlowBoost * 0.22 + enemyPulse * 0.1,
+          0.66,
+          1,
+        );
+      }
+      const haloScale = 1 + enemyTeamGlowBoost * 0.09 + enemyPulse * 0.05;
+      halo.scale.set(haloScale, haloScale, haloScale);
+    }
+
+    const backAura = this.mesh.userData.backAura;
+    if (backAura?.material) {
+      if (typeof backAura.material.opacity === 'number') {
+        backAura.material.opacity = THREE.MathUtils.clamp(
+          0.4 + this.chargeLevel * 0.08 + this._fireVisual * 0.12 + enemyTeamGlowBoost * 0.24 + enemyPulse * 0.12,
+          0.32,
+          0.9,
+        );
+      }
+      const auraScale = 1 + enemyTeamGlowBoost * 0.08 + enemyPulse * 0.06;
+      backAura.scale.set(auraScale, auraScale, auraScale);
     }
 
     const launcher = this.mesh.userData.launcher;
@@ -235,7 +274,7 @@ export class Fairy extends Entity {
     if (bodyMat && this.isInvulnerable) {
       bodyMat.emissiveIntensity = (0.46 + Math.sin(performance.now() * 0.01) * 0.22) * 0.5;
     } else if (bodyMat) {
-      bodyMat.emissiveIntensity = (0.42 + this.chargeLevel * 0.34 + (this.isObjective ? 0.38 : 0)) * 0.62;
+      bodyMat.emissiveIntensity = (0.42 + this.chargeLevel * 0.34 + (this.isObjective ? 0.38 : 0) + enemyTeamGlowBoost * 0.22 + enemyPulse * 0.08) * 0.62;
     }
   }
 

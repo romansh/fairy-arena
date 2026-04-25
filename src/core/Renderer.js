@@ -33,7 +33,8 @@ export function getSpectatorFocusPoint(allEntities = [], arenaConfig = DEFAULT_A
   }
 
   target.divideScalar(count);
-  const minY = getArenaCenterPoint(arenaConfig, new THREE.Vector3()).y;
+  const normalized = normalizeArenaConfig(arenaConfig);
+  const minY = normalized.visualOffset.y + Math.max(3, normalized.height * 0.35);
   target.y = Math.max(target.y, minY);
   return target;
 }
@@ -106,8 +107,8 @@ export class Renderer {
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
-    const isMobile = /Mobi|Android/i.test(navigator.userAgent);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.0 : 1.25));
+    this._isMobileUserAgent = /Mobi|Android/i.test(globalThis.navigator?.userAgent ?? '');
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this._isMobileUserAgent ? 1.0 : 1.25));
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // Keep a bright anime-style presentation while preserving stable performance.
@@ -130,6 +131,9 @@ export class Renderer {
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
     this._composer.addPass(this._chromaticPass);
+
+    this._bloomBaseStrength = 0.46;
+    this._fxBudgetScale = 1;
 
     // lights
     this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
@@ -189,6 +193,8 @@ export class Renderer {
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
     this._cameraOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._baseFollowOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._baseCameraFov = 75;
 
     // reusable vectors to avoid per-frame allocations
     this._tmpForward = new THREE.Vector3();
@@ -196,6 +202,8 @@ export class Renderer {
     this._tmpDesired = new THREE.Vector3();
     this._tmpLookAt = new THREE.Vector3();
     this._tmpCenter = new THREE.Vector3();
+    this._tmpThreatLightPos = new THREE.Vector3();
+    this._tmpThreatHaloPos = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
     this._freeSpectator = {
@@ -235,15 +243,41 @@ export class Renderer {
 
     this._onResize = this._onResize.bind(this);
     window.addEventListener('resize', this._onResize);
+    this._applyViewportTuning(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
   }
 
   _onResize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this._applyViewportTuning(w, h);
     this.renderer.setSize(w, h);
     this._composer?.setSize(w, h);
     this._bloomPass?.setSize(w, h);
+  }
+
+  _applyViewportTuning(width, height) {
+    const w = Math.max(1, width || 1);
+    const h = Math.max(1, height || 1);
+    const compact = w <= 1200 || h <= 760;
+    const mobile = w <= 760 || h <= 520 || this._isMobileUserAgent;
+
+    const pixelRatioCap = mobile ? 1.0 : compact ? 1.15 : 1.25;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+
+    const fov = mobile ? 84 : compact ? 80 : this._baseCameraFov;
+    this.camera.fov = fov;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+
+    this._aimCamera.fov = fov;
+    this._aimCamera.aspect = w / h;
+    this._aimCamera.updateProjectionMatrix();
+
+    const distanceScale = mobile ? 1.28 : compact ? 1.14 : 1;
+    this._cameraOffset.set(
+      this._baseFollowOffset.x,
+      this._baseFollowOffset.y + (distanceScale - 1) * 0.25,
+      this._baseFollowOffset.z * distanceScale,
+    );
   }
 
   setCameraMode(mode) {
@@ -351,9 +385,30 @@ export class Renderer {
     this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
   }
 
+  /**
+   * Called from Game._updateRuntimePerformanceBudget to throttle GPU-heavy effects
+   * when frame-time EMA indicates the device is under load (e.g. screen recording).
+   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic.
+   */
+  setFxBudgetScale(scale) {
+    this._fxBudgetScale = THREE.MathUtils.clamp(scale, 0.35, 1);
+    if (!this._bloomPass) return;
+    // Bloom: full strength at scale 1, 55 % at scale 0.35
+    this._bloomPass.strength = this._bloomBaseStrength * THREE.MathUtils.lerp(0.55, 1.0, (this._fxBudgetScale - 0.35) / 0.65);
+    // Chromatic aberration: disable below 0.72 to save the extra shader pass overhead
+    if (this._chromaticPass?.uniforms?.amount) {
+      const chromaticBase = 0.00022;
+      this._chromaticPass.uniforms.amount.value = this._fxBudgetScale >= 0.72
+        ? chromaticBase + this._chromaticPulse * 0.0018
+        : 0;
+    }
+  }
+
   _updateChromaticPulse(dt) {
     this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
     if (!this._chromaticPass?.uniforms?.amount) return;
+    // Skip when the budget scale has disabled chromatic aberration
+    if ((this._fxBudgetScale ?? 1) < 0.72) return;
     this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
   }
 
@@ -361,8 +416,10 @@ export class Renderer {
     this._updateChromaticPulse(dt);
     const targetIntensity = cloud && cloud.health > 0 ? 1 : 0;
     const cloudPosition = cloud?.position ?? this._cameraTarget;
-    this.threatLight.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z), dt * 2.4);
-    this.threatHalo.position.lerp(new THREE.Vector3(cloudPosition.x, cloudPosition.y + 1.4, cloudPosition.z), dt * 3.1);
+    this._tmpThreatLightPos.set(cloudPosition.x, cloudPosition.y + 3.8, cloudPosition.z);
+    this._tmpThreatHaloPos.set(cloudPosition.x, cloudPosition.y + 1.4, cloudPosition.z);
+    this.threatLight.position.lerp(this._tmpThreatLightPos, dt * 2.4);
+    this.threatHalo.position.lerp(this._tmpThreatHaloPos, dt * 3.1);
     this.threatLight.intensity += ((0.92 * targetIntensity) - this.threatLight.intensity) * dt * 2.6;
     this.threatHalo.intensity += ((0.44 * targetIntensity) - this.threatHalo.intensity) * dt * 2.8;
     this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06) - this.ambientLight.intensity) * dt * 1.4;

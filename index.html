@@ -74,15 +74,84 @@
     }
     @keyframes dmgFloat { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-60px); } }
     #crosshair {
-      position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
-      width: 38px; height: 38px; opacity: 0.84;
-      filter: drop-shadow(0 0 8px rgba(255,255,255,0.28));
+      --crosshair-color: rgba(255, 255, 255, 0.96);
+      --crosshair-glow: 0 0 8px rgba(255, 255, 255, 0.5);
+      --crosshair-thickness: 4.5px;
+      --crosshair-tick-length: 9px;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 42px;
+      height: 42px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 20;
+      transition: all 0.12s ease-out;
     }
-    #crosshair::before, #crosshair::after {
-      content: ''; position: absolute; background: #fff;
+    #crosshair.targeting {
+      --crosshair-color: rgba(255, 120, 40, 0.9);
+      --crosshair-glow: 0 0 10px rgba(255, 120, 40, 0.6);
     }
-    #crosshair::before { width: 4px; height: 100%; left: 50%; transform: translateX(-50%); }
-    #crosshair::after { height: 4px; width: 100%; top: 50%; transform: translateY(-50%); }
+    #crosshair.firing {
+      width: 30px;
+      height: 30px;
+      --crosshair-tick-length: 7px;
+    }
+    #crosshair .ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      border: var(--crosshair-thickness) solid var(--crosshair-color);
+      box-shadow: var(--crosshair-glow);
+      transition: all 0.12s ease-out;
+    }
+    #crosshair .tick {
+      position: absolute;
+      background: var(--crosshair-color);
+      box-shadow: var(--crosshair-glow);
+      border-radius: 999px;
+      transition: all 0.12s ease-out;
+    }
+    #crosshair .tick.top {
+      width: var(--crosshair-thickness);
+      height: var(--crosshair-tick-length);
+      left: 50%;
+      bottom: 100%;
+      transform: translateX(-50%);
+    }
+    #crosshair .tick.bottom {
+      width: var(--crosshair-thickness);
+      height: var(--crosshair-tick-length);
+      left: 50%;
+      top: 100%;
+      transform: translateX(-50%);
+    }
+    #crosshair .tick.left {
+      width: var(--crosshair-tick-length);
+      height: var(--crosshair-thickness);
+      right: 100%;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    #crosshair .tick.right {
+      width: var(--crosshair-tick-length);
+      height: var(--crosshair-thickness);
+      left: 100%;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    #crosshair .dot {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      background: var(--crosshair-color);
+      box-shadow: var(--crosshair-glow);
+      transition: all 0.12s ease-out;
+    }
     #intro-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;
@@ -90,32 +159,25 @@
     }
     #click-prompt {
       display: flex; flex-direction: column; align-items: center; gap: 8px;
-      padding: 24px 28px;
-      border-radius: 28px;
-      border: 1px solid rgba(239, 220, 182, 0.24);
-      background: linear-gradient(145deg, rgba(52, 38, 24, 0.46), rgba(16, 26, 38, 0.44), rgba(76, 28, 26, 0.38));
-      backdrop-filter: blur(18px) saturate(118%);
-      box-shadow: 0 18px 54px rgba(0,0,0,0.3);
+      padding: 0;
+      border-radius: 0;
+      border: none;
+      background: transparent;
+      backdrop-filter: none;
+      box-shadow: none;
       opacity: 0; transition: opacity 0.5s;
     }
     #click-prompt.visible { opacity: 1; }
-    #click-prompt.attract .text, #click-prompt.attract .sub { animation: promptPulse 2s ease-in-out infinite; }
-    #click-prompt .mouse-icon {
-      width: 40px; height: 60px; border: 2px solid rgba(246,214,150,0.92);
-      border-radius: 20px; position: relative;
-      animation: mousePulse 1.5s infinite;
-      box-shadow: 0 0 18px rgba(128,186,220,0.22);
+    #click-prompt.attract {
+      animation: clickPromptPulse 2.2s ease-in-out infinite;
     }
-    #click-prompt .mouse-icon::after {
-      content: ''; position: absolute; top: 12px; left: 50%;
-      transform: translateX(-50%); width: 4px; height: 10px;
-      background: rgba(144,196,229,0.92); border-radius: 2px;
+    #click-prompt .title { color:#fff0cd; font:950 62px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.9px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
+    #click-prompt .text { color: rgba(222,237,246,0.98); font:900 28px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:1px; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
+    #click-prompt .sub { color: rgba(240,222,192,0.96); font:800 20px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84); }
+    @keyframes clickPromptPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.02); opacity: 0.94; }
     }
-    @keyframes mousePulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.1); } }
-    #click-prompt .title { color:#fff0cd; font:900 56px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.6px; text-shadow:0 0 18px rgba(255,202,127,0.34), 0 0 22px rgba(117,193,230,0.28); text-align:center; }
-    #click-prompt .text { color: rgba(222,237,246,0.96); font:800 24px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.8px; text-shadow:0 0 10px rgba(0,0,0,0.5); }
-    #click-prompt .sub { color: rgba(240,222,192,0.9); font:700 17px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; }
-    @keyframes promptPulse { 0%,100% { opacity: 0.76; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
     #replay-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: none; align-items: center; justify-content: center;
@@ -189,18 +251,98 @@
     @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
+
+    @media (max-width: 1024px) {
+      #kill-feed {
+        right: 12px;
+        bottom: 16px;
+        width: min(320px, 56vw);
+      }
+
+      #kill-feed .kill-entry {
+        padding: 9px 12px;
+        font-size: 13px;
+        border-radius: 14px;
+      }
+
+      #click-prompt .title {
+        font-size: 48px;
+      }
+
+      #click-prompt .text {
+        font-size: 23px;
+      }
+
+      #click-prompt .sub {
+        font-size: 17px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      #crosshair {
+        width: 36px;
+        height: 36px;
+      }
+
+      #crosshair.firing {
+        width: 26px;
+        height: 26px;
+      }
+
+      #kill-feed {
+        right: 8px;
+        left: auto;
+        bottom: 10px;
+        width: min(300px, calc(100vw - 16px));
+      }
+
+      #kill-feed .kill-entry {
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+
+      #click-prompt {
+        width: min(94vw, 480px);
+        padding: 0;
+        border-radius: 0;
+      }
+
+      #click-prompt .title {
+        font-size: 34px;
+        letter-spacing: 0.9px;
+      }
+
+      #click-prompt .text {
+        font-size: 19px;
+      }
+
+      #click-prompt .sub {
+        font-size: 15px;
+      }
+
+      #replay-text {
+        font-size: 34px;
+        letter-spacing: 2px;
+      }
+    }
   </style>
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
   <div id="hud">
     <div id="kill-feed"></div>
-    <div id="crosshair"></div>
+    <div id="crosshair" aria-hidden="true">
+      <div class="ring"></div>
+      <div class="tick top"></div>
+      <div class="tick right"></div>
+      <div class="tick bottom"></div>
+      <div class="tick left"></div>
+      <div class="dot"></div>
+    </div>
   </div>
   <div id="intro-overlay">
     <div id="click-prompt">
-      <div class="mouse-icon"></div>
-      <div class="title" data-role="title">Push enemies into the Cloud</div>
+      <div class="title" data-role="title">Push Enemies Into The Cloud</div>
       <div class="text" data-role="text">Click to shoot</div>
       <div class="sub" data-role="sub">Your first shot starts the round</div>
     </div>

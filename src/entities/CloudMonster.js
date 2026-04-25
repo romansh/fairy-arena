@@ -17,6 +17,7 @@ const _weightedPoint = new THREE.Vector3();
 const _weightedStart = new THREE.Vector3();
 const _weightedEnd = new THREE.Vector3();
 const _dangerPull = new THREE.Vector3();
+const _dangerVelocity = new THREE.Vector3();
 const _segmentAStart = new THREE.Vector3();
 const _segmentAEnd = new THREE.Vector3();
 const _segmentBStart = new THREE.Vector3();
@@ -62,6 +63,7 @@ export class CloudMonster {
     this._captureDiameter = 3.2;
     this._headCaptureRadius = 3.0;
     this._tailCaptureRadius = 2.0;
+    this._captureEdgeGrace = 0.28;
     this._headVerticalWeight = 0.78;
     this._tailVerticalWeight = 0.84;
     this.spawnTime = performance.now();
@@ -72,6 +74,12 @@ export class CloudMonster {
     this._celebrationMode = false;
     this._celebrationCenter = new THREE.Vector3();
     this._smoothedFaceDirection = new THREE.Vector3(0, 0, 1);
+    this._tailVisualTick = 0;
+    this._maxVisibleTailSegments = 8;
+    this._dangerNodes = [{ position: this.position, radius: this.radius }];
+    this._dangerNodesFrame = -1;
+    this._nearestInfoResult = { position: null, gap: 0, isHead: false };
+    this._puffVisualTick = 0;
 
     // Snake patrol waypoints - cloud moves in a circuit when not chasing
     this._patrolAngle = 0;
@@ -89,6 +97,19 @@ export class CloudMonster {
     this._lightningMesh = this.mesh.getObjectByName('lightning'); // cache for perf
     this._facePivot = this.mesh.userData?.facePivot ?? this.mesh.getObjectByName('cloudFacePivot');
     this._facePupils = this.mesh.userData?.pupils ?? [];
+    this._faceEyes = [
+      this.mesh.getObjectByName('cloudEyeL'),
+      this.mesh.getObjectByName('cloudEyeR'),
+    ].filter(Boolean);
+    this._faceSmile = this.mesh.getObjectByName('cloudSmile');
+    this._blinkTimer = 0.45 + Math.random() * 1.8;
+    this._blinkPhase = 0;
+    this._blinkDuration = 0.12;
+    for (const eye of this._faceEyes) {
+      if (!eye) continue;
+      eye.userData ??= {};
+      eye.userData.baseScaleY = eye.scale.y;
+    }
     for (const pupil of this._facePupils) {
       if (!pupil?.userData) continue;
       pupil.userData.basePosition = pupil.position.clone();
@@ -153,6 +174,7 @@ export class CloudMonster {
     this._steerScale = 1.6 + aggression * 1.25;
     this._playerBias = THREE.MathUtils.lerp(0.35, -0.8, aggression);
     this._botBias = THREE.MathUtils.lerp(-0.15, 0.45, aggression);
+    this._captureEdgeGrace = THREE.MathUtils.lerp(0.2, 0.34, aggression);
     this._applyCaptureDiameter(captureDiameter);
     this.speed = this.baseSpeed;
   }
@@ -169,12 +191,23 @@ export class CloudMonster {
     return this.health > 0;
   }
 
-  getDangerNodes() {
-    const nodes = [{ position: this.position, radius: this.radius }];
+  getDangerNodes(frame = -1) {
+    if (frame >= 0 && frame === this._dangerNodesFrame) return this._dangerNodes;
+    this._dangerNodesFrame = frame;
+    this._dangerNodes[0].position = this.position;
+    this._dangerNodes[0].radius = this.radius;
+    let writeIndex = 1;
     for (const node of this.tail) {
-      nodes.push({ position: node.segmentPosition, radius: this.segmentRadius });
+      if (!this._dangerNodes[writeIndex]) {
+        this._dangerNodes[writeIndex] = { position: node.segmentPosition, radius: this.segmentRadius };
+      } else {
+        this._dangerNodes[writeIndex].position = node.segmentPosition;
+        this._dangerNodes[writeIndex].radius = this.segmentRadius;
+      }
+      writeIndex++;
     }
-    return nodes;
+    this._dangerNodes.length = writeIndex;
+    return this._dangerNodes;
   }
 
   _getEntityCaptureRadius(entity) {
@@ -182,30 +215,27 @@ export class CloudMonster {
   }
 
   _getNearestDangerInfo(position, radius, captureScale = 1) {
-    let best = null;
-
     const headRadius = this._headCaptureRadius * captureScale + radius;
     const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);
-    best = {
-      position: this.position,
-      gap: headDist - headRadius,
-      isHead: true,
-    };
+    let bestGap = headDist - headRadius;
+    let bestPos = this.position;
+    let bestIsHead = true;
 
     for (const node of this.tail) {
       const tailRadius = Math.max(this._tailCaptureRadius * captureScale, this.segmentRadius * 0.72) + radius;
       const tailDist = this._getWeightedDistance(node.segmentPosition, position, this._tailVerticalWeight);
       const gap = tailDist - tailRadius;
-      if (!best || gap < best.gap) {
-        best = {
-          position: node.segmentPosition,
-          gap,
-          isHead: false,
-        };
+      if (gap < bestGap) {
+        bestGap = gap;
+        bestPos = node.segmentPosition;
+        bestIsHead = false;
       }
     }
 
-    return best;
+    this._nearestInfoResult.position = bestPos;
+    this._nearestInfoResult.gap = bestGap;
+    this._nearestInfoResult.isHead = bestIsHead;
+    return this._nearestInfoResult;
   }
 
   _getProjectedDangerPosition(entity, dt) {
@@ -222,18 +252,28 @@ export class CloudMonster {
     const nearest = this._getNearestDangerInfo(entity.position, radius, captureScale);
     if (!nearest) return;
 
-    const pullShell = nearest.isHead ? 1.38 : 0.88;
+    const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, entity.position).normalize());
+    const speedShellBonus = THREE.MathUtils.clamp(speedTowardDanger * dt * 0.22, 0, 0.7);
+    const pullShell = (nearest.isHead ? 1.38 : 0.88) + speedShellBonus;
     if (nearest.gap <= 0 || nearest.gap > pullShell) return;
 
-    _dangerPull.subVectors(nearest.position, entity.position);
     if (_dangerPull.lengthSq() < 0.0001) return;
 
-    _dangerPull.normalize();
     const urgency = THREE.MathUtils.clamp(1 - nearest.gap / pullShell, 0, 1);
+    const speedUrgency = THREE.MathUtils.clamp(speedTowardDanger / 10, 0, 1);
     const verticalUrgency = THREE.MathUtils.clamp(Math.abs(nearest.position.y - entity.position.y) / 4.5, 0, 1);
-    const pullStrength = (nearest.isHead ? 5.9 : 4.4) + urgency * 5.8 + verticalUrgency * 1.8;
+    const pullStrength = (nearest.isHead ? 6.4 : 4.9) + urgency * 6.4 + verticalUrgency * 2.2 + speedUrgency * 2.2;
     entity.velocity.addScaledVector(_dangerPull, pullStrength * dt);
     entity.position.addScaledVector(_dangerPull, dt * (0.2 + urgency * 0.28 + verticalUrgency * 0.08));
+
+    if (nearest.gap <= this._captureEdgeGrace && speedTowardDanger > 2.4) {
+      _dangerVelocity.copy(entity.velocity);
+      const along = _dangerVelocity.dot(_dangerPull);
+      _dangerVelocity.addScaledVector(_dangerPull, -along);
+      // Damp lateral slip near cloud surface so fast skims get captured instead of ricocheting out.
+      entity.velocity.addScaledVector(_dangerVelocity, -Math.min(0.26, dt * 3.8));
+      entity.position.addScaledVector(_dangerPull, dt * (0.24 + speedUrgency * 0.18));
+    }
   }
 
   takeHit(amount, explosionPosition = null) {
@@ -518,7 +558,7 @@ export class CloudMonster {
       if (this.velocity.lengthSq() > 0.01) {
         return _faceLookTarget.copy(this.position).addScaledVector(this.velocity, 0.45);
       }
-      return _faceLookTarget.copy(this.position).add(new THREE.Vector3(0, 0, 2));
+      return _faceLookTarget.copy(this.position).set(this.position.x, this.position.y, this.position.z + 2);
     }
 
     let nearest = candidates[0];
@@ -542,9 +582,28 @@ export class CloudMonster {
   _updateFaceGaze(candidates, dt) {
     if (!this._facePivot) return;
 
+    // Soft blink: eyes never fully disappear.
+    this._blinkTimer -= dt;
+    if (this._blinkTimer <= 0) {
+      this._blinkPhase = 0;
+      this._blinkDuration = 0.1 + Math.random() * 0.08;
+      this._blinkTimer = 1.4 + Math.random() * 2.1;
+    }
+    this._blinkPhase = Math.min(1, this._blinkPhase + dt / Math.max(0.0001, this._blinkDuration));
+    const blinkCurve = this._blinkPhase < 1
+      ? Math.sin(this._blinkPhase * Math.PI)
+      : 0;
+    const eyeOpenScaleY = THREE.MathUtils.lerp(1, 0.28, blinkCurve);
+    for (const eye of this._faceEyes) {
+      if (!eye) continue;
+      eye.scale.y = (eye.userData?.baseScaleY ?? 1) * eyeOpenScaleY;
+    }
+
     const isRelaxed = performance.now() < this._faceRelaxUntil;
     let pupilOffsetX = 0;
     let pupilOffsetY = 0;
+    let headYawTarget = 0;
+    let headPitchTarget = 0;
 
     if (!isRelaxed) {
       const target = this._selectFaceLookTarget(candidates);
@@ -554,15 +613,35 @@ export class CloudMonster {
         this._smoothedFaceDirection.lerp(_faceDirectionWorld.normalize(), gazeDamping).normalize();
         _faceMeshInverse.copy(this.mesh.quaternion).invert();
         _faceDirectionLocal.copy(this._smoothedFaceDirection).applyQuaternion(_faceMeshInverse);
-        pupilOffsetX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1) * 0.024;
-        pupilOffsetY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1) * 0.017;
+        const forwardFactor = THREE.MathUtils.clamp((_faceDirectionLocal.z + 0.18) / 1.18, 0, 1);
+        const xRange = 0.012 + forwardFactor * 0.012;
+        const yRange = 0.008 + forwardFactor * 0.009;
+        const localX = THREE.MathUtils.clamp(_faceDirectionLocal.x, -1, 1);
+        const localY = THREE.MathUtils.clamp(_faceDirectionLocal.y, -1, 1);
+
+        // Eyes track first; when target moves too far, rotate head smoothly.
+        const eyeOnlyLimit = 0.8;
+        pupilOffsetX = THREE.MathUtils.clamp(localX, -eyeOnlyLimit, eyeOnlyLimit) * xRange;
+        pupilOffsetY = THREE.MathUtils.clamp(localY, -eyeOnlyLimit, eyeOnlyLimit) * yRange;
+
+        const yawOverflow = THREE.MathUtils.clamp(Math.abs(localX) - eyeOnlyLimit, 0, 1);
+        const pitchOverflow = THREE.MathUtils.clamp(Math.abs(localY) - eyeOnlyLimit, 0, 1);
+        const yawTurn = THREE.MathUtils.clamp((yawOverflow - 0.03) / 0.97, 0, 1);
+        const pitchTurn = THREE.MathUtils.clamp((pitchOverflow - 0.03) / 0.97, 0, 1);
+        headYawTarget = Math.sign(localX) * yawTurn * 0.18;
+        headPitchTarget = -Math.sign(localY) * pitchTurn * 0.1;
       }
     } else {
       this._smoothedFaceDirection.lerp(_faceLookTarget.set(0, 0, 1), Math.min(1, dt * 2.8)).normalize();
     }
 
-    this._facePivot.rotation.y += (0 - this._facePivot.rotation.y) * Math.min(1, dt * 6.8);
-    this._facePivot.rotation.x += (0 - this._facePivot.rotation.x) * Math.min(1, dt * 6.8);
+    this._facePivot.rotation.y += (headYawTarget - this._facePivot.rotation.y) * Math.min(1, dt * 6.2);
+    this._facePivot.rotation.x += (headPitchTarget - this._facePivot.rotation.x) * Math.min(1, dt * 6.2);
+
+    if (this._faceSmile?.rotation) {
+      const smilePitch = this._facePivot.rotation.x * 0.36;
+      this._faceSmile.rotation.x += (smilePitch - this._faceSmile.rotation.x) * Math.min(1, dt * 5.6);
+    }
 
     const smooth = Math.min(1, dt * (isRelaxed ? 11 : 5.4));
     for (const pupil of this._facePupils) {
@@ -614,7 +693,11 @@ export class CloudMonster {
   }
 
   _touchesDanger(position, radius, captureScale = 1, previousPosition = null, projectedPosition = null) {
-    const headRadius = this._headCaptureRadius * captureScale + radius;
+    const previousTravel = previousPosition ? previousPosition.distanceTo(position) : 0;
+    const projectedTravel = projectedPosition ? projectedPosition.distanceTo(position) : 0;
+    const speedPad = Math.min(0.36, Math.max(previousTravel, projectedTravel) * 0.09);
+
+    const headRadius = this._headCaptureRadius * captureScale + radius + speedPad;
     const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);
     if (headDist <= headRadius) return true;
     if (this._distanceToSegmentWeighted(position, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
@@ -622,7 +705,7 @@ export class CloudMonster {
     if (projectedPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
 
     for (const node of this.tail) {
-      const tailRadius = Math.max(this._tailCaptureRadius * captureScale, this.segmentRadius * 0.72) + radius;
+      const tailRadius = Math.max(this._tailCaptureRadius * captureScale, this.segmentRadius * 0.72) + radius + speedPad * 0.78;
       const tailDist = this._getWeightedDistance(node.segmentPosition, position, this._tailVerticalWeight);
       if (tailDist <= tailRadius) return true;
       if (node.previousSegmentPosition && this._distanceToSegmentWeighted(position, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
@@ -630,6 +713,13 @@ export class CloudMonster {
       if (projectedPosition && node.previousSegmentPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
     }
     return false;
+  }
+
+  touchesEntity(entity, captureScale = 1, dt = 1 / 60) {
+    if (!this.isActive() || !entity || entity.isDead || entity.gameState !== 'active') return false;
+    const radius = this._getEntityCaptureRadius(entity);
+    const projectedPosition = this._getProjectedDangerPosition(entity, dt);
+    return this._touchesDanger(entity.position, radius, captureScale, entity.previousPosition ?? null, projectedPosition);
   }
 
   _getWeightedDistance(a, b, verticalWeight = 1) {
@@ -710,6 +800,12 @@ export class CloudMonster {
 
   _updateTail(dt) {
     const now = performance.now();
+    this._tailVisualTick = (this._tailVisualTick + 1) % 2;
+    const visibleBudget = Math.max(1, Math.round(this._maxVisibleTailSegments));
+    const tailLength = this.tail.length;
+    const visibilityStep = tailLength > visibleBudget
+      ? Math.ceil(tailLength / visibleBudget)
+      : 1;
     let anchor = this.position;
     for (let i = 0; i < this.tail.length; i++) {
       const node = this.tail[i];
@@ -747,15 +843,30 @@ export class CloudMonster {
       // Slowly spin and bob on the cloud puff
       node.bot.facingYaw += dt * 0.8;
       node.bot.lookPitch = Math.sin(now * 0.002 + node.bot._cloudOrbitPhase) * 0.15;
-      node.bot.syncMesh();
+      if (node.bot.mesh) {
+        // Cloud-tail bots do not need full per-frame rig updates; transform sync is enough.
+        node.bot.mesh.position.copy(node.bot.position);
+        node.bot.mesh.rotation.x = node.bot.lookPitch;
+        node.bot.mesh.rotation.y = node.bot.facingYaw;
+      }
 
-      node.segmentMesh.position.copy(node.segmentPosition);
-      node.segmentMesh.rotation.y += dt * (0.8 + i * 0.05);
-      for (const child of node.segmentMesh.userData.puffs ?? []) {
-        child.position.y = child.userData.baseY + Math.sin(now * 0.0022 + child.userData.phase + i * 0.4) * 0.055;
-        const breath = 1 + Math.sin(now * 0.0034 + child.userData.phase + i * 0.5) * 0.04;
-        child.scale.x = child.userData.baseScaleX * breath;
-        child.scale.z = child.userData.baseScaleZ * breath;
+      // Distribute visible segments along the whole tail so growth stays visible
+      // even when the tail is much longer than the rendering budget.
+      const segmentVisible = tailLength <= visibleBudget
+        ? true
+        : (i % visibilityStep === 0 || i === tailLength - 1);
+      node.segmentMesh.visible = segmentVisible;
+      if (segmentVisible) {
+        node.segmentMesh.position.copy(node.segmentPosition);
+        node.segmentMesh.rotation.y += dt * (0.8 + i * 0.05);
+        if (((i + this._tailVisualTick) & 1) === 0) {
+          for (const child of node.segmentMesh.userData.puffs ?? []) {
+            child.position.y = child.userData.baseY + Math.sin(now * 0.0022 + child.userData.phase + i * 0.4) * 0.055;
+            const breath = 1 + Math.sin(now * 0.0034 + child.userData.phase + i * 0.5) * 0.04;
+            child.scale.x = child.userData.baseScaleX * breath;
+            child.scale.z = child.userData.baseScaleZ * breath;
+          }
+        }
       }
       anchor = node.segmentPosition;
     }
@@ -763,13 +874,16 @@ export class CloudMonster {
 
   _updateVisuals(dt) {
     const now = performance.now();
-    // Animate puff breathing
-    for (const child of this.mesh.userData.puffs ?? this.mesh.children) {
-      if (child.userData.phase !== undefined) {
-        child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.09;
-        const breath = 1 + Math.sin(now * 0.003 + child.userData.phase) * 0.06;
-        child.scale.x = child.userData.baseScaleX * breath;
-        child.scale.z = child.userData.baseScaleZ * breath;
+    // Animate puff breathing — throttled to every other frame
+    this._puffVisualTick = (this._puffVisualTick + 1) & 1;
+    if (this._puffVisualTick === 0) {
+      for (const child of this.mesh.userData.puffs ?? this.mesh.children) {
+        if (child.userData.phase !== undefined) {
+          child.position.y = child.userData.baseY + Math.sin(now * 0.002 + child.userData.phase) * 0.09;
+          const breath = 1 + Math.sin(now * 0.003 + child.userData.phase) * 0.06;
+          child.scale.x = child.userData.baseScaleX * breath;
+          child.scale.z = child.userData.baseScaleZ * breath;
+        }
       }
     }
     // Lightning flash — use cached reference

@@ -138,15 +138,23 @@ function createPatternTexture(preset) {
       ctx.stroke();
     }
   } else if (preset === 'glass-grid') {
-    ctx.strokeStyle = 'rgba(215, 185, 155, 0.45)';
-    ctx.lineWidth = 2;
-    for (let x = 0; x <= canvas.width; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= canvas.height; y += 32) {
+    const baseGradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    baseGradient.addColorStop(0, '#fffaf5');
+    baseGradient.addColorStop(0.5, '#f6f1eb');
+    baseGradient.addColorStop(1, '#ece6e0');
+    ctx.fillStyle = baseGradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Keep a soft pane feel without a hard geometric diamond/grid pattern.
+    createNoise(ctx, canvas.width, canvas.height, 2400, [
+      'rgba(255,255,255,0.14)',
+      'rgba(230,216,198,0.07)',
+      'rgba(198,178,156,0.05)',
+    ], 0.8, 2.8);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1;
+    for (let y = 24; y <= canvas.height; y += 96) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(canvas.width, y);
@@ -316,17 +324,17 @@ function createMaterial(preset, color, options = {}) {
   const texture = getTextureVariant(preset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xfffaf5,
+      color: 0xfffdf9,
       roughness: Math.min(0.82, style.roughness + 0.08),
       metalness: style.metalness,
       transparent: true,
       opacity: role === 'ceiling' ? Math.max(0.24, style.opacity - 0.01) : Math.max(0.28, style.opacity),
       side: THREE.DoubleSide,
-      emissive: 0xe6d4c0,
-      emissiveIntensity: role === 'ceiling' ? 0.15 : 0.12,
+      emissive: 0xdbc8b3,
+      emissiveIntensity: role === 'ceiling' ? 0.11 : 0.08,
       depthWrite: false,
     });
-    if (texture) glass.map = texture;
+    if (texture && role === 'ceiling') glass.map = texture;
     return glass;
   }
 
@@ -724,6 +732,50 @@ function createStructuralMaterial(color, options = {}) {
   });
 }
 
+function getEvenStripeLayout(length, edgeInset = 0.6, targetSpacing = 4.8, minCount = 3) {
+  const usable = Math.max(1, length - edgeInset * 2);
+  const count = Math.max(minCount, Math.round(usable / Math.max(0.001, targetSpacing)));
+  const spacing = usable / Math.max(1, count);
+  const start = (-length * 0.5) + edgeInset + spacing * 0.5;
+  const centers = [];
+  for (let i = 0; i < count; i++) {
+    centers.push(start + spacing * i);
+  }
+  return { centers, spacing };
+}
+
+function createStripeMaterial(color, neonEnabled, options = {}) {
+  if (neonEnabled) {
+    return createAccentMaterial(color, {
+      emissiveIntensity: options.emissiveIntensity ?? 0.4,
+      transparent: options.transparent ?? true,
+      opacity: options.opacity ?? 0.82,
+      depthWrite: options.depthWrite ?? false,
+      roughness: options.roughness ?? 0.3,
+      metalness: options.metalness ?? 0.12,
+      flatShading: false,
+    });
+  }
+
+  return createStructuralMaterial(0xb8c4cf, {
+    emissive: 0x18222b,
+    emissiveIntensity: 0.03,
+    roughness: 0.68,
+    metalness: 0.08,
+    flatShading: false,
+  });
+}
+
+function tagAccentMesh(mesh, role, neonEnabled, axis = 'none') {
+  mesh.userData = {
+    ...(mesh.userData ?? {}),
+    arenaAccentRole: role,
+    neonEnabled,
+    stripeAxis: axis,
+  };
+  return mesh;
+}
+
 function getLedColor(index) {
   return CEILING_LED_COLORS[index % CEILING_LED_COLORS.length];
 }
@@ -781,7 +833,8 @@ function addCylindricalAccents(root, config) {
   root.add(bottomRing);
 
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x20455d, emissiveIntensity: 0.1, roughness: 0.3 });
-  const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.28, transparent: true, opacity: 0.78, depthWrite: false });
+  const dividerNeonEnabled = config.dividerNeonEnabled !== false;
+  const ceilingNeonEnabled = config.ceilingNeonEnabled !== false;
   const ribCount = 14;
   const ribGeometry = new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22);
   const ribInstances = new THREE.InstancedMesh(ribGeometry, ribMat, ribCount);
@@ -794,7 +847,15 @@ function addCylindricalAccents(root, config) {
     ribInstances.setMatrixAt(index, ribDummy.matrix);
 
     const ledColor = getLedColor(index);
-    const light = new THREE.Mesh(new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06), createAccentMaterial(ledColor, { emissiveIntensity: 0.36, transparent: true, opacity: 0.8, depthWrite: false }));
+    const light = tagAccentMesh(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06),
+        createStripeMaterial(ledColor, dividerNeonEnabled, { emissiveIntensity: 0.36, opacity: 0.8, transparent: true, depthWrite: false }),
+      ),
+      'divider-stripe',
+      dividerNeonEnabled,
+      'radial',
+    );
     light.position.set(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
     light.lookAt(0, light.position.y, 0);
     root.add(light);
@@ -804,9 +865,14 @@ function addCylindricalAccents(root, config) {
 
   for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);
-    const arc = new THREE.Mesh(
-      new THREE.TorusGeometry(radius - 0.04, 0.035, 8, 16, (Math.PI * 2) / ribCount * 0.82),
-      createAccentMaterial(ledColor, { emissiveIntensity: 0.52, transparent: true, opacity: 0.86, depthWrite: false }),
+    const arc = tagAccentMesh(
+      new THREE.Mesh(
+        new THREE.TorusGeometry(radius - 0.04, 0.035, 8, 16, (Math.PI * 2) / ribCount * 0.82),
+        createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.52, opacity: 0.86, transparent: true, depthWrite: false }),
+      ),
+      'ceiling-stripe',
+      ceilingNeonEnabled,
+      'radial',
     );
     arc.rotation.x = Math.PI * 0.5;
     arc.rotation.z = (index / ribCount) * Math.PI * 2;
@@ -819,8 +885,11 @@ function addRectangularAccents(root, config) {
   const halfWidth = config.width * 0.5;
   const halfDepth = config.depth * 0.5;
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1d3950, emissiveIntensity: 0.1, roughness: 0.32 });
-  const lightMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.3, transparent: true, opacity: 0.82, depthWrite: false });
-  const topTrimMat = createAccentMaterial(ARENA_ROLE_COLORS.accent, { emissiveIntensity: 0.24, transparent: false, opacity: 1, depthWrite: true });
+  const dividerNeonEnabled = config.dividerNeonEnabled !== false;
+  const ceilingNeonEnabled = config.ceilingNeonEnabled !== false;
+  const widthLayout = getEvenStripeLayout(config.width, 0.64, 4.8, 3);
+  const depthLayout = getEvenStripeLayout(config.depth, 0.64, 4.8, 3);
+
   const cornerPositions = [
     [-halfWidth + 0.45, halfDepth - 0.45],
     [halfWidth - 0.45, halfDepth - 0.45],
@@ -833,26 +902,70 @@ function addRectangularAccents(root, config) {
     column.position.set(x, config.height * 0.5, z);
     root.add(column);
 
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, config.height - 1.2, 0.08), lightMat);
+    const strip = tagAccentMesh(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, config.height - 1.2, 0.08),
+        createStripeMaterial(ARENA_ROLE_COLORS.accent, dividerNeonEnabled, { emissiveIntensity: 0.3, opacity: 0.82, transparent: true }),
+      ),
+      'divider-stripe',
+      dividerNeonEnabled,
+      'corner',
+    );
     strip.position.set(x, config.height * 0.5, z);
     root.add(strip);
   }
 
-  const segmentCount = 8;
-  const widthSegment = (config.width - 1.2) / segmentCount;
-  const depthSegment = (config.depth - 1.2) / segmentCount;
-  for (let index = 0; index < segmentCount; index++) {
+  const topXLength = Math.max(0.65, widthLayout.spacing - 0.18);
+  const topZLength = Math.max(0.65, depthLayout.spacing - 0.18);
+  const topXGeometry = new THREE.BoxGeometry(topXLength, 0.18, 0.12);
+  const topZGeometry = new THREE.BoxGeometry(0.12, 0.18, topZLength);
+
+  for (let index = 0; index < widthLayout.centers.length; index++) {
     const ledColor = getLedColor(index);
-    const ledMat = createAccentMaterial(ledColor, { emissiveIntensity: 0.46, transparent: true, opacity: 0.84, depthWrite: false });
-    const topX = new THREE.Mesh(new THREE.BoxGeometry(widthSegment - 0.08, 0.18, 0.12), ledMat);
-    topX.position.set(-halfWidth + 0.6 + widthSegment * (index + 0.5), config.height - 0.35, -halfDepth + 0.22);
-    const topX2 = topX.clone();
-    topX2.position.z *= -1;
-    const topZ = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, depthSegment - 0.08), ledMat);
-    topZ.position.set(-halfWidth + 0.22, config.height - 0.35, -halfDepth + 0.6 + depthSegment * (index + 0.5));
-    const topZ2 = topZ.clone();
-    topZ2.position.x *= -1;
-    root.add(topX, topX2, topZ, topZ2);
+    const ledMat = createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.46, opacity: 0.84, transparent: true, depthWrite: false });
+    const x = widthLayout.centers[index];
+    const north = tagAccentMesh(new THREE.Mesh(topXGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'x');
+    north.position.set(x, config.height - 0.35, -halfDepth + 0.22);
+    const south = tagAccentMesh(new THREE.Mesh(topXGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'x');
+    south.position.set(x, config.height - 0.35, halfDepth - 0.22);
+    root.add(north, south);
+  }
+
+  for (let index = 0; index < depthLayout.centers.length; index++) {
+    const ledColor = getLedColor(index + widthLayout.centers.length);
+    const ledMat = createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.46, opacity: 0.84, transparent: true, depthWrite: false });
+    const z = depthLayout.centers[index];
+    const west = tagAccentMesh(new THREE.Mesh(topZGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'z');
+    west.position.set(-halfWidth + 0.22, config.height - 0.35, z);
+    const east = tagAccentMesh(new THREE.Mesh(topZGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'z');
+    east.position.set(halfWidth - 0.22, config.height - 0.35, z);
+    root.add(west, east);
+  }
+
+  const dividerHeight = Math.max(2.2, config.height - 1.6);
+  const dividerY = dividerHeight * 0.5 + 0.4;
+  const dividerGeometry = new THREE.BoxGeometry(0.08, dividerHeight, 0.08);
+
+  for (let index = 0; index < widthLayout.centers.length; index++) {
+    const ledColor = getLedColor(index + depthLayout.centers.length * 2);
+    const dividerMat = createStripeMaterial(ledColor, dividerNeonEnabled, { emissiveIntensity: 0.28, opacity: 0.78, transparent: true, depthWrite: false });
+    const x = widthLayout.centers[index];
+    const north = tagAccentMesh(new THREE.Mesh(dividerGeometry, dividerMat), 'divider-stripe', dividerNeonEnabled, 'x');
+    north.position.set(x, dividerY, -halfDepth + 0.2);
+    const south = tagAccentMesh(new THREE.Mesh(dividerGeometry, dividerMat), 'divider-stripe', dividerNeonEnabled, 'x');
+    south.position.set(x, dividerY, halfDepth - 0.2);
+    root.add(north, south);
+  }
+
+  for (let index = 0; index < depthLayout.centers.length; index++) {
+    const ledColor = getLedColor(index + widthLayout.centers.length * 2);
+    const dividerMat = createStripeMaterial(ledColor, dividerNeonEnabled, { emissiveIntensity: 0.28, opacity: 0.78, transparent: true, depthWrite: false });
+    const z = depthLayout.centers[index];
+    const west = tagAccentMesh(new THREE.Mesh(dividerGeometry, dividerMat), 'divider-stripe', dividerNeonEnabled, 'z');
+    west.position.set(-halfWidth + 0.2, dividerY, z);
+    const east = tagAccentMesh(new THREE.Mesh(dividerGeometry, dividerMat), 'divider-stripe', dividerNeonEnabled, 'z');
+    east.position.set(halfWidth - 0.2, dividerY, z);
+    root.add(west, east);
   }
 }
 

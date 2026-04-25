@@ -28,12 +28,18 @@ const MODEL_URLS = {
   grass: '/models/grass.glb',
 };
 
-const DEV_MODEL_CACHE_TAG = import.meta.env?.DEV ? `${Date.now()}` : '';
+// In production, __MODEL_BUILD_HASH__ is replaced by Vite's `define` with an
+// 8-character hex string unique to each build, so that deployed model files are
+// always re-fetched after a rebuild even when cached by a CDN.
+// In dev, we use a timestamp so models reload on every hot-restart.
+/* global __MODEL_BUILD_HASH__ */
+const _prodHash = (typeof __MODEL_BUILD_HASH__ !== 'undefined') ? __MODEL_BUILD_HASH__ : '';
+const MODEL_CACHE_TAG = import.meta.env?.DEV ? `${Date.now()}` : _prodHash;
 
 function withCacheTag(url) {
-  if (!DEV_MODEL_CACHE_TAG) return url;
+  if (!MODEL_CACHE_TAG) return url;
   const delimiter = url.includes('?') ? '&' : '?';
-  return `${url}${delimiter}v=${DEV_MODEL_CACHE_TAG}`;
+  return `${url}${delimiter}v=${MODEL_CACHE_TAG}`;
 }
 
 const templates = new Map();

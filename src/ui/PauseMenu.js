@@ -7,6 +7,7 @@ export class PauseMenu {
     this._onResume = null;
     this._onRestart = null;
     this._onExit = null;
+    this._onDismiss = null;
     this._build();
   }
 
@@ -43,6 +44,15 @@ export class PauseMenu {
       if (this._onExit) this._onExit();
       this.close({ invokeResume: false });
     });
+    overlay.addEventListener('click', (e) => {
+      // Allow clicks on buttons to be handled by their own listeners.
+      if (e.target.closest('button')) return;
+      if (this._onDismiss) {
+        this._onDismiss();
+        return;
+      }
+      this.resume();
+    });
   }
 
   get isPaused() { return this._paused; }
@@ -51,6 +61,7 @@ export class PauseMenu {
     if (!this._paused) return;
     this._paused = false;
     this._overlay.style.display = 'none';
+    this._onDismiss = null;
     if (invokeResume && this._onResume) this._onResume();
   }
 
@@ -68,6 +79,7 @@ export class PauseMenu {
     this._onResume = onResume;
     this._onRestart = onRestart;
     this._onExit = onExit;
+    this._onDismiss = typeof options.onDismiss === 'function' ? options.onDismiss : null;
     const roundLabel = this._overlay?.querySelector?.('#pause-round-label');
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
     this._overlay.style.display = 'flex';

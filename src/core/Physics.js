@@ -8,6 +8,7 @@ const _tmpRelVel = new THREE.Vector3();
 const _tmpTangent = new THREE.Vector3();
 const _tmpSweep = new THREE.Vector3();
 const _tmpSweepVel = new THREE.Vector3();
+const _tmpSweepClosest = new THREE.Vector3();
 const _tmpCeilingLateral = new THREE.Vector3();
 
 const ARENA_WALL_MARGIN = 1.0;
@@ -202,7 +203,22 @@ export class Physics {
         if (obstacleHit) {
           this._markStaticContact(e);
           const dist = Math.sqrt(obstacleHit.distSq);
-          if (dist > 0) {
+
+          if (obstacleHit.isBottomHit) {
+            // Entity flying into crown from below — deflect gently downward and slide outward
+            e.velocity.y = Math.min(e.velocity.y * 0.25, -0.6 - Math.abs(e.velocity.y) * 0.18);
+            if (dist > 0) {
+              const overlap = obstacleHit.minDist - dist;
+              const nx = obstacleHit.dx / dist;
+              const nz = obstacleHit.dz / dist;
+              // Small lateral nudge to slide around the crown
+              e.position.x += nx * Math.min(0.22, overlap * 0.35 + 0.06);
+              e.position.z += nz * Math.min(0.22, overlap * 0.35 + 0.06);
+              // Gentle outward velocity boost to help orbit around the crown
+              e.velocity.x += nx * (0.6 + overlap * 0.4);
+              e.velocity.z += nz * (0.6 + overlap * 0.4);
+            }
+          } else if (dist > 0) {
             const overlap = obstacleHit.minDist - dist;
             const nx = obstacleHit.dx / dist;
             const nz = obstacleHit.dz / dist;
@@ -548,20 +564,21 @@ export class Physics {
   }
 
   checkEntityCollisions(entities) {
-    const collisions = [];
     for (let i = 0; i < entities.length; i++) {
       for (let j = i + 1; j < entities.length; j++) {
         const a = entities[i], b = entities[j];
         if (a.isDead || b.isDead) continue;
         _tmpRelVel.subVectors(a.velocity, b.velocity);
         const relativeSpeed = _tmpRelVel.length();
-        const d = a.position.distanceTo(b.position);
         const minDist = (a.radius + b.radius) * (1.8 + Math.min(0.85, relativeSpeed * 0.035));
-        const sweepHit = d < minDist ? null : this._getSweepCollision(a, b, minDist);
-        if (d < minDist || sweepHit) {
-          const overlap = d < minDist ? minDist - d : Math.max(minDist * 0.08, sweepHit.penetration);
-          collisions.push({ a, b, overlap });
-          if (d < minDist && d > 0.0001) {
+        const dSq = a.position.distanceToSquared(b.position);
+        const minDistSq = minDist * minDist;
+        const touching = dSq < minDistSq;
+        const d = touching ? Math.sqrt(dSq) : 0;
+        const sweepHit = touching ? null : this._getSweepCollision(a, b, minDist);
+        if (touching || sweepHit) {
+          const overlap = touching ? minDist - d : Math.max(minDist * 0.08, sweepHit.penetration);
+          if (touching && d > 0.0001) {
             _tmpNormal.subVectors(a.position, b.position).multiplyScalar(1 / d);
           } else if (sweepHit) {
             _tmpNormal.copy(sweepHit.normal);
@@ -569,7 +586,7 @@ export class Physics {
             _tmpNormal.set(1, 0, 0);
           }
 
-          if (d < minDist) {
+          if (touching) {
             a.position.addScaledVector(_tmpNormal, overlap * 0.55);
             b.position.addScaledVector(_tmpNormal, -overlap * 0.55);
           } else {
@@ -594,7 +611,6 @@ export class Physics {
         }
       }
     }
-    return collisions;
   }
 
   _getHorizontalSweepHit(previousPosition, currentPosition, centerX, centerZ) {
@@ -621,11 +637,11 @@ export class Physics {
     const lenSq = _tmpSweepVel.lengthSq();
     if (lenSq < 1e-6) return null;
     const t = THREE.MathUtils.clamp(-_tmpSweep.dot(_tmpSweepVel) / lenSq, 0, 1);
-    const closest = _tmpSweep.clone().addScaledVector(_tmpSweepVel, t);
-    const distSq = closest.lengthSq();
+    _tmpSweepClosest.copy(_tmpSweep).addScaledVector(_tmpSweepVel, t);
+    const distSq = _tmpSweepClosest.lengthSq();
     if (distSq >= minDist * minDist) return null;
     let dist = Math.sqrt(Math.max(distSq, 1e-6));
-    let normal = closest.multiplyScalar(1 / dist);
+    let normal = _tmpSweepClosest.multiplyScalar(1 / dist);
     if (distSq < 1e-6) {
       normal = _tmpNormal.subVectors(a.previousPosition, b.previousPosition);
       if (normal.lengthSq() < 1e-6) {
@@ -654,8 +670,9 @@ export class Physics {
     const rotationY = obstacle.rotation?.y ?? 0;
     const cosY = Math.cos(rotationY);
     const sinY = Math.sin(rotationY);
+    const obstacleBaseY = obstacle.position.y ?? 0;
 
-    const considerHit = (centerX, centerZ, radius, top) => {
+    const considerHit = (centerX, centerZ, radius, top, bottom = null) => {
       if (!Number.isFinite(radius) || radius <= 0) return;
       if (peakY > top + entity.radius * 0.35) return;
       const minDist = horizontalRadius + radius;
@@ -667,25 +684,30 @@ export class Physics {
       const hitsSweep = !!(sweepHit && sweepHit.distSq < minDist * minDist);
       if (!hitsNow && !hitsSweep) return;
 
+      // Bottom surface hit: entity is below the crown bottom and moving upward
+      const isBottomHit = bottom != null
+        && hitsNow
+        && entity.position.y < obstacleBaseY + bottom
+        && (entity.velocity?.y ?? 0) > 0.1;
+
       const candidate = hitsNow
-        ? { dx, dz, distSq, minDist }
-        : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist };
+        ? { dx, dz, distSq, minDist, isBottomHit }
+        : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist, isBottomHit: false };
       if (!bestHit || candidate.distSq < bestHit.distSq) {
         bestHit = candidate;
       }
     };
 
     const baseRadius = obstacle.userData.radius || 1.0;
-    const obstacleBaseY = obstacle.position.y ?? 0;
     const top = obstacleBaseY + (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity);
-    considerHit(obstacle.position.x, obstacle.position.z, baseRadius, top);
+    considerHit(obstacle.position.x, obstacle.position.z, baseRadius, top, null);
 
     for (const node of obstacle.userData.collisionNodes ?? []) {
       const offsetX = node.offsetX ?? 0;
       const offsetZ = node.offsetZ ?? 0;
       const nodeX = obstacle.position.x + offsetX * cosY - offsetZ * sinY;
       const nodeZ = obstacle.position.z + offsetX * sinY + offsetZ * cosY;
-      considerHit(nodeX, nodeZ, node.radius ?? baseRadius, obstacleBaseY + (node.top ?? (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity)));
+      considerHit(nodeX, nodeZ, node.radius ?? baseRadius, obstacleBaseY + (node.top ?? (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity)), node.bottom ?? null);
     }
 
     return bestHit;

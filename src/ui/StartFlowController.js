@@ -8,7 +8,7 @@ export class StartFlowController {
     this._transitionTimer = 0;
     this._firstShotQueued = false;
     this._attractCopy = {
-      title: "Round 1 - New fairy, new chaos! And everyone's speedier!",
+      title: 'Push Enemies Into The Cloud',
       text: 'Click to shoot',
       sub: 'Your first shot starts the round',
     };
@@ -17,7 +17,8 @@ export class StartFlowController {
 
   setRoundIntro(roundNumber = 1) {
     const safeRound = Math.max(1, Math.round(roundNumber) || 1);
-    this._attractCopy.title = `Round ${safeRound} - New fairy, new chaos! And everyone's speedier!`;
+    this._attractCopy.title = 'Push Enemies Into The Cloud';
+    this._attractCopy.sub = safeRound <= 1 ? 'Your first shot starts the round' : `Your first shot starts round ${safeRound}`;
     if (this.state === 'attract') this._applyState();
   }
 

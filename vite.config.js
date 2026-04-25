@@ -2,15 +2,24 @@ import { defineConfig } from 'vite';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const tuningFilePath = path.join(rootDir, 'public', 'game-tuning.json');
 const arenaConfigFilePath = path.join(rootDir, 'public', 'arena-config.json');
 const arenaMapsDir = path.join(rootDir, 'public', 'arena-maps');
 
+// Unique hash baked into every production build so browsers always re-fetch
+// public/ model assets after a deploy, regardless of CDN cache-control headers.
+const MODEL_BUILD_HASH = crypto.randomBytes(4).toString('hex');
+
 export default defineConfig({
   root: '.',
   publicDir: 'public',
+  define: {
+    // Injected at build time; allows ModelLibrary to cache-bust GLB requests.
+    __MODEL_BUILD_HASH__: JSON.stringify(MODEL_BUILD_HASH),
+  },
   build: {
     outDir: 'dist',
     target: 'es2020',

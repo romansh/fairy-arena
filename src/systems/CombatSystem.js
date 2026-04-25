@@ -34,10 +34,9 @@ export class CombatSystem {
     const pos = rocket.position;
     const effectRadius = Math.max(ROCKET_SPLASH_RADIUS, HIT_EFFECT_RADIUS);
     
-    if (cloud && cloud.health > 0) {
+    if (cloud) {
       const distance = pos.distanceTo(cloud.position);
       if (distance < cloud.radius + effectRadius) {
-        cloud.takeHit(14, pos);
         results.hitCloud = true;
       }
     }
@@ -137,10 +136,8 @@ export class CombatSystem {
   processLaserHit(shot, entities, cloud = null) {
     const results = { hits: [], kills: [], hitCloud: false, cloudDamage: 0 };
 
-    if (shot.hitCloud && cloud && cloud.health > 0) {
-      cloud.takeHit(LASER_CLOUD_DAMAGE, shot.endPoint);
+    if (shot.hitCloud) {
       results.hitCloud = true;
-      results.cloudDamage = LASER_CLOUD_DAMAGE;
     }
 
     const target = shot.hitEntity;

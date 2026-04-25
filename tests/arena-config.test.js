@@ -21,6 +21,8 @@ describe('ArenaConfig normalization', () => {
       height: 3,
       wallTexture: 'bad',
       ceilingTexture: 'bad',
+      ceilingNeonEnabled: 'unknown',
+      dividerNeonEnabled: null,
       glassTreeHeight: 999,
       trailLengthMeters: 999,
       visualOffset: { x: 120, y: -55, z: -120 },
@@ -35,6 +37,8 @@ describe('ArenaConfig normalization', () => {
     expect(result.roundingStartHeight).toBe(8);
     expect(result.wallTexture).toBe('glass-grid');
     expect(result.ceilingTexture).toBe('ion-mesh');
+    expect(result.ceilingNeonEnabled).toBe(true);
+    expect(result.dividerNeonEnabled).toBe(true);
     expect(result.glassTreeHeight).toBe(220);
     expect(result.trailLengthMeters).toBe(30);
     expect(result.visualOffset).toEqual({ x: 80, y: -40, z: -80 });
@@ -56,6 +60,22 @@ describe('ArenaConfig normalization', () => {
     expect(normalizeArenaConfig({ roundCount: -9 }).roundCount).toBe(1);
     expect(normalizeArenaConfig({ roundCount: 7.6 }).roundCount).toBe(8);
     expect(normalizeArenaConfig({ roundCount: 999 }).roundCount).toBe(20);
+  });
+
+  it('normalizes neon toggles and keeps explicit off values', () => {
+    const toggledOff = normalizeArenaConfig({
+      ceilingNeonEnabled: false,
+      dividerNeonEnabled: 0,
+    });
+    expect(toggledOff.ceilingNeonEnabled).toBe(false);
+    expect(toggledOff.dividerNeonEnabled).toBe(false);
+
+    const toggledOn = normalizeArenaConfig({
+      ceilingNeonEnabled: 'true',
+      dividerNeonEnabled: 1,
+    });
+    expect(toggledOn.ceilingNeonEnabled).toBe(true);
+    expect(toggledOn.dividerNeonEnabled).toBe(true);
   });
 
   it('keeps collision and visual shell offsets aligned', () => {

@@ -416,14 +416,8 @@ export class WindSystem {
       const p = this._streamParticles[i];
       const alpha = p.life / p.maxLife;
       this._streamDummy.position.set(p.x, p.y, p.z);
-      this._streamDummy.rotation.set(
-        Math.sin(this._time * 1.3 + p.driftPhase) * 0.28,
-        p.driftPhase + this._time * p.swirl * 0.22,
-        Math.cos(this._time * 1.5 + p.driftPhase) * 0.28,
-      );
       const puffScale = p.width * (0.86 + alpha * 0.54);
-      const verticalScale = puffScale * (1.08 + Math.sin(this._time * (1.8 + p.swirl) + p.driftPhase) * 0.18);
-      this._streamDummy.scale.set(puffScale, verticalScale, puffScale);
+      this._streamDummy.scale.setScalar(puffScale);
       this._streamDummy.updateMatrix();
       this._streamMesh.setMatrixAt(i, this._streamDummy.matrix);
     }
