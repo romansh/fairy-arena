@@ -202,6 +202,10 @@ export class Game {
     this._physicsEntities = []; // reusable array to avoid filter() per frame
     this._spatialGrid = new SpatialGrid(4.5); // rebuilt each frame for O(1) neighbour lookups
     this._cloudFrame = 0;
+    
+    // deferred bot creation to avoid frame stalls during intro
+    this._botCreationQueue = []; // array of bot indices to create
+    this._expectedBotCount = 0; // how many bots we should have total
 
     // state
     this._running = false;
@@ -524,7 +528,10 @@ export class Game {
     this.allFairies.push(this.player);
     this.renderer.add(this.player.mesh);
 
-    this._rebuildBotRoster();
+    // Queue bot creation instead of creating immediately to avoid frame stalls
+    const desiredBotCount = this._getDesiredBotCount();
+    this._expectedBotCount = desiredBotCount;
+    this._botCreationQueue = Array.from({ length: desiredBotCount }, (_, i) => i);
     this._resetCloudCatchSummary();
 
 
@@ -532,6 +539,30 @@ export class Game {
     this._running = true;
     this._lastTime = performance.now();
     this._update();
+  }
+
+  _processDeferredBotCreation() {
+    // Create at most 1 bot per frame to spread out expensive mesh cloning operations
+    if (this._botCreationQueue.length > 0) {
+      const index = this._botCreationQueue.shift();
+      const bot = this._createBot(index);
+      // Respawn the bot immediately after creation
+      bot.teamId = this._getBotTeam(index);
+      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      const spawnPos = this.arena.spawnSystem.selectSpawn(
+        this.allFairies.filter((entity) => entity !== this.player),
+        [],
+        this.arena,
+      );
+      bot.respawn(spawnPos);
+      if (bot.reassignName) bot.reassignName();
+      
+      // If all bots are now created, apply team colors and sync objective flags
+      if (this._botCreationQueue.length === 0 && this.bots.length === this._expectedBotCount) {
+        this._applyTeamColors();
+        this._syncObjectiveFlags();
+      }
+    }
   }
 
   _getInitialTeamSize() {
@@ -1659,6 +1690,10 @@ export class Game {
     this._lastTime = now;
     rawDt = Math.min(rawDt, 0.05); // cap at 50ms
     this.perf.beginFrame();
+    
+    // Process deferred bot creation (max 1 per frame)
+    this._processDeferredBotCreation();
+    
     this._updateRuntimePerformanceBudget(rawDt);
     this._updateMusicState();
 
@@ -2496,7 +2531,21 @@ export class Game {
       return;
     }
 
-    if (rebuildBots || this.bots.length !== this._getDesiredBotCount()) {
+    if (rebuildBots) {
+      // Queue bots for deferred creation instead of creating immediately
+      const desiredCount = this._getDesiredBotCount();
+      while (this.bots.length > desiredCount) {
+        const bot = this.bots.pop();
+        if (!bot) break;
+        this._respawnTimers.delete(bot.id);
+        this.renderer.remove(bot.mesh);
+        const idx = this.allFairies.indexOf(bot);
+        if (idx >= 0) this.allFairies.splice(idx, 1);
+      }
+      // Queue remaining bots for creation
+      this._expectedBotCount = desiredCount;
+      this._botCreationQueue = Array.from({ length: desiredCount - this.bots.length }, (_, i) => this.bots.length + i);
+    } else if (this.bots.length !== this._getDesiredBotCount()) {
       this._rebuildBotRoster();
     } else {
       for (const bot of this.bots) {
