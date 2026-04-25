@@ -84,11 +84,13 @@ export class CloudMonster {
     // Snake patrol waypoints - cloud moves in a circuit when not chasing
     this._patrolAngle = 0;
     this._patrolRadius = 14;
-    this._patrolAltitude = Math.max(8.4, ARENA_HEIGHT * 0.48);
-    this._patrolVerticalAmplitude = Math.max(3.8, ARENA_HEIGHT * 0.18);
-    this._patrolVerticalPhase = 0;
     this._minAltitude = 2.3;
     this._maxAltitude = Math.max(15.5, ARENA_HEIGHT - 4.2);
+    this._patrolAltitude = Math.max(8.4, ARENA_HEIGHT * 0.48);
+    this._patrolVerticalAmplitude = Math.max(4.4, (this._maxAltitude - this._minAltitude) * 0.32);
+    this._patrolVerticalPhase = 0;
+    this._cruiseAltitude = (this._minAltitude + this._maxAltitude) * 0.5;
+    this._nextCruiseRetargetAt = 0;
 
     this.mesh = createCloudMesh(this.radius, true);
     this.setArenaConfig(this._arenaConfig);
@@ -144,16 +146,32 @@ export class CloudMonster {
       this._arenaConfig.collisionOffset.y,
       this._arenaConfig.collisionOffset.z,
     );
-    this._patrolRadius = Math.max(9, Math.min(this._arenaConfig.width, this._arenaConfig.depth) * 0.22);
-    this._patrolAltitude = this._arenaConfig.collisionOffset.y + Math.max(8.4, this._arenaConfig.height * 0.48);
-    this._patrolVerticalAmplitude = Math.max(3.2, this._arenaConfig.height * 0.18);
-    this._lowTargetHeight = this._arenaConfig.collisionOffset.y + Math.max(4.8, this._arenaConfig.height * 0.24);
     this._minAltitude = this._arenaConfig.collisionOffset.y + 2.3;
     this._maxAltitude = this._arenaConfig.collisionOffset.y + Math.max(15.5, this._arenaConfig.height - 4.2);
+    this._patrolRadius = Math.max(9, Math.min(this._arenaConfig.width, this._arenaConfig.depth) * 0.22);
+    this._patrolAltitude = this._arenaConfig.collisionOffset.y + Math.max(8.4, this._arenaConfig.height * 0.48);
+    this._patrolVerticalAmplitude = Math.max(4.0, (this._maxAltitude - this._minAltitude) * 0.32);
+    this._lowTargetHeight = this._arenaConfig.collisionOffset.y + Math.max(4.8, this._arenaConfig.height * 0.24);
+    this._cruiseAltitude = THREE.MathUtils.clamp(this._cruiseAltitude, this._minAltitude + 0.6, this._maxAltitude - 0.6);
 
     if (!Number.isFinite(this.position.x) || !Number.isFinite(this.position.y) || !Number.isFinite(this.position.z)) {
       this.position.set(this._arenaCenter.x, this._arenaConfig.collisionOffset.y + 10, this._arenaCenter.z);
     }
+  }
+
+  _retargetCruiseAltitude(now = performance.now(), force = false) {
+    if (!force && now < this._nextCruiseRetargetAt) return;
+    const span = Math.max(1.5, this._maxAltitude - this._minAltitude);
+    const laneCount = 12;
+    const laneHeight = span / laneCount;
+    const laneIndex = ((Math.floor(now * 0.00023) + this.tail.length) % laneCount + laneCount) % laneCount;
+    const laneCenter = this._minAltitude + (laneIndex + 0.5) * laneHeight;
+    this._cruiseAltitude = THREE.MathUtils.clamp(
+      laneCenter + (Math.random() - 0.5) * laneHeight * 0.8,
+      this._minAltitude + 0.45,
+      this._maxAltitude - 0.45,
+    );
+    this._nextCruiseRetargetAt = now + 1000 + Math.random() * 1300;
   }
 
   _applyCaptureDiameter(captureDiameter) {
@@ -311,6 +329,7 @@ export class CloudMonster {
 
     const aggression = THREE.MathUtils.clamp(0.72 + Math.sin(age * 0.18) * 0.08, this._aggressionMin, this._aggressionMax);
     this._currentAggression = aggression;
+    this._retargetCruiseAltitude(now);
     const captureScale = THREE.MathUtils.clamp((age - 0.5) / 4, 0.6, 1.0);
     this._switchCooldown = Math.max(0, this._switchCooldown - dt);
 
@@ -332,10 +351,12 @@ export class CloudMonster {
         const keepBias = entity.id === this._targetId && this._switchCooldown > 0 ? -4.0 : 0;
         const botBias = isBot ? this._botBias : this._playerBias;
         const lowAltitudeBias = Math.max(0, this._lowTargetHeight - entity.position.y) * this._lowTargetBias;
-        const topPenalty = Math.max(0, entity.position.y - (this._maxAltitude - 1.5)) * this._topTargetPenalty;
+        const topPenalty = Math.max(0, entity.position.y - (this._maxAltitude - 2.3)) * (this._topTargetPenalty + 0.62);
+        const selfTopPenalty = Math.max(0, this.position.y - (this._maxAltitude - 1.8)) * 0.28;
         const score = entityDist + botBias + keepBias - lowAltitudeBias + topPenalty;
-        if (score < bestScore) {
-          bestScore = score;
+        const finalScore = score + selfTopPenalty;
+        if (finalScore < bestScore) {
+          bestScore = finalScore;
           target = entity;
         }
       }
@@ -350,7 +371,8 @@ export class CloudMonster {
       const chaseAltitude = THREE.MathUtils.clamp(
         target.position.y
           + Math.sin(now * 0.0017 + target.id * 0.37) * (1.9 + aggression * 1.6)
-          - bottomPressure * 1.8,
+          - bottomPressure * 1.8
+          + (this._cruiseAltitude - this.position.y) * 0.52,
         this._minAltitude + 0.4,
         this._maxAltitude - 0.4,
       );
@@ -403,6 +425,11 @@ export class CloudMonster {
     // Smooth steering — aggressive
     const steerRate = Math.min(1, dt * (this._steerBase + aggression * this._steerScale));
     this.velocity.lerp(desiredVelocity, steerRate);
+
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (this._maxAltitude - 2.2)) / 2.2, 0, 1);
+    const floorPressure = THREE.MathUtils.clamp((this._minAltitude + 1.3 - this.position.y) / 1.3, 0, 1);
+    if (topPressure > 0) this.velocity.y -= (2.2 + aggression * 1.4) * topPressure;
+    if (floorPressure > 0) this.velocity.y += (1.8 + aggression * 1.2) * floorPressure;
 
     // Apply velocity
     this.position.addScaledVector(this.velocity, dt);
@@ -583,17 +610,22 @@ export class CloudMonster {
     if (!this._facePivot) return;
 
     // Soft blink: eyes never fully disappear.
+    if (!Number.isFinite(this._blinkTimer) || !Number.isFinite(this._blinkPhase) || !Number.isFinite(this._blinkDuration)) {
+      this._blinkTimer = 0.5 + Math.random() * 1.3;
+      this._blinkPhase = 1;
+      this._blinkDuration = 0.14;
+    }
     this._blinkTimer -= dt;
     if (this._blinkTimer <= 0) {
       this._blinkPhase = 0;
-      this._blinkDuration = 0.1 + Math.random() * 0.08;
-      this._blinkTimer = 1.4 + Math.random() * 2.1;
+      this._blinkDuration = 0.12 + Math.random() * 0.12;
+      this._blinkTimer = 1.1 + Math.random() * 1.9;
     }
     this._blinkPhase = Math.min(1, this._blinkPhase + dt / Math.max(0.0001, this._blinkDuration));
     const blinkCurve = this._blinkPhase < 1
       ? Math.sin(this._blinkPhase * Math.PI)
       : 0;
-    const eyeOpenScaleY = THREE.MathUtils.lerp(1, 0.28, blinkCurve);
+    const eyeOpenScaleY = THREE.MathUtils.lerp(1, 0.22, blinkCurve);
     for (const eye of this._faceEyes) {
       if (!eye) continue;
       eye.scale.y = (eye.userData?.baseScaleY ?? 1) * eyeOpenScaleY;
@@ -686,6 +718,10 @@ export class CloudMonster {
     this._switchCooldown = 0;
     this._patrolAngle = 0;
     this._patrolVerticalPhase = 0;
+    this._retargetCruiseAltitude(performance.now(), true);
+    this._blinkTimer = 0.35 + Math.random() * 0.95;
+    this._blinkPhase = 1;
+    this._blinkDuration = 0.14;
     this._previousPosition.copy(this.position);
     this.mesh.visible = true;
     this.mesh.position.copy(this.position);

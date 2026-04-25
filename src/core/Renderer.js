@@ -240,18 +240,94 @@ export class Renderer {
     this._savedViewport = new THREE.Vector4();
     this._savedScissor = new THREE.Vector4();
     this._arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+    this._contextLost = false;
+    this._resizeSyncRaf = 0;
 
     this._onResize = this._onResize.bind(this);
+    this._onVisibilityChange = this._onVisibilityChange.bind(this);
+    this._onFocus = this._onFocus.bind(this);
+    this._onPageShow = this._onPageShow.bind(this);
+    this._onFullscreenChange = this._onFullscreenChange.bind(this);
+    this._onContextLost = this._onContextLost.bind(this);
+    this._onContextRestored = this._onContextRestored.bind(this);
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('focus', this._onFocus);
+    window.addEventListener('pageshow', this._onPageShow);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
+    this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
     this._applyViewportTuning(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
   }
 
-  _onResize() {
-    const w = window.innerWidth, h = window.innerHeight;
+  _getViewportSize() {
+    const w = this.canvas?.clientWidth || window.innerWidth || 1;
+    const h = this.canvas?.clientHeight || window.innerHeight || 1;
+    return { w: Math.max(1, w), h: Math.max(1, h) };
+  }
+
+  _syncViewportFromCanvas() {
+    const { w, h } = this._getViewportSize();
     this._applyViewportTuning(w, h);
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(w, h, false);
     this._composer?.setSize(w, h);
     this._bloomPass?.setSize(w, h);
+  }
+
+  _scheduleResizeSync(frames = 1) {
+    if (this._resizeSyncRaf) {
+      cancelAnimationFrame(this._resizeSyncRaf);
+      this._resizeSyncRaf = 0;
+    }
+    let remaining = Math.max(1, frames | 0);
+    const step = () => {
+      this._syncViewportFromCanvas();
+      remaining -= 1;
+      if (remaining > 0) {
+        this._resizeSyncRaf = requestAnimationFrame(step);
+      } else {
+        this._resizeSyncRaf = 0;
+      }
+    };
+    this._resizeSyncRaf = requestAnimationFrame(step);
+  }
+
+  _onResize() {
+    this._syncViewportFromCanvas();
+  }
+
+  _onVisibilityChange() {
+    if (!document.hidden) {
+      // Delay to the next frames because some browsers update fullscreen/tab
+      // geometry asynchronously after visibility returns.
+      this._scheduleResizeSync(2);
+    }
+  }
+
+  _onFocus() {
+    this._scheduleResizeSync(2);
+  }
+
+  _onPageShow() {
+    this._scheduleResizeSync(2);
+  }
+
+  _onFullscreenChange() {
+    this._scheduleResizeSync(3);
+  }
+
+  _onContextLost(event) {
+    event.preventDefault();
+    this._contextLost = true;
+  }
+
+  _onContextRestored() {
+    this._contextLost = false;
+    this._scheduleResizeSync(2);
+  }
+
+  refreshAfterVisibilityReturn() {
+    this._scheduleResizeSync(2);
   }
 
   _applyViewportTuning(width, height) {
@@ -764,6 +840,7 @@ export class Renderer {
   }
 
   render() {
+    if (this._contextLost || this.renderer.getContext()?.isContextLost?.()) return;
     if (this._composer) {
       this._composer.render();
       this._renderInsetReplay();
@@ -778,6 +855,16 @@ export class Renderer {
 
   destroy() {
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('focus', this._onFocus);
+    window.removeEventListener('pageshow', this._onPageShow);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    document.removeEventListener('fullscreenchange', this._onFullscreenChange);
+    this.canvas.removeEventListener('webglcontextlost', this._onContextLost, false);
+    this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored, false);
+    if (this._resizeSyncRaf) {
+      cancelAnimationFrame(this._resizeSyncRaf);
+      this._resizeSyncRaf = 0;
+    }
     this.renderer.dispose();
   }
 }

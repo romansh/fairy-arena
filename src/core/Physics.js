@@ -399,7 +399,13 @@ export class Physics {
   }
 
   applyAirResistance(entity, dt) {
-    entity.velocity.multiplyScalar(Math.pow(1 - AIR_RESISTANCE, dt * 60));
+    let resistance = AIR_RESISTANCE;
+    // Preserve readable impulse arcs for bots: while they are in knockback,
+    // reduce drag so they don't immediately lose bounce energy.
+    if (entity?.type === 'bot' && (entity.knockbackTimer ?? 0) > 0) {
+      resistance *= 0.22;
+    }
+    entity.velocity.multiplyScalar(Math.pow(1 - resistance, dt * 60));
   }
 
   clampSpeed(entity) {

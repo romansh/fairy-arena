@@ -221,6 +221,7 @@ export class Game {
     this._runtimeTuningReloadPromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
     this._pointerUnlockGraceUntil = 0;
+    this._pointerRelockAfter = 0;
     this._roundDurationSec = 180;
     this._roundTimeRemainingSec = this._roundDurationSec;
     this._overtimeTriggered = false;
@@ -278,6 +279,7 @@ export class Game {
     this._restorePlayerFromFreeSpectator = this._restorePlayerFromFreeSpectator.bind(this);
     this._updateFreeSpectator = this._updateFreeSpectator.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
+    this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
     this._onCrosshairPointerMove = this._onCrosshairPointerMove.bind(this);
 
     // Esc → pause menu (item 24)
@@ -298,6 +300,7 @@ export class Game {
     this._onVisibilityChange = () => {
       if (!document.hidden) {
         this._lastTime = performance.now();
+        this.renderer?.refreshAfterVisibilityReturn?.();
       }
     };
     document.addEventListener('visibilitychange', this._onVisibilityChange);
@@ -310,9 +313,7 @@ export class Game {
       if (this._freeSpectatorState.active) {
         this._restorePlayerFromFreeSpectator();
       }
-      if (!this.input?.isTouchDevice && !this.input?.isPointerLocked && this.canvas?.requestPointerLock) {
-        this.canvas.requestPointerLock();
-      }
+      this._requestPointerLockSafely();
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
     const onExit = () => {
@@ -341,9 +342,11 @@ export class Game {
 
   _handlePointerLockChange(isLocked) {
     if (isLocked) {
+      this._pointerRelockAfter = 0;
       this.hud?.hidePointerLockHint?.();
       return;
     }
+    this._pointerRelockAfter = performance.now() + 1100;
     if (!this.input?.anyClickEver || this.input?.isTouchDevice) return;
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
@@ -354,6 +357,26 @@ export class Game {
       return;
     }
     this._openPauseMenu();
+  }
+
+  _requestPointerLockSafely() {
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return;
+    if (performance.now() < this._pointerRelockAfter) {
+      this._setPointerUnlockGrace(1200);
+      return;
+    }
+    try {
+      const maybePromise = this.canvas.requestPointerLock();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          this._pointerRelockAfter = performance.now() + 1100;
+          this._setPointerUnlockGrace(1200);
+        });
+      }
+    } catch {
+      this._pointerRelockAfter = performance.now() + 1100;
+      this._setPointerUnlockGrace(1200);
+    }
   }
 
   _setPointerUnlockGrace(durationMs = 1400) {

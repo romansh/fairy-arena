@@ -13,6 +13,7 @@ export class Input {
     this._lookDeltaX = 0;
     this._lookDeltaY = 0;
     this._pointerLocked = false;
+    this._pointerLockRetryAfter = 0;
     this._anyClickEver = false;
     this._interactionCallbacks = [];
     this._pointerLockCallbacks = [];
@@ -60,7 +61,19 @@ export class Input {
   _onDown(e) {
     e.preventDefault();
     if (!this._pointerLocked && this._canvas.requestPointerLock) {
-      this._canvas.requestPointerLock();
+      const now = performance.now();
+      if (now >= this._pointerLockRetryAfter) {
+        try {
+          const maybePromise = this._canvas.requestPointerLock();
+          if (maybePromise && typeof maybePromise.catch === 'function') {
+            maybePromise.catch(() => {
+              this._pointerLockRetryAfter = performance.now() + 1100;
+            });
+          }
+        } catch {
+          this._pointerLockRetryAfter = performance.now() + 1100;
+        }
+      }
     }
     this._pressed = true;
     this._clicked = true;
@@ -159,6 +172,9 @@ export class Input {
 
   _onPointerLockChange() {
     this._pointerLocked = document.pointerLockElement === this._canvas;
+    if (!this._pointerLocked) {
+      this._pointerLockRetryAfter = Math.max(this._pointerLockRetryAfter, performance.now() + 900);
+    }
     for (const callback of this._pointerLockCallbacks) {
       callback(this._pointerLocked);
     }

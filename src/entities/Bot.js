@@ -15,6 +15,7 @@ const _defaultAimDirection = new THREE.Vector3(0, -0.2, -1).normalize();
 const _botAimDirection = new THREE.Vector3();
 const _botTargetVelocity = new THREE.Vector3();
 const _botAimPoint = new THREE.Vector3();
+const _tmpAltBounds = { minY: 1.9, maxY: 16.8 };
 const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
 const BOT_PERSONALITY_PROFILES = Object.freeze([
   { name: 'aggressive', weight: 0.3, accuracyTier: 'hard', safeCloudDistance: 4.8, fireCooldownMul: 0.9 },
@@ -134,6 +135,8 @@ export class Bot extends Fairy {
     this._aimTargetId = null;
     this._strafeSign = Math.random() < 0.5 ? -1 : 1;
     this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
+    this._altitudePhase = Math.random() * Math.PI * 2;
+    this._nextAltitudeRetargetAt = 0;
     this._supportThreatGap = Infinity;
     this._supportCloudPosition = null;
     this._lastGameState = null;
@@ -187,7 +190,28 @@ export class Bot extends Fairy {
     this._altitudeBias = ALTITUDE_LANES[(this.id + Math.floor(performance.now() * 0.001)) % ALTITUDE_LANES.length] + randRange(-0.5, 0.5);
     this._preferredAltitude = THREE.MathUtils.clamp(pos.y + this._altitudeBias, 2.4, 16.4);
     this._verticalDirection = Math.random() < 0.5 ? -1 : 1;
+    this._nextAltitudeRetargetAt = 0;
     this._refreshAimProfile(true);
+  }
+
+  _retargetPreferredAltitude(gameState = null, force = false) {
+    const now = performance.now();
+    if (!force && now < this._nextAltitudeRetargetAt) return;
+    const bounds = this._getVerticalBounds(gameState);
+    _tmpAltBounds.minY = bounds.minY;
+    _tmpAltBounds.maxY = bounds.maxY;
+
+    const laneCount = 12;
+    const laneHeight = Math.max(0.8, (_tmpAltBounds.maxY - _tmpAltBounds.minY) / laneCount);
+    const timeBand = Math.floor(now * 0.00028);
+    const laneIndex = ((this.id * 3 + timeBand + Math.floor(this._altitudePhase * 3)) % laneCount + laneCount) % laneCount;
+    const laneCenter = _tmpAltBounds.minY + (laneIndex + 0.5) * laneHeight;
+    this._preferredAltitude = THREE.MathUtils.clamp(
+      laneCenter + randRange(-laneHeight * 0.34, laneHeight * 0.34),
+      _tmpAltBounds.minY,
+      _tmpAltBounds.maxY,
+    );
+    this._nextAltitudeRetargetAt = now + 1200 + Math.random() * 1400;
   }
 
   _refreshAimProfile(force = false) {
@@ -235,6 +259,7 @@ export class Bot extends Fairy {
     this._lastGameState = gameState ?? this._lastGameState;
     const { hazards, flowers, entities, cloud } = gameState;
     this._contextAggression = this._computeContextAggression(gameState);
+    this._retargetPreferredAltitude(gameState);
 
     if (cloud) {
       const nearestThreat = getNearestCloudThreat(this.position, cloud, this._cloudFrame);
@@ -397,13 +422,29 @@ export class Bot extends Fairy {
     const mid = (minY + maxY) * 0.5;
     const span = Math.max(2.4, maxY - minY);
     const normalized = THREE.MathUtils.clamp((this.position.y - mid) / span, -1, 1);
+    const desiredAltitude = THREE.MathUtils.clamp(this._preferredAltitude, minY, maxY);
+    const altitudeError = desiredAltitude - this.position.y;
     const drift = Math.sin(performance.now() * 0.0014 + this.id * 0.87) * 0.55 * this._verticalDirection;
-    this.velocity.y += (-normalized * 0.9 + drift) * this._scaledThrust(0.24) * dt * gain;
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 2.2)) / 2.2, 0, 1);
+    this.velocity.y += (-normalized * 0.6 + drift) * this._scaledThrust(0.2) * dt * gain;
+    this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 3.4, -this._scaledThrust(0.5) * dt, this._scaledThrust(0.5) * dt) * gain;
+    this.velocity.y -= this._scaledThrust(0.42) * dt * topPressure * gain;
   }
 
   _executeCurrentState(dt, gameState) {
     // random mistake: do nothing
     if (Math.random() < this._mistakeChance * dt) return;
+
+    // Keep knockback trajectories readable: during active knockback the bot
+    // should not immediately steer against impulse.
+    if (this.knockbackTimer > 0) {
+      const { minY, maxY } = this._getVerticalBounds(gameState);
+      const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 1.8)) / 1.8, 0, 1);
+      const floorAssist = THREE.MathUtils.clamp((minY + 1.0 - this.position.y) / 1.0, 0, 1);
+      if (topPressure > 0) this.velocity.y -= this._scaledThrust(0.42) * dt * topPressure;
+      if (floorAssist > 0) this.velocity.y += this._scaledThrust(0.2) * dt * floorAssist;
+      return;
+    }
 
     switch (this.aiState) {
       case 'evade': this._doEvade(dt, gameState); break;
@@ -417,7 +458,7 @@ export class Bot extends Fairy {
 
     // always thrust to stay airborne
     if (this.position.y < 2 || this.speed < STALL_SPEED) {
-      this._doThrust(dt);
+      this._doThrust(dt, gameState);
     }
   }
 
@@ -500,7 +541,7 @@ export class Bot extends Fairy {
       this.velocity.addScaledVector(_tmpDir, this._scaledThrust(0.5) * dt);
     }
     this._applyVerticalDistribution(dt, gameState, 1.2);
-    this._doThrust(dt);
+    this._doThrust(dt, gameState);
   }
 
   _doHeal(dt, gameState) {
@@ -577,7 +618,7 @@ export class Bot extends Fairy {
 
     this.momentum += 10.0 * dt;
     this._applyVerticalDistribution(dt, gameState, 0.95);
-    this._doThrust(dt);
+    this._doThrust(dt, gameState);
   }
 
   _doAttack(dt, gameState) {
@@ -650,17 +691,19 @@ export class Bot extends Fairy {
       }
     }
 
-    // Wide altitude variation - bots should fight at many different heights
-    const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 2.8;
-    const baseAlt = this.targetEntity.position.y * 0.42 + this._preferredAltitude * 0.58 + verticalWave;
+    // Max-uniform vertical distribution: mostly follow lane preference, partly react to target.
+    const verticalWave = Math.sin(performance.now() * 0.0015 + this.id * 1.3) * 2.1;
+    const baseAlt = this.targetEntity.position.y * 0.26 + this._preferredAltitude * 0.74 + verticalWave;
     const desiredAltitude = THREE.MathUtils.clamp(baseAlt, minY, maxY);
     const altitudeError = desiredAltitude - this.position.y;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 4.0, -this._scaledThrust(0.6) * dt, this._scaledThrust(0.8) * dt);
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 1.6)) / 1.6, 0, 1);
+    this.velocity.y -= this._scaledThrust(0.5) * dt * topPressure;
 
     this.momentum += 12.0 * dt * THREE.MathUtils.lerp(0.92, 1.24, (aggressionMul - 0.85) / 0.6);
     this._applyVerticalDistribution(dt, gameState, 1.05);
 
-    this._doThrust(dt);
+    this._doThrust(dt, gameState);
   }
 
   _doRoam(dt, gameState = null) {
@@ -669,9 +712,9 @@ export class Bot extends Fairy {
     const roamRadius = Math.max(8, arenaRadius - 1.8);
     const toTarget = _tmpDir.subVectors(this._roamTarget, this.position);
     if (toTarget.length() < 3) {
-      const laneCount = 6;
+      const laneCount = 10;
       const laneHeight = (maxY - minY) / laneCount;
-      const laneCenter = minY + (((this.id + Math.round(performance.now() * 0.001)) % laneCount) + 0.5) * laneHeight;
+      const laneCenter = minY + (Math.floor(Math.random() * laneCount) + 0.5) * laneHeight;
       this._verticalDirection *= -1;
       this._roamTarget.set(
         randRange(-roamRadius, roamRadius),
@@ -695,12 +738,23 @@ export class Bot extends Fairy {
     this.momentum += 8.0 * dt;
     this._applyVerticalDistribution(dt, gameState, 0.9);
     
-    this._doThrust(dt);
+    this._doThrust(dt, gameState);
   }
 
-  _doThrust(dt) {
+  _doThrust(dt, gameState = null) {
     if (this._thrustCooldown > 0) return;
-    this.velocity.y += this._scaledThrust(randRange(0.2, 0.42));
+    const { minY, maxY } = this._getVerticalBounds(gameState);
+    const desiredAltitude = THREE.MathUtils.clamp(this._preferredAltitude, minY, maxY);
+    const altitudeError = desiredAltitude - this.position.y;
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 2.0)) / 2.0, 0, 1);
+    const floorAssist = THREE.MathUtils.clamp((minY + 1.2 - this.position.y) / 1.2, 0, 1);
+
+    let verticalImpulse = this._scaledThrust(randRange(0.14, 0.3));
+    verticalImpulse += THREE.MathUtils.clamp(altitudeError * 0.34, -this._scaledThrust(0.22), this._scaledThrust(0.28));
+    verticalImpulse += this._scaledThrust(0.26) * floorAssist;
+    verticalImpulse -= this._scaledThrust(0.58) * topPressure;
+    this.velocity.y += verticalImpulse;
+
     this._thrustCooldown = 90 + randRange(20, 110);
 
     // momentum builds from movement → enables auto-shoot
