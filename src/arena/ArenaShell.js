@@ -29,6 +29,22 @@ const TEXTURE_STYLE_PRESETS = Object.freeze({
 });
 const CEILING_LED_COLORS = [0x87ddff, 0xffb1d6, 0xffe39b, 0xb8f7ff, 0xd2c4ff, 0xffc7a8];
 
+function addSoftCloudBlobs(ctx, width, height, count = 28) {
+  for (let i = 0; i < count; i++) {
+    const radius = 22 + Math.random() * 78;
+    const x = Math.random() * width;
+    const y = Math.random() * height;
+    const gradient = ctx.createRadialGradient(x, y, radius * 0.12, x, y, radius);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.14)');
+    gradient.addColorStop(0.6, 'rgba(232,244,255,0.07)');
+    gradient.addColorStop(1, 'rgba(220,238,255,0)');
+    ctx.fillStyle = gradient;
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function createNoise(ctx, width, height, count, palette, minSize = 0.5, maxSize = 3) {
   for (let i = 0; i < count; i++) {
     const fill = palette[(Math.random() * palette.length) | 0];
@@ -51,7 +67,7 @@ function createPatternTexture(preset) {
   ctx.fillStyle = '#dfeffc';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  if (preset === 'sky-panels') {
+  if (preset === 'sky-panels' || preset === 'sky-panels-ceiling') {
     ctx.fillStyle = '#eef7ff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     for (let y = 0; y < canvas.height; y += 64) {
@@ -74,11 +90,20 @@ function createPatternTexture(preset) {
       ctx.lineTo(canvas.width, y);
       ctx.stroke();
     }
-    createNoise(ctx, canvas.width, canvas.height, 3200, [
-      'rgba(255,255,255,0.14)',
-      'rgba(90,180,255,0.08)',
-      'rgba(20,110,210,0.05)',
-    ], 0.5, 1.8);
+    if (preset === 'sky-panels-ceiling') {
+      addSoftCloudBlobs(ctx, canvas.width, canvas.height, 32);
+      createNoise(ctx, canvas.width, canvas.height, 4600, [
+        'rgba(255,255,255,0.16)',
+        'rgba(122,190,255,0.07)',
+        'rgba(32,124,222,0.04)',
+      ], 0.4, 1.6);
+    } else {
+      createNoise(ctx, canvas.width, canvas.height, 3200, [
+        'rgba(255,255,255,0.14)',
+        'rgba(90,180,255,0.08)',
+        'rgba(20,110,210,0.05)',
+      ], 0.5, 1.8);
+    }
   } else if (preset === 'ion-mesh') {
     ctx.fillStyle = '#ebf7ff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -321,7 +346,8 @@ function createMaterial(preset, color, options = {}) {
   const transparent = options.transparent ?? false;
   const role = options.role ?? 'wall';
   const roleBrightness = role === 'ceiling' ? 0.05 : 0;
-  const texture = getTextureVariant(preset, repeatX, repeatY);
+  const texturePreset = role === 'ceiling' && preset === 'sky-panels' ? 'sky-panels-ceiling' : preset;
+  const texture = getTextureVariant(texturePreset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
     const glass = new THREE.MeshStandardMaterial({
       color: 0xfffdf9,
