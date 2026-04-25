@@ -185,11 +185,7 @@ export class Fairy extends Entity {
     for (const wingMat of wingMaterials) {
       if (!wingMat) continue;
       wingMat.emissiveIntensity = 0.34 + this.chargeLevel * 0.34 + (this.isObjective ? 0.14 : 0);
-      wingMat.transparent = true;
       wingMat.opacity = THREE.MathUtils.clamp(0.58 - this.chargeLevel * 0.06 - this._fireVisual * 0.04, 0.42, 0.62);
-      wingMat.depthWrite = true;
-      wingMat.depthTest = true;
-      wingMat.side = THREE.DoubleSide;
     }
 
     // body glow on invulnerability

@@ -36,92 +36,95 @@ export function ensureInternalUiTheme() {
   align-items: center;
   justify-content: center;
   z-index: 9000;
-  background: var(--fa-ui-overlay);
+  background: radial-gradient(120% 96% at 50% 6%, rgba(112, 180, 215, 0.06), transparent 52%), radial-gradient(90% 76% at 50% 100%, rgba(205, 96, 78, 0.06), transparent 48%), rgba(8, 10, 16, 0.12);
   font-family: var(--fa-ui-font-body);
   text-align: center;
-  backdrop-filter: blur(12px) saturate(118%);
+  backdrop-filter: blur(8px) saturate(112%);
 }
 
 .fa-ui-modal-overlay--pause {
   background:
-    radial-gradient(120% 96% at 18% 10%, rgba(143, 206, 236, 0.24), transparent 54%),
-    radial-gradient(92% 84% at 84% 94%, rgba(228, 120, 92, 0.24), transparent 50%),
-    linear-gradient(135deg, rgba(40, 32, 24, 0.54), rgba(18, 28, 42, 0.58), rgba(58, 24, 24, 0.48));
+    radial-gradient(110% 88% at 50% 8%, rgba(170, 221, 255, 0.08), transparent 50%),
+    radial-gradient(90% 72% at 50% 96%, rgba(220, 110, 80, 0.06), transparent 48%),
+    rgba(12, 14, 20, 0.16);
 }
 
 .fa-ui-modal-card {
   min-width: min(82vw, 420px);
-  padding: 30px 34px;
-  border: 1px solid var(--fa-ui-border);
-  border-radius: 22px;
-  background: var(--fa-ui-surface);
-  box-shadow: var(--fa-ui-panel-shadow);
-  backdrop-filter: blur(18px) saturate(118%);
+  padding: 8px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .fa-ui-modal-card--pause {
   min-width: min(88vw, 460px);
-  border-color: rgba(240, 221, 182, 0.34);
-  background:
-    radial-gradient(138% 120% at 16% 8%, rgba(255, 230, 183, 0.16), transparent 52%),
-    radial-gradient(118% 100% at 88% 92%, rgba(216, 100, 92, 0.18), transparent 48%),
-    linear-gradient(145deg, rgba(54, 40, 26, 0.74), rgba(16, 26, 38, 0.68), rgba(74, 28, 26, 0.58));
-  box-shadow: 0 26px 72px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .fa-ui-modal-card--pause .fa-ui-action {
-  border: 1px solid rgba(255, 238, 205, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 18px rgba(0, 0, 0, 0.22);
+  border: none;
+  box-shadow: none;
 }
 
 .fa-ui-action--pause-resume {
-  background: linear-gradient(135deg, #e7c78e, #c89253);
-  color: #2e1d10;
+  background: transparent;
+  color: #ffe6b0;
 }
 
 .fa-ui-action--pause-restart {
-  background: linear-gradient(135deg, #df7f6f, #b8453e);
+  background: transparent;
+  color: #ffb6aa;
 }
 
 .fa-ui-action--pause-spectator {
-  background: linear-gradient(135deg, #8dc7e1, #447ba5);
+  background: transparent;
+  color: #a7dfff;
 }
 
 .fa-ui-modal-title {
   color: #fff2d7;
-  font: 900 clamp(30px, 3.2vw, 44px) / 1 var(--fa-ui-font-head);
-  letter-spacing: 2.4px;
+  font: 950 clamp(36px, 3.8vw, 56px) / 1 var(--fa-ui-font-head);
+  letter-spacing: 2.8px;
   text-transform: uppercase;
-  text-shadow: 0 0 18px rgba(255, 210, 134, 0.32), 0 0 22px rgba(106, 190, 222, 0.24);
+  text-shadow: 0 2px 8px rgba(0,0,0,1), 0 0 22px rgba(0,0,0,0.94), 2px 2px 0 rgba(0,0,0,0.9);
   margin-bottom: 16px;
 }
 
 .fa-ui-modal-subtitle {
   margin: 0 0 20px;
   color: #cddfed;
-  font: 800 16px / 1.2 var(--fa-ui-font-body);
+  font: 900 20px / 1.2 var(--fa-ui-font-body);
   letter-spacing: 1.1px;
   text-transform: uppercase;
-  text-shadow: 0 0 10px rgba(0,0,0,0.5);
+  text-shadow: 0 2px 6px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.85);
 }
 
 .fa-ui-action {
   display: block;
   width: 100%;
-  margin: 0 auto 12px;
-  padding: 11px 14px;
+  margin: 0 auto 10px;
+  padding: 8px 6px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 0;
   color: #fff;
-  font: 800 16px / 1 var(--fa-ui-font-head);
-  letter-spacing: 0.7px;
+  font: 900 24px / 1 var(--fa-ui-font-head);
+  letter-spacing: 1.1px;
   cursor: pointer;
-  transition: transform 120ms ease, filter 120ms ease;
+  transition: transform 120ms ease, filter 120ms ease, opacity 120ms ease;
   text-transform: uppercase;
+  background: transparent;
+  text-shadow: 0 2px 6px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.85);
 }
 
 .fa-ui-action:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.15);
   transform: translateY(-1px);
 }
 
@@ -129,11 +132,11 @@ export function ensureInternalUiTheme() {
   transform: translateY(0);
 }
 
-.fa-ui-action--primary { background: linear-gradient(135deg, #6db8ff, #3a88dd); }
-.fa-ui-action--danger { background: linear-gradient(135deg, #e97b6f, #c84949); }
-.fa-ui-action--amber { background: linear-gradient(135deg, #f2ca7c, #d79c49); }
-.fa-ui-action--teal { background: linear-gradient(135deg, #89cce4, #477fab); }
-.fa-ui-action--slate { background: linear-gradient(135deg, #7e8ea0, #4d5a6a); }
+.fa-ui-action--primary { background: transparent; color: #9fd4ff; }
+.fa-ui-action--danger { background: transparent; color: #ffb4a8; }
+.fa-ui-action--amber { background: transparent; color: #ffdca2; }
+.fa-ui-action--teal { background: transparent; color: #a9e4ff; }
+.fa-ui-action--slate { background: transparent; color: #d4e3f2; }
 
 .fa-ui-respawn-overlay {
   position: fixed;
@@ -176,16 +179,16 @@ export function ensureInternalUiTheme() {
 .fa-ui-floating-panel {
   position: fixed;
   width: min(420px, calc(100vw - 32px));
-  padding: 16px;
-  border: 1px solid var(--fa-ui-border);
-  border-radius: 18px;
-  background: var(--fa-ui-surface);
-  box-shadow: var(--fa-ui-panel-shadow);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--fa-ui-ink);
   font: 13px / 1.42 var(--fa-ui-font-body);
   z-index: 10020;
   pointer-events: auto;
-  backdrop-filter: blur(18px) saturate(118%);
+  backdrop-filter: none;
 }
 
 .fa-ui-floating-panel--right {
@@ -207,19 +210,22 @@ export function ensureInternalUiTheme() {
 }
 
 .fa-ui-panel-title {
-  font: 800 17px / 1 var(--fa-ui-font-head);
+  font: 900 28px / 1 var(--fa-ui-font-head);
   letter-spacing: 0.45px;
+  text-shadow: 0 2px 8px rgba(0,0,0,1), 0 0 18px rgba(0,0,0,0.92), 1px 1px 0 rgba(0,0,0,0.88);
 }
 
 .fa-ui-panel-note {
   margin-top: 4px;
-  color: var(--fa-ui-muted);
-  font: 700 12px / 1.3 var(--fa-ui-font-body);
+  color: #dce7f2;
+  font: 800 14px / 1.3 var(--fa-ui-font-body);
+  text-shadow: 0 2px 6px rgba(0,0,0,1), 0 0 12px rgba(0,0,0,0.86);
 }
 
 .fa-ui-control {
   display: block;
-  margin-top: 10px;
+  margin-top: 12px;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.9), 0 0 10px rgba(0,0,0,0.82);
 }
 
 .fa-ui-control-row {
@@ -231,7 +237,7 @@ export function ensureInternalUiTheme() {
 }
 
 .fa-ui-control-value {
-  color: #a9d7ef;
+  color: #cfe9ff;
   font-variant-numeric: tabular-nums;
 }
 
@@ -267,14 +273,16 @@ export function ensureInternalUiTheme() {
 }
 
 .fa-ui-status {
-  color: #d3d0a1;
-  font-size: 12px;
+  color: #e2ddad;
+  font-size: 13px;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.86);
 }
 
 .fa-ui-footnote {
-  color: #bbaea0;
+  color: #d0c4b7;
   font-size: 12px;
   text-align: right;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.82);
 }
 
 .fa-ui-preview-panel {
@@ -324,7 +332,7 @@ export function ensureInternalUiTheme() {
 
 @media (max-width: 760px) {
   .fa-ui-modal-card {
-    padding: 22px 18px;
+    padding: 6px 8px;
     border-radius: 18px;
   }
 
@@ -333,18 +341,18 @@ export function ensureInternalUiTheme() {
   }
 
   .fa-ui-modal-title {
-    letter-spacing: 1.6px;
+    letter-spacing: 1.8px;
     margin-bottom: 12px;
   }
 
   .fa-ui-modal-subtitle {
     margin-bottom: 14px;
-    font-size: 14px;
+    font-size: 16px;
   }
 
   .fa-ui-action {
-    font-size: 14px;
-    padding: 10px 12px;
+    font-size: 19px;
+    padding: 7px 6px;
     margin-bottom: 10px;
   }
 }

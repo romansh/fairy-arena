@@ -385,7 +385,7 @@ export class Renderer {
   /**
    * Called from Game._updateRuntimePerformanceBudget to throttle GPU-heavy effects
    * when frame-time EMA indicates the device is under load (e.g. screen recording).
-   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic + pixel ratio.
+   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic.
    */
   setFxBudgetScale(scale) {
     this._fxBudgetScale = THREE.MathUtils.clamp(scale, 0.35, 1);
@@ -399,9 +399,6 @@ export class Renderer {
         ? chromaticBase + this._chromaticPulse * 0.0018
         : 0;
     }
-    // Pixel ratio: pull back on high-DPI devices when struggling
-    const maxRatio = this._isMobileUserAgent ? 1.0 : THREE.MathUtils.lerp(1.0, 1.25, (this._fxBudgetScale - 0.35) / 0.65);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio));
   }
 
   _updateChromaticPulse(dt) {

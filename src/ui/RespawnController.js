@@ -18,6 +18,7 @@ export class RespawnController {
     this._subEl = this._overlay.querySelector('[data-role="sub"]');
     this._pendingRejoin = false;
     this._deathFocus = null;
+    this._suppressPrompt = false;
   }
 
   beginDeathBeat(cause = {}) {
@@ -25,6 +26,8 @@ export class RespawnController {
     this.state = 'death-beat';
     this._timer = cause.duration ?? 0.46;
     this._pendingRejoin = false;
+    // Cloud-catch now uses round overlay messaging, so this legacy prompt should stay hidden.
+    this._suppressPrompt = cause.suppressPrompt === true || cause.kind === 'caught';
     this._deathFocus = {
       position: cause.position?.clone?.() ?? null,
       sourcePosition: cause.sourcePosition?.clone?.() ?? null,
@@ -40,6 +43,11 @@ export class RespawnController {
     if (this.state === 'death-beat') {
       this._timer = Math.max(0, this._timer - dt);
       if (this._timer <= 0) {
+        if (this._suppressPrompt) {
+          this.state = 'hold';
+          this._overlay.style.opacity = '0';
+          return;
+        }
         this.state = 'prompt';
         this._titleEl.textContent = this._promptTitle || 'You Were Pushed';
         this._subEl.textContent = this._promptTitle === 'The Cloud Got You' ? '' : 'Click to rejoin';
@@ -61,7 +69,7 @@ export class RespawnController {
   }
 
   isBlockingGameplay() {
-    return this.state === 'death-beat' || this.state === 'prompt';
+    return this.state === 'death-beat' || this.state === 'prompt' || this.state === 'hold';
   }
 
   isDeathBeatActive() {
@@ -76,6 +84,7 @@ export class RespawnController {
     this.state = 'inactive';
     this._timer = 0;
     this._pendingRejoin = false;
+    this._suppressPrompt = false;
     this._deathFocus = null;
     this._promptTitle = 'You Were Pushed';
     this._overlay.style.opacity = '0';

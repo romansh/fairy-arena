@@ -14,9 +14,11 @@ export class HUD {
     this._damageNumbers = [];
     this._alertQueue = [];
     this._activeAlert = null;
+    this._hasCloudSummary = false;
     this._tmpPopupWorldPos = new THREE.Vector3();
     this._tmpProjectedPoint = new THREE.Vector3();
-    this._createCloudCounter();
+    this._pauseModeActive = false;
+    this._infoPanelFocusMode = false;
     this._createPointerLockHint();
     this._createThreatGuidanceLayer();
     this._createAnnouncementLayer();
@@ -30,47 +32,7 @@ export class HUD {
     this._applyResponsiveLayout();
   }
 
-  _createCloudCounter() {
-    this._cloudCounter = document.createElement('div');
-    this._cloudCounter.style.cssText = [
-      'position:fixed',
-      'top:22px',
-      'left:22px',
-      'z-index:131',
-      'display:none',
-      'flex-direction:column',
-      'align-items:stretch',
-      'justify-content:center',
-      'gap:10px',
-      'padding:12px 14px',
-      'border-radius:20px',
-      'background:rgba(10,14,24,0.66)',
-      'border:1px solid rgba(170,218,255,0.24)',
-      'box-shadow:0 20px 48px rgba(0,0,0,0.3)',
-      'color:#c9ffdf',
-      'font:800 12px/1 system-ui,sans-serif',
-      'letter-spacing:0.6px',
-      'backdrop-filter:blur(8px)',
-      'pointer-events:none',
-      'box-sizing:border-box',
-      'width:360px',
-    ].join(';');
-    const header = document.createElement('div');
-    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px';
-    const title = document.createElement('div');
-    title.textContent = 'Caught Fairies';
-    title.style.cssText = 'color:#ffe38d;text-transform:uppercase;font-size:11px;letter-spacing:1.15px;white-space:nowrap';
-    header.appendChild(title);
-    this._cloudCounter.appendChild(header);
-    const teams = document.createElement('div');
-    teams.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:10px';
-    this._cloudTeams = teams;
-    this._cloudCounter.appendChild(teams);
-    this._cloudAlly = this._createTeamCounterRow('Allies');
-    this._cloudEnemy = this._createTeamCounterRow('Enemies');
-    teams.append(this._cloudAlly.row, this._cloudEnemy.row);
-    this._hud.appendChild(this._cloudCounter);
-  }
+
 
   _getRoundPanelTargetHeight(total = 10) {
     return 108;
@@ -89,62 +51,7 @@ export class HUD {
     this._applyResponsiveLayout();
   }
 
-  _createTeamCounterRow(label) {
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0;flex:1';
 
-    const left = document.createElement('div');
-    left.style.cssText = 'display:flex;align-items:center;gap:8px;min-width:0';
-
-    const name = document.createElement('span');
-    name.textContent = label;
-    name.style.cssText = 'font:800 11px/1 system-ui,sans-serif;text-transform:uppercase;letter-spacing:0.45px;white-space:nowrap';
-
-    const chips = document.createElement('div');
-    chips.style.cssText = 'display:flex;align-items:center;gap:6px;justify-content:flex-end;flex-wrap:nowrap';
-
-    const count = document.createElement('span');
-    count.style.cssText = 'font:900 12px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:34px;text-align:right';
-
-    left.append(name, count);
-    row.append(left, chips);
-    return { row, name, chips, count };
-  }
-
-  _syncTeamCounterRow(target, { label, total, captured, alive, color }) {
-    if (!target) return;
-    target.name.textContent = label;
-    target.name.style.color = color;
-    target.count.textContent = `${captured}/${total}`;
-    target.count.style.color = color;
-
-    while (target.chips.children.length < total) {
-      const chip = document.createElement('div');
-      chip.style.cssText = [
-        'width:16px',
-        'height:16px',
-        'flex:0 0 auto',
-        'border-radius:999px',
-        'border:1px solid rgba(255,255,255,0.18)',
-        'transition:opacity 180ms ease, transform 180ms ease, background 180ms ease, box-shadow 180ms ease',
-      ].join(';');
-      target.chips.appendChild(chip);
-    }
-    while (target.chips.children.length > total) {
-      target.chips.lastChild.remove();
-    }
-
-    for (let index = 0; index < target.chips.children.length; index++) {
-      const chip = target.chips.children[index];
-      const filled = index < captured;
-      chip.style.opacity = filled ? '1' : '0.58';
-      chip.style.transform = filled ? 'scale(1)' : 'scale(0.9)';
-      chip.style.background = filled
-        ? `radial-gradient(circle at 32% 30%, ${color}, rgba(24,18,10,0.96) 88%)`
-        : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.08), rgba(34,42,58,0.9) 88%)';
-      chip.style.boxShadow = filled ? `0 0 14px ${color}66` : 'none';
-    }
-  }
 
   _createPointerLockHint() {
     this._pointerLockHint = document.createElement('div');
@@ -183,23 +90,23 @@ export class HUD {
       'flex-direction:column',
       'align-items:center',
       'gap:10px',
-      'padding:12px 16px 14px',
-      'border-radius:26px',
-      'background:linear-gradient(145deg, rgba(54, 40, 26, 0.34), rgba(16, 26, 38, 0.26), rgba(74, 28, 26, 0.24))',
-      'border:1px solid rgba(240,221,182,0.16)',
-      'box-shadow:0 12px 32px rgba(0,0,0,0.18)',
-      'backdrop-filter:blur(14px) saturate(116%)',
+      'padding:0',
+      'border-radius:0',
+      'background:transparent',
+      'border:none',
+      'box-shadow:none',
+      'backdrop-filter:none',
       'z-index:132',
       'pointer-events:none',
-      'transition:border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease',
+      'transition:transform 120ms ease',
       'width:min(700px,calc(100vw - 24px))',
       'box-sizing:border-box',
     ].join(';');
     this._teamScoreBadge.innerHTML = [
-      '<div data-role="title" style="color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 14px rgba(255,208,134,0.36)">TEAMMATES LEFT</div>',
+      '<div data-role="title" style="color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)">TEAMMATES LEFT</div>',
       '<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;width:100%;min-width:0">',
       '<span data-role="leftDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-end"></span>',
-      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 0 12px rgba(0,0,0,0.95), 0 0 18px rgba(255,255,255,0.28)">0 vs 0</span>',
+      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.98), 2px 2px 0 rgba(0,0,0,0.9)">0 vs 0</span>',
       '<span data-role="rightDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-start"></span>',
       '</div>',
     ].join('');
@@ -207,7 +114,7 @@ export class HUD {
     this._teamScoreLeftDots = this._teamScoreBadge.querySelector('[data-role="leftDots"]');
     this._teamScoreRightDots = this._teamScoreBadge.querySelector('[data-role="rightDots"]');
     this._teamScoreVersus = this._teamScoreBadge.querySelector('[data-role="versus"]');
-    this._hud.appendChild(this._teamScoreBadge);
+    document.body.appendChild(this._teamScoreBadge);
 
     this._cloudDangerBadge = document.createElement('div');
     this._cloudDangerBadge.style.cssText = [
@@ -289,7 +196,7 @@ export class HUD {
     this._roundProgress = document.createElement('div');
     this._roundProgress.style.cssText = [
       'position:fixed',
-      'top:18px',
+      'bottom:18px',
       'left:50%',
       'transform:translateX(-50%)',
       'display:flex',
@@ -297,12 +204,12 @@ export class HUD {
       'align-items:center',
       'justify-content:center',
       'gap:12px',
-      'padding:12px 18px 14px',
-      'border-radius:26px',
-      'background:linear-gradient(145deg, rgba(54, 40, 26, 0.34), rgba(16, 26, 38, 0.26), rgba(74, 28, 26, 0.24))',
-      'border:1px solid rgba(240,221,182,0.16)',
-      'box-shadow:0 12px 32px rgba(0,0,0,0.18)',
-      'backdrop-filter:blur(14px) saturate(116%)',
+      'padding:0',
+      'border-radius:0',
+      'background:transparent',
+      'border:none',
+      'box-shadow:none',
+      'backdrop-filter:none',
       'z-index:133',
       'pointer-events:none',
       `min-height:${this._getRoundPanelTargetHeight(total)}px`,
@@ -315,7 +222,7 @@ export class HUD {
 
     const label = document.createElement('div');
     label.textContent = 'Round Attempts';
-    label.style.cssText = 'color:#fff0c9;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap;text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 12px rgba(255,214,96,0.4)';
+    label.style.cssText = 'color:#fff0c9;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
     header.appendChild(label);
     this._roundLabelEl = label;
 
@@ -330,7 +237,7 @@ export class HUD {
       'letter-spacing:0.75px',
       'text-transform:uppercase',
       'white-space:nowrap',
-      'text-shadow:0 0 10px rgba(0,0,0,0.95), 0 0 12px rgba(255,225,140,0.32)',
+      'text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)',
     ].join(';');
     this._totalAttemptsBadge.textContent = 'Total: 0';
     header.appendChild(this._totalAttemptsBadge);
@@ -414,10 +321,10 @@ export class HUD {
   }
 
   _applyResponsiveLayout() {
-    if (!this._roundProgress || !this._cloudCounter || !this._teamScoreBadge || !this._cloudDangerBadge) return;
+    if (!this._roundProgress || !this._teamScoreBadge || !this._cloudDangerBadge) return;
     const { width, compact, mobile, micro } = this._getViewportProfile();
 
-    const roundTop = mobile ? 8 : compact ? 10 : 18;
+    const roundBottom = mobile ? 8 : compact ? 10 : 18;
     const roundWidth = Math.max(260, Math.round(
       mobile
         ? width - 14
@@ -426,9 +333,9 @@ export class HUD {
           : Math.min(700, width - 24)
     ));
 
-    this._roundProgress.style.top = `${roundTop}px`;
+    this._roundProgress.style.top = 'auto';
+    this._roundProgress.style.bottom = `${roundBottom}px`;
     this._roundProgress.style.width = `${roundWidth}px`;
-    this._roundProgress.style.padding = mobile ? '9px 10px 10px' : compact ? '10px 14px 12px' : '12px 18px 14px';
     this._roundProgress.style.gap = mobile ? '8px' : '12px';
 
     if (this._roundLabelEl) {
@@ -460,27 +367,9 @@ export class HUD {
       badge.style.fontSize = mobile ? '9px' : '10px';
     }
 
-    const roundRect = this._roundProgress.getBoundingClientRect();
-    const cloudWidth = Math.max(250, Math.round(
-      mobile
-        ? width - 14
-        : compact
-          ? Math.min(350, width * 0.42)
-          : 360
-    ));
-    const cloudTop = compact ? Math.round(roundRect.bottom + 10) : 22;
-    const cloudLeft = mobile ? 7 : compact ? 12 : 22;
-    this._cloudCounter.style.top = `${cloudTop}px`;
-    this._cloudCounter.style.left = `${cloudLeft}px`;
-    this._cloudCounter.style.width = `${cloudWidth}px`;
-    this._cloudCounter.style.padding = mobile ? '8px 10px' : compact ? '10px 12px' : '12px 14px';
-    this._cloudCounter.style.borderRadius = mobile ? '16px' : '20px';
-
-    const cloudRect = this._cloudCounter.getBoundingClientRect();
-    const scoreTop = compact ? Math.round(Math.max(roundRect.bottom, cloudRect.bottom) + 10) : 116;
+    const scoreTop = mobile ? 14 : compact ? 16 : 20;
     this._teamScoreBadge.style.top = `${scoreTop}px`;
     this._teamScoreBadge.style.width = `${roundWidth}px`;
-    this._teamScoreBadge.style.padding = mobile ? '8px 12px 10px' : compact ? '10px 14px 12px' : '12px 16px 14px';
     this._teamScoreBadge.style.gap = mobile ? '7px' : '10px';
 
     this._teamDotSize = mobile ? 12 : compact ? 14 : 16;
@@ -526,10 +415,8 @@ export class HUD {
     const allyAlive = Math.max(0, Math.round(summary.playerAlive ?? (allyTotal - allyCaptured)));
     const enemyColor = `#${(summary.enemyColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
     const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
-    if (this._cloudEnemy && this._cloudAlly) {
-      this._syncTeamCounterRow(this._cloudEnemy, { label: 'Enemies', total: enemyTotal, captured: enemyCaptured, alive: enemyAlive, color: enemyColor });
-      this._syncTeamCounterRow(this._cloudAlly, { label: 'Allies', total: allyTotal, captured: allyCaptured, alive: allyAlive, color: allyColor });
-    }
+
+    this._hasCloudSummary = enemyTotal > 0 || allyTotal > 0;
     this.updateTeamScoreDisplay({
       allyScore: allyAlive,
       enemyScore: enemyAlive,
@@ -582,10 +469,6 @@ export class HUD {
     this._teamScoreVersus.style.color = '#ffffff';
     this._teamScoreVersus.style.textShadow = `0 0 14px rgba(0,0,0,0.92), 0 0 14px ${allyColor}66, 0 0 14px ${enemyColor}66`;
 
-    const leadingColor = safeAllyScore === safeEnemyScore ? '#ffffff55' : (safeAllyScore > safeEnemyScore ? `${allyColor}aa` : `${enemyColor}aa`);
-    this._teamScoreBadge.style.borderColor = `${leadingColor}`;
-    this._teamScoreBadge.style.boxShadow = `0 12px 28px rgba(0,0,0,0.2), 0 0 18px ${leadingColor}`;
-    this._teamScoreBadge.style.filter = `drop-shadow(0 0 8px ${leadingColor}) drop-shadow(0 2px 8px rgba(0,0,0,0.8))`;
     if (previous !== scoreKey) {
       this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1.05)';
       setTimeout(() => {
@@ -916,6 +799,10 @@ export class HUD {
 
   /** Soft center-screen alert for notable arena events */
   showCaptureAlert(message, color = '#dbe9ff', variant = 'capture') {
+    // Round-loss is rendered as a fullscreen round overlay in Game; drawing it
+    // here duplicates messaging and can visually stack alerts.
+    if (variant === 'round-loss') return;
+
     const highPriority = variant === 'round-win' || variant === 'round-loss' || variant === 'mastery';
     if (highPriority) {
       this._alertQueue.length = 0;
@@ -1084,23 +971,13 @@ export class HUD {
         targetSlot.style.transform = 'scale(1)';
       }, 180);
       if (reachedMastery) {
-        this.showMasteryCelebration();
+        this._spawnMasteryConfetti();
       }
     }, 1740);
   }
 
-  showMasteryCelebration() {
-    if (!this._masteryOverlay) return;
-    if (this._masteryOverlay.style.display === 'flex') return;
-    this._masteryOverlay.style.display = 'flex';
-    this._masteryOverlay.innerHTML = [
-      '<div style="padding:26px 32px;border-radius:30px;background:linear-gradient(135deg, rgba(46,22,4,0.9), rgba(16,8,2,0.72));border:1px solid rgba(255,226,128,0.72);box-shadow:0 26px 70px rgba(0,0,0,0.35), 0 0 36px rgba(255,213,102,0.28)">',
-      '<div style="color:#fff3c2;font:950 74px/0.92 system-ui,sans-serif;letter-spacing:1.5px;text-shadow:0 0 28px rgba(255,220,122,0.55), 0 4px 16px rgba(0,0,0,0.5)">ARENA<br/>MASTER</div>',
-      '<div style="margin-top:16px;color:#ffe8a1;font:900 26px/1.15 system-ui,sans-serif">You reached perfection. Casual chaos mastered.</div>',
-      '<div style="margin-top:10px;color:rgba(255,243,204,0.82);font:800 18px/1.35 system-ui,sans-serif">Every coin locked in. Every round conquered.</div>',
-      '</div>',
-    ].join('');
-
+  /** Spawn celebratory confetti when mastery is reached (the text is now in the round overlay). */
+  _spawnMasteryConfetti() {
     for (let index = 0; index < 42; index++) {
       const piece = document.createElement('div');
       const hue = [45, 32, 340, 190][index % 4];
@@ -1125,13 +1002,11 @@ export class HUD {
       });
       setTimeout(() => piece.remove(), 1900);
     }
+  }
 
-    setTimeout(() => {
-      if (this._masteryOverlay) {
-        this._masteryOverlay.style.display = 'none';
-        this._masteryOverlay.innerHTML = '';
-      }
-    }, 3800);
+  /** @deprecated Use _spawnMasteryConfetti – kept for backward compat */
+  showMasteryCelebration() {
+    this._spawnMasteryConfetti();
   }
 
   showPointerLockHint(message = 'Click to continue flying') {
@@ -1151,6 +1026,42 @@ export class HUD {
     const d = document.createElement('div');
     d.textContent = str;
     return d.innerHTML;
+  }
+
+  setPauseMode(active = false) {
+    if (!this._roundProgress || !this._teamScoreBadge) return;
+    const next = active === true;
+    if (this._pauseModeActive === next) return;
+    this._pauseModeActive = next;
+    this._refreshInfoPanelLayers();
+    if (this._pauseModeActive) {
+      this.hidePointerLockHint();
+    }
+  }
+
+  setInfoPanelFocusMode(active = false) {
+    if (!this._roundProgress || !this._teamScoreBadge) return;
+    const next = active === true;
+    if (this._infoPanelFocusMode === next) return;
+    this._infoPanelFocusMode = next;
+    this._refreshInfoPanelLayers();
+  }
+
+  _refreshInfoPanelLayers() {
+    if (!this._roundProgress || !this._teamScoreBadge) return;
+
+    this._hud.style.opacity = '1';
+    this._roundProgress.style.opacity = '1';
+    this._teamScoreBadge.style.opacity = '1';
+
+    if (this._pauseModeActive || this._infoPanelFocusMode) {
+      this._roundProgress.style.zIndex = '10011';
+      this._teamScoreBadge.style.zIndex = '10012';
+      return;
+    }
+
+    this._roundProgress.style.zIndex = '133';
+    this._teamScoreBadge.style.zIndex = '132';
   }
 
   hide() {

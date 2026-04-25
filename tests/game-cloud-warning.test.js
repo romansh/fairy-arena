@@ -269,6 +269,40 @@ describe('Game cloud warning', () => {
     );
   });
 
+  it('does not schedule duplicate round-loss overlay when reset is already pending', () => {
+    const game = Object.create(Game.prototype);
+    game._roundResetPending = true;
+    game.player = {
+      onDeath: vi.fn(),
+      position: { x: 1, y: 2, z: 3 },
+      mesh: { visible: true },
+      color: 0xff88aa,
+    };
+    game.cloud = {
+      position: { x: 0, y: 0, z: 0 },
+      setFaceCalm: vi.fn(),
+    };
+    game.weapon = { cleanup: vi.fn() };
+    game.audio = { play: vi.fn() };
+    game.juice = { addScreenShake: vi.fn() };
+    game.particles = { emit: vi.fn() };
+    game.renderer = { startDeathBeat: vi.fn() };
+    game.respawnFlow = { beginDeathBeat: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn() };
+    game._registerTeamCloudCapture = vi.fn();
+    game._updateTeamObjectivesUI = vi.fn();
+    game._recordRoundClear = vi.fn();
+    game._persistRoundProgress = vi.fn();
+    game._scheduleRoundReset = vi.fn();
+
+    game._onPlayerCaughtByCloud();
+
+    expect(game._scheduleRoundReset).not.toHaveBeenCalled();
+    expect(game.hud.showCaptureAlert).not.toHaveBeenCalled();
+    expect(game.renderer.startDeathBeat).toHaveBeenCalledTimes(1);
+    expect(game.respawnFlow.beginDeathBeat).toHaveBeenCalledTimes(1);
+  });
+
   it('clears all per-round attempt counters on restart progression reset', () => {
     const game = Object.create(Game.prototype);
     game._roundClearCounts = [1, 2, 3, 4, 5, 1, 0, 2, 0, 1];

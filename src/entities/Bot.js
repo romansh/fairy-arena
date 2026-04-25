@@ -32,9 +32,9 @@ function pickBotPersonality() {
   return BOT_PERSONALITY_PROFILES[0];
 }
 
-function getCloudDangerNodes(cloud) {
+function getCloudDangerNodes(cloud, frame = -1) {
   if (!cloud) return [];
-  if (typeof cloud.getDangerNodes === 'function') return cloud.getDangerNodes();
+  if (typeof cloud.getDangerNodes === 'function') return cloud.getDangerNodes(frame);
   const nodes = [];
   if (cloud.position) {
     nodes.push({ position: cloud.position, radius: cloud.radius ?? 1.8, isHead: true });
@@ -45,16 +45,18 @@ function getCloudDangerNodes(cloud) {
   return nodes.filter((node) => node.position);
 }
 
-function getNearestCloudThreat(position, cloud) {
-  let best = null;
-  for (const node of getCloudDangerNodes(cloud)) {
+function getNearestCloudThreat(position, cloud, frame = -1) {
+  let bestGap = Infinity;
+  let bestNode = null;
+  for (const node of getCloudDangerNodes(cloud, frame)) {
     const radius = Math.max(0.5, node.radius ?? 1);
     const gap = position.distanceTo(node.position) - radius;
-    if (!best || gap < best.gap) {
-      best = { gap, node };
+    if (gap < bestGap) {
+      bestGap = gap;
+      bestNode = node;
     }
   }
-  return best;
+  return bestNode ? { gap: bestGap, node: bestNode } : null;
 }
 
 function isAttackableTarget(bot, entity) {
@@ -157,6 +159,7 @@ export class Bot extends Fairy {
   updateAI(dt, gameState) {
     if (this.isDead || this.gameState !== 'active') return;
     this._lastGameState = gameState ?? null;
+    this._cloudFrame = gameState?.cloudFrame ?? -1;
     this.reactionTimer -= dt * 1000;
     this._thrustCooldown -= dt * 1000;
     this._aimProfileTimer -= dt * 1000;
@@ -233,7 +236,7 @@ export class Bot extends Fairy {
     this._contextAggression = this._computeContextAggression(gameState);
 
     if (cloud) {
-      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const nearestThreat = getNearestCloudThreat(this.position, cloud, this._cloudFrame);
       const panicRadius = this.personality.safeCloudDistance + (cloud.tail?.length ?? 0) * 0.35;
       if (nearestThreat && nearestThreat.gap < panicRadius) {
         this.targetEntity = null;
@@ -318,7 +321,7 @@ export class Bot extends Fairy {
       if (!isEnemyTarget(this, entity)) continue;
       const enemyDistance = dist(this.position, entity.position);
       if (enemyDistance > opportunisticRange) continue;
-      const threat = getNearestCloudThreat(entity.position, cloud);
+      const threat = getNearestCloudThreat(entity.position, cloud, this._cloudFrame);
       if (!threat || threat.gap > 4.2) continue;
       const score = ((4.4 - threat.gap) * 10) / Math.max(1.2, enemyDistance);
       if (score > bestScore) {
@@ -336,7 +339,7 @@ export class Bot extends Fairy {
       if (!isSupportableTarget(this, entity)) continue;
       const allyTarget = entity.targetEntity;
       if (!isEnemyTarget(this, allyTarget)) continue;
-      const threat = getNearestCloudThreat(allyTarget.position, cloud);
+      const threat = getNearestCloudThreat(allyTarget.position, cloud, this._cloudFrame);
       if (!threat || threat.gap > 5) continue;
       const spacing = dist(this.position, entity.position);
       if (spacing < 2.5 || spacing > 8.5) continue;
@@ -360,7 +363,7 @@ export class Bot extends Fairy {
       const health = Number.isFinite(entity.health) ? entity.health : 100;
       if (health <= 35) continue;
 
-      const threat = getNearestCloudThreat(entity.position, cloud);
+      const threat = getNearestCloudThreat(entity.position, cloud, this._cloudFrame);
       if (!threat || threat.gap > dangerThreshold) continue;
 
       const allyDistance = dist(this.position, entity.position);
@@ -419,6 +422,7 @@ export class Bot extends Fairy {
   _applySeparation(dt, entities) {
     if (!entities) return;
     _separationDir.set(0, 0, 0);
+    const yNudge = Math.sin(this.id + performance.now() * 0.002) * 0.1;
     for (const entity of entities) {
       if (entity === this || entity.type !== 'bot' || entity.isDead || entity.gameState !== 'active') continue;
       const dx = this.position.x - entity.position.x;
@@ -428,7 +432,7 @@ export class Bot extends Fairy {
       if (distSq <= 0.0001 || distSq > 20) continue;
       const scale = (1 - distSq / 20) * 1.8;
       _separationDir.x += dx * scale;
-      _separationDir.y += dy * scale * 0.8 + Math.sin(this.id + performance.now() * 0.002) * 0.1;
+      _separationDir.y += dy * scale * 0.8 + yNudge;
       _separationDir.z += dz * scale;
     }
     if (_separationDir.lengthSq() > 0.0001) {
@@ -441,7 +445,7 @@ export class Bot extends Fairy {
     const cloud = gameState?.cloud ?? null;
     const { minY, maxY } = this._getVerticalBounds(gameState);
     if (cloud) {
-      const nearestThreat = getNearestCloudThreat(this.position, cloud);
+      const nearestThreat = getNearestCloudThreat(this.position, cloud, this._cloudFrame);
       const threatPosition = nearestThreat?.node?.position ?? cloud.position;
       _tmpDir.subVectors(this.position, threatPosition);
       if (_tmpDir.lengthSq() < 0.0001) {
@@ -513,7 +517,7 @@ export class Bot extends Fairy {
       return;
     }
 
-    const targetThreat = getNearestCloudThreat(this.targetEntity.position, cloud);
+    const targetThreat = getNearestCloudThreat(this.targetEntity.position, cloud, this._cloudFrame);
     if (!targetThreat || targetThreat.gap > 5.4) {
       this.targetEntity = null;
       this._supportThreatGap = Infinity;
@@ -522,7 +526,7 @@ export class Bot extends Fairy {
       return;
     }
 
-    const selfThreat = getNearestCloudThreat(this.position, cloud);
+    const selfThreat = getNearestCloudThreat(this.position, cloud, this._cloudFrame);
     if (selfThreat && selfThreat.gap < 2.3) {
       this.aiState = 'evade';
       return;

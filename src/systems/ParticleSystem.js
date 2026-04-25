@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MAX_PARTICLES } from '../constants.js';
 
 const _tmpColor = new THREE.Color();
+const _particleForward = new THREE.Vector3(0, 0, 1);
 
 export class ParticleSystem {
   constructor(scene) {
@@ -126,7 +127,7 @@ export class ParticleSystem {
 
       this._dummy.position.set(p.x, p.y, p.z);
       if (speed > 0.14) {
-        this._dummy.lookAt(p.x + this._velocityDirection.x, p.y + this._velocityDirection.y, p.z + this._velocityDirection.z);
+        this._dummy.quaternion.setFromUnitVectors(_particleForward, this._velocityDirection);
       } else {
         this._dummy.quaternion.identity();
       }

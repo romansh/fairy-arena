@@ -338,12 +338,12 @@ describe('Response 41-60', () => {
     expect(victim.velocity.x).toBeGreaterThan(0);
   });
 
-  it('Response 51: laser cloud hit applies cloud damage', () => {
+  it('Response 51: laser cloud hit sets hitCloud flag', () => {
     const combat = new CombatSystem();
     const cloud = makeCloud({ pos: [2, 0, 0] });
     const result = combat.processLaserHit({ power: 1, distance: 2, endPoint: new THREE.Vector3(2, 0, 0), direction: new THREE.Vector3(1, 0, 0), hitEntity: null, hitCloud: true, sideSign: 1 }, [], cloud);
     expect(result.hitCloud).toBe(true);
-    expect(cloud.health).toBeLessThan(100);
+    expect(cloud.health).toBe(100);
   });
 
   it('Response 52: direct rocket hit deals more than a splash hit', () => {
@@ -626,7 +626,7 @@ describe('Integration 81-100', () => {
     { name: 'player ignores inactive blocker in full flow', shooterType: 'player', targets: [makeTarget({ id: 2, type: 'fairy', pos: [5, 1, 0], state: 'inactive' }), makeTarget({ id: 3, type: 'fairy', pos: [8, 1, 0] })], assert(shots, results, targets) { expect(shots[0].hitEntity).toBe(targets[1]); } },
     { name: 'player obstacle block yields no combat hit', shooterType: 'player', targets: [makeTarget({ id: 2, type: 'fairy', pos: [8, 1, 0] })], arena: lowArena, assert(shots) { expect(shots).toHaveLength(0); } },
     { name: 'player raised-lobe block yields no combat hit', shooterType: 'player', pos: [0, 4.2, 0], targets: [makeTarget({ id: 2, type: 'fairy', pos: [8, 4.2, 0] })], arena: raisedArena, assert(shots) { expect(shots).toHaveLength(0); } },
-    { name: 'player cloud-only shot damages the cloud', shooterType: 'player', cloud: makeCloud({ pos: [8, 1, 0] }), assert(shots, results, targets, cloud) { expect(shots[0].hitCloud).toBe(true); expect(results[0].hitCloud).toBe(true); expect(cloud.health).toBeLessThan(100); } },
+    { name: 'player cloud-only shot sets hitCloud flag', shooterType: 'player', cloud: makeCloud({ pos: [8, 1, 0] }), assert(shots, results, targets, cloud) { expect(shots[0].hitCloud).toBe(true); expect(results[0].hitCloud).toBe(true); expect(cloud.health).toBe(100); } },
     { name: 'two simultaneous player shots can resolve in one batch', simultaneous: true, shooterType: 'player', assert() {
       const weapon = new MomentumWeapon();
       const scene = makeScene();
@@ -653,7 +653,7 @@ describe('Integration 81-100', () => {
     { name: 'bot ignores inactive blocker in full flow', shooterType: 'bot', targets: [makeTarget({ id: 2, type: 'fairy', pos: [5, 1, 0], state: 'inactive' }), makeTarget({ id: 3, type: 'fairy', pos: [8, 1, 0] })], assert(shots) { expect(shots[0].hitEntity?.id).toBe(3); } },
     { name: 'bot obstacle block yields no combat hit', shooterType: 'bot', targets: [makeTarget({ id: 2, type: 'fairy', pos: [8, 1, 0] })], arena: lowArena, assert(shots) { expect(shots).toHaveLength(0); } },
     { name: 'bot raised-lobe block yields no combat hit', shooterType: 'bot', pos: [0, 4.2, 0], targets: [makeTarget({ id: 2, type: 'fairy', pos: [8, 4.2, 0] })], arena: raisedArena, assert(shots) { expect(shots).toHaveLength(0); } },
-    { name: 'bot cloud-only shot damages the cloud', shooterType: 'bot', cloud: makeCloud({ pos: [8, 1, 0] }), assert(shots, results, targets, cloud) { expect(shots[0].hitCloud).toBe(true); expect(results[0].hitCloud).toBe(true); expect(cloud.health).toBeLessThan(100); } },
+    { name: 'bot cloud-only shot sets hitCloud flag', shooterType: 'bot', cloud: makeCloud({ pos: [8, 1, 0] }), assert(shots, results, targets, cloud) { expect(shots[0].hitCloud).toBe(true); expect(results[0].hitCloud).toBe(true); expect(cloud.health).toBe(100); } },
     { name: 'two simultaneous bot shots can resolve in one batch', simultaneous: true, shooterType: 'bot', assert() {
       const weapon = new MomentumWeapon();
       const scene = makeScene();

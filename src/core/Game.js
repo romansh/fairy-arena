@@ -53,6 +53,8 @@ const _cameraInverseQuat = new THREE.Quaternion();
 const _hitSourceFallback = new THREE.Vector3();
 const _impactReverseDir = new THREE.Vector3();
 const _celebrationCenter = new THREE.Vector3();
+const _segmentToPoint = new THREE.Vector3();
+const _objectiveGlowPos = new THREE.Vector3();
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -197,6 +199,7 @@ export class Game {
     this.allFairies = [];
     this.allEntities = []; // fairies + rockets
     this._physicsEntities = []; // reusable array to avoid filter() per frame
+    this._cloudFrame = 0;
 
     // state
     this._running = false;
@@ -229,6 +232,12 @@ export class Game {
       center: new THREE.Vector3(),
     };
     this._cycleMessageTimer = null;
+    this._overlayQueue = []; // queued { title, subtitle, overlayOptions, onShown }
+    this._overlayShownAt = 0; // performance.now() when current overlay was shown
+    this._overlayMinShowMs = 420; // default minimum ms before click can skip current overlay
+    this._overlayCurrentMinShowMs = 420; // per-overlay minimum (can be lowered for urgent messages)
+    this._overlayClickHandlerBound = null; // current click-skip handler
+    this._pendingResetCallback = null; // reset callback for click-skip to invoke
     this._freeSpectatorState = {
       active: false,
       savedPlayerState: null,
@@ -283,21 +292,27 @@ export class Game {
 
   _openPauseMenu({ toggle = false } = {}) {
     const onResume = () => {
+      this.hud?.setPauseMode?.(false);
       if (this._freeSpectatorState.active) {
         this._restorePlayerFromFreeSpectator();
       }
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
-    const onExit = () => { this._enterFreeSpectatorMode(); };
+    const onExit = () => {
+      this.hud?.setPauseMode?.(false);
+      this._enterFreeSpectatorMode();
+    };
     const pauseOptions = {
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
     };
     if (toggle) {
       this.pauseMenu.toggle(onResume, onRestart, onExit, pauseOptions);
+      this.hud?.setPauseMode?.(this.pauseMenu?.isPaused === true);
       return;
     }
 
     this.pauseMenu.pause(onResume, onRestart, onExit, pauseOptions);
+    this.hud?.setPauseMode?.(true);
   }
 
   _handlePointerLockChange(isLocked) {
@@ -704,7 +719,7 @@ export class Game {
     if (!this.cloud?.isActive() || !this.player) return Infinity;
 
     let bestWarning = null;
-    const nodes = this.cloud.getDangerNodes();
+    const nodes = this.cloud.getDangerNodes(this._cloudFrame);
     const playerCaptureRadius = this.player.getCloudCaptureRadius?.() ?? this.player.cloudCaptureRadius ?? this.player.radius;
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index];
@@ -768,7 +783,7 @@ export class Game {
   _getNearestCloudAudioDistance() {
     if (!this.cloud?.isActive?.() || !this.player) return Infinity;
     let best = Infinity;
-    for (const node of this.cloud.getDangerNodes?.() ?? []) {
+    for (const node of this.cloud.getDangerNodes?.(this._cloudFrame) ?? []) {
       best = Math.min(best, node.position.distanceTo(this.player.position));
     }
     return best;
@@ -783,7 +798,8 @@ export class Game {
 
     const distance = this._getNearestCloudAudioDistance();
     const aggression = THREE.MathUtils.clamp(this.cloud?._currentAggression ?? 0, 0, 1);
-    this.audio?.updateCloudDrone?.(distance, aggression, true);
+    const cloudHumActive = Number.isFinite(distance) && distance <= 5;
+    this.audio?.updateCloudDrone?.(distance, aggression, cloudHumActive);
     if (aggression < 0.18 || this._cloudBreathCooldown > 0) return;
 
     const volume = THREE.MathUtils.clamp(1 / (distance + 1), 0.1, 0.7) * (0.28 + aggression * 0.34);
@@ -815,11 +831,15 @@ export class Game {
 
   _updateRuntimePerformanceBudget(rawDt = 1 / 60) {
     const frameMs = Math.max(1, rawDt * 1000);
-    this._frameTimeEmaMs = this._frameTimeEmaMs * 0.92 + frameMs * 0.08;
+    // Use separate fast/slow EMAs: fast alpha for rising (detect drops quickly),
+    // slow alpha for recovery (avoid flickering budget scale back up prematurely).
+    const rising = frameMs > this._frameTimeEmaMs;
+    const alpha = rising ? 0.18 : 0.06;
+    this._frameTimeEmaMs = this._frameTimeEmaMs * (1 - alpha) + frameMs * alpha;
 
-    if (this._frameTimeEmaMs > 23) {
+    if (this._frameTimeEmaMs > 26) {
       this._fxBudgetScale = Math.max(0.58, this._fxBudgetScale - rawDt * 0.95);
-    } else if (this._frameTimeEmaMs < 17.5) {
+    } else if (this._frameTimeEmaMs < 20) {
       this._fxBudgetScale = Math.min(1, this._fxBudgetScale + rawDt * 0.52);
     }
 
@@ -858,14 +878,14 @@ export class Game {
     _closestPointOnSegment.subVectors(end, start);
     const segmentLengthSq = _closestPointOnSegment.lengthSq();
     if (segmentLengthSq <= 1e-6) return point.distanceTo(start);
-    const t = THREE.MathUtils.clamp(point.clone().sub(start).dot(_closestPointOnSegment) / segmentLengthSq, 0, 1);
+    const t = THREE.MathUtils.clamp(_segmentToPoint.copy(point).sub(start).dot(_closestPointOnSegment) / segmentLengthSq, 0, 1);
     _closestPointOnSegment.multiplyScalar(t).add(start);
     return point.distanceTo(_closestPointOnSegment);
   }
 
   _isProjectedPathDangerous(pathStart, pathEnd, extraRadius = 0) {
     if (!this.cloud?.isActive() || !this.player) return false;
-    const nodes = this.cloud.getDangerNodes?.() ?? [];
+    const nodes = this.cloud.getDangerNodes?.(this._cloudFrame) ?? [];
     const playerRadius = this.player.getCloudCaptureRadius?.() ?? this.player.cloudCaptureRadius ?? this.player.radius ?? 0;
     const threatRadius = playerRadius + extraRadius;
     for (const node of nodes) {
@@ -1236,6 +1256,14 @@ export class Game {
   }
 
   _handleFullTeamCapture(teamId) {
+    if (this._roundResetPending) return;
+
+    // Prevent double-firing if a round reset is already in progress for the same team
+    const captureKey = `_teamCaptureFired_${teamId}`;
+    if (this[captureKey]) return;
+    this[captureKey] = true;
+    setTimeout(() => { this[captureKey] = false; }, 600);
+
     const teamLabel = teamId === 0 ? 'Your team' : 'Enemy team';
     const teamColor = teamId === 0 ? this._getTeamColorHex({ teamId: 0 }) : this._getTeamColorHex({ teamId: 1 });
 
@@ -1297,6 +1325,8 @@ export class Game {
       '<span style="font-size:18px;opacity:0.9">Round continues...</span>',
       2200,
       { rebuildBots: true, resetScore: true },
+      null,
+      { overlayOptions: { minShowMs: 140 } },
     );
   }
 
@@ -1344,6 +1374,21 @@ export class Game {
     }
   }
 
+  _forceCloudCaptureAfterHit(entity) {
+    if (!entity || entity.isDead || entity.gameState !== 'active') return;
+    if (!this.cloud?.isActive?.() || !this.cloud?.touchesEntity?.(entity, 1, 1 / 60)) return;
+
+    if (entity === this.player) {
+      this._onPlayerCaughtByCloud();
+      return;
+    }
+
+    if (entity.type === 'bot') {
+      this.cloud.captureBot?.(entity);
+      this._registerCloudCapture(entity.id);
+    }
+  }
+
   _getBotTeam(index) {
     return getBotTeamForIndex(index, this._getCurrentTeamSize());
   }
@@ -1361,18 +1406,38 @@ export class Game {
   }
 
   _rebuildBotRoster() {
-    for (const bot of this.bots) {
+    const desiredCount = this._getDesiredBotCount();
+
+    // Trim extras first.
+    while (this.bots.length > desiredCount) {
+      const bot = this.bots.pop();
+      if (!bot) break;
       this._respawnTimers.delete(bot.id);
       this.renderer.remove(bot.mesh);
+      const idx = this.allFairies.indexOf(bot);
+      if (idx >= 0) this.allFairies.splice(idx, 1);
     }
-    this.allFairies = this.allFairies.filter((entity) => entity.type !== 'bot');
-    this.bots = [];
 
-    for (let i = 0; i < this._getDesiredBotCount(); i++) {
-      const bot = this._createBot(i);
-      const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies.filter((entity) => entity !== this.player), [], this.arena);
-      bot.respawn(spawnPos); // Initial spawn
+    // Grow roster only when needed.
+    for (let i = this.bots.length; i < desiredCount; i++) {
+      this._createBot(i);
     }
+
+    // Re-seat all active bots without re-allocating their meshes.
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      this._respawnTimers.delete(bot.id);
+      bot.teamId = this._getBotTeam(i);
+      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      const spawnPos = this.arena.spawnSystem.selectSpawn(
+        this.allFairies.filter((entity) => entity !== this.player),
+        [],
+        this.arena,
+      );
+      bot.respawn(spawnPos);
+      if (bot.reassignName) bot.reassignName();
+    }
+
     this._applyTeamColors();
     this._syncObjectiveFlags();
   }
@@ -1544,11 +1609,13 @@ export class Game {
     }
 
     // update bots AI
+    const cloudFrame = ++this._cloudFrame;
     const gameState = {
       entities: this.allFairies,
       flowers: [],
       hazards: this.arena.getHazardZones(),
       cloud: this.cloud,
+      cloudFrame,
       arenaBounds: this.arena.getBounds?.(),
       teamCloudCaptures: this.teamCloudCaptures,
       roundTimeRemainingSec: this._roundTimeRemainingSec,
@@ -1711,12 +1778,13 @@ export class Game {
         }
 
         if (f.type === 'bot' && f.isObjective && f._objectiveGlowCooldown <= 0) {
-          this.particles.emit('spawnShimmer', f.position.clone().add(new THREE.Vector3(0, 0.8, 0)), {
+          _objectiveGlowPos.copy(f.position).setY(f.position.y + 0.8);
+          this.particles.emit('spawnShimmer', _objectiveGlowPos, {
             count: 3,
             scale: 1.1,
             color: f.color,
           });
-          this.particles.emit('chargeGlow', f.position.clone().add(new THREE.Vector3(0, 0.8, 0)), {
+          this.particles.emit('chargeGlow', _objectiveGlowPos, {
             count: 2,
             scale: 1.2,
             color: f.color,
@@ -1756,6 +1824,9 @@ export class Game {
 
     // screen effects (crystal glow, freeze glow)
     this.screenEffects.update();
+
+    const infoPanelFocusMode = this.respawnFlow.isBlockingGameplay();
+    this.hud.setInfoPanelFocusMode?.(infoPanelFocusMode);
 
     if (this.startFlow.isGameplayActive() && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
@@ -1893,7 +1964,7 @@ export class Game {
       count: shot.hitEntity || shot.hitCloud ? 7 : 4,
       scale: shot.hitEntity || shot.hitCloud ? 0.95 : 0.72,
       color: shot.owner?.color ?? 0x88eeff,
-      direction: new THREE.Vector3().copy(shot.direction).negate(),
+      direction: _impactReverseDir.copy(shot.direction).negate(),
     });
 
     // Red hit marker on entity hits
@@ -1920,11 +1991,6 @@ export class Game {
 
     for (const hit of results.hits) {
       this._registerKnockbackTrail(hit.entity, shot.endPoint);
-      this.particles.emit('magicDust', hit.entity.position, {
-        color: hit.entity?.color ?? shot.owner?.color ?? 0xf3d6ff,
-        scale: hit.entity === this.player ? 1.06 : 0.92,
-        direction: _impactReverseDir.copy(shot.direction).negate(),
-      });
       if (hit.damage > 0) {
         this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       }
@@ -1944,12 +2010,14 @@ export class Game {
       this._playLowHealthPain(hit.entity, hit.damage);
     }
 
-    if (results.hitCloud) {
-      this.hud.showDamageNumber(shot.endPoint, results.cloudDamage, 'direct', this.renderer.camera);
-    }
+
 
     for (const kill of results.kills) {
       this._onKill(kill.killer, kill.victim);
+    }
+
+    for (const hit of results.hits) {
+      this._forceCloudCaptureAfterHit(hit.entity);
     }
   }
 
@@ -2024,6 +2092,17 @@ export class Game {
     // kills
     for (const kill of results.kills) {
       this._onKill(kill.killer, kill.victim);
+    }
+
+    const cloudCaptureCandidates = new Set();
+    for (const hit of results.directHits) {
+      if (hit?.entity) cloudCaptureCandidates.add(hit.entity);
+    }
+    for (const hit of results.splashHits) {
+      if (hit?.entity) cloudCaptureCandidates.add(hit.entity);
+    }
+    for (const entity of cloudCaptureCandidates) {
+      this._forceCloudCaptureAfterHit(entity);
     }
   }
 
@@ -2127,7 +2206,8 @@ export class Game {
     });
   }
 
-  _doRespawn(entity) {
+  _doRespawn(entity, options = {}) {
+    const { spawnFx = true } = options;
     const spawnPos = this.arena.spawnSystem.selectSpawn(
       this.allFairies.filter(f => f !== entity),
       this.combat.recentExplosions,
@@ -2143,7 +2223,7 @@ export class Game {
       entity.lookPitch = -0.12;
     }
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
-    this.particles.emit('spawnShimmer', entity.position, { count: 10 });
+    if (spawnFx) this.particles.emit('spawnShimmer', entity.position, { count: 10 });
     if (entity === this.player) {
       this.renderer.setCameraMode('follow');
       this.renderer.startFlyIn(1.2);
@@ -2171,6 +2251,20 @@ export class Game {
     this.juice.addScreenShake(0.5);
     this._updateTeamObjectivesUI();
 
+    // Team-loss reset may already be scheduled by another capture path in the
+    // same frame. Avoid scheduling duplicate overlays.
+    if (this._roundResetPending) {
+      if (this.player.mesh) this.player.mesh.visible = false;
+      this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
+      this.respawnFlow?.beginDeathBeat?.({
+        kind: 'caught',
+        duration: 0.5,
+        position: this.player.position,
+        sourcePosition: this.cloud.position ?? null,
+      });
+      return;
+    }
+
     this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
     this.hud?.showCaptureAlert?.('Caught by the Cloud!', '#ffd9a8', 'round-loss');
@@ -2179,6 +2273,8 @@ export class Game {
       '<span style="font-size:18px;opacity:0.9">Round continues...</span>',
       2200,
       { rebuildBots: true, resetScore: true },
+      null,
+      { overlayOptions: { minShowMs: 140 } },
     );
 
     if (this.player.mesh) this.player.mesh.visible = false;
@@ -2203,6 +2299,7 @@ export class Game {
     }
     this._stopFinalVictoryCelebration();
     this._roundResetPending = false;
+    this._pendingResetCallback = null;
     this._hideRoundOverlay();
     this.audio?.setMusicState?.('none', { fadeTime: 0.1 });
     this._activeMusicState = 'none';
@@ -2250,7 +2347,7 @@ export class Game {
       this._rebuildBotRoster();
     } else {
       for (const bot of this.bots) {
-        this._doRespawn(bot);
+        this._doRespawn(bot, { spawnFx: false });
       }
     }
 
@@ -2284,13 +2381,23 @@ export class Game {
       this._cycleMessageTimer = null;
     }
     this._roundResetPending = true;
-    if (options.showOverlay !== false) this._showRoundOverlay(title, subtitle, null, options.overlayOptions ?? {});
-    else this._hideRoundOverlay();
-    this._roundResetTimer = setTimeout(() => {
-      this._roundResetTimer = null;
+
+    const doReset = () => {
       this._roundResetPending = false;
+      this._pendingResetCallback = null;
       beforeReset?.();
       this._resetCombatLoop(resetOptions);
+    };
+
+    // Store the reset callback so click-skip can invoke it immediately
+    this._pendingResetCallback = doReset;
+
+    if (options.showOverlay !== false) this._showRoundOverlay(title, subtitle, null, options.overlayOptions ?? {});
+    else this._hideRoundOverlay();
+
+    this._roundResetTimer = setTimeout(() => {
+      this._roundResetTimer = null;
+      doReset();
     }, delayMs);
   }
 
@@ -2298,7 +2405,30 @@ export class Game {
     this._resetCombatLoop(options);
   }
 
+  // ── Overlay queue helpers ──────────────────────────────────────────────────
+
+  /** Show a round overlay, queuing it if one is already displayed and within
+   *  the minimum show window. Pass `skipQueue:true` to force-replace immediately. */
   _showRoundOverlay(title, subtitle, stats = null, overlayOptions = {}) {
+    const now = performance.now();
+    const elapsed = now - this._overlayShownAt;
+    const currentlyVisible = this._roundOverlay
+      && parseFloat(this._roundOverlay.style.opacity ?? '0') > 0.3;
+    const minShowMs = Math.max(0, Math.round(overlayOptions?.minShowMs ?? this._overlayMinShowMs));
+
+    // If an overlay is already showing and we're within the min-display window,
+    // queue this one to appear after the current one has had enough time.
+    if (currentlyVisible && elapsed < this._overlayCurrentMinShowMs) {
+      this._overlayQueue.push({ title, subtitle, stats, overlayOptions: { ...overlayOptions, minShowMs } });
+      return;
+    }
+
+    this._doShowRoundOverlay(title, subtitle, stats, { ...overlayOptions, minShowMs });
+  }
+
+  _doShowRoundOverlay(title, subtitle, stats = null, overlayOptions = {}) {
+    this._overlayCurrentMinShowMs = Math.max(0, Math.round(overlayOptions?.minShowMs ?? this._overlayMinShowMs));
+
     if (!this._roundOverlay) {
       const overlay = document.createElement('div');
       overlay.style.cssText = [
@@ -2320,6 +2450,9 @@ export class Game {
       this._roundOverlay = overlay;
     }
 
+    // Remove previous click-skip handler
+    this._removeOverlayClickSkip();
+
     const transparentBackdrop = overlayOptions.transparentBackdrop === true;
     const disableBlur = overlayOptions.disableBlur === true;
     this._roundOverlay.style.background = transparentBackdrop
@@ -2328,42 +2461,119 @@ export class Game {
     this._roundOverlay.style.backdropFilter = disableBlur ? 'none' : 'blur(10px) saturate(114%)';
 
     const isMajorRoundWin = title === 'NO ENEMIES LEFT!' || title === 'ARENA MASTER!' || title === 'All rounds completed!';
-    const titleFontSize = isMajorRoundWin ? 74 : (title === 'ROUND LOST' ? 56 : 48);
+    const titleFontSize = isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56);
     const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
-    const panelBackground = isMajorRoundWin
-      ? (transparentBackdrop
-        ? 'linear-gradient(145deg, rgba(62,46,24,0.5), rgba(18,26,38,0.42), rgba(74,32,24,0.36))'
-        : 'linear-gradient(145deg, rgba(62,46,24,0.74), rgba(18,26,38,0.62), rgba(74,32,24,0.52))')
-      : 'linear-gradient(145deg, rgba(54, 40, 26, 0.6), rgba(16, 26, 38, 0.56), rgba(74, 28, 26, 0.46))';
 
     const scoreCard = stats ? [
-      '<div style="margin-top:18px;padding:18px 22px;border-radius:18px;background:linear-gradient(180deg, rgba(255,230,150,0.14), rgba(255,255,255,0.04));border:1px solid rgba(255,230,150,0.22)">',
-      `<div style="color:#ffe8b1;font-size:20px;font-weight:800;letter-spacing:1.4px;text-shadow:0 0 10px rgba(0,0,0,0.4)">ROUND SCORE</div>`,
-      `<div style="margin-top:4px;color:#fff7d1;font-size:56px;font-weight:900;line-height:1;text-shadow:0 0 14px rgba(0,0,0,0.4)">${stats.score}</div>`,
-      `<div style="margin-top:10px;color:#d7e6f4;font-size:18px;line-height:1.4;text-shadow:0 0 10px rgba(0,0,0,0.4)">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
-      stats.isRecord ? '<div style="margin-top:12px;color:#9ff6a9;font-size:24px;font-weight:900;letter-spacing:1.1px">NEW BEST SCORE</div>' : '',
+      '<div style="margin-top:20px">',
+      `<div style="color:#ffe8b1;font-size:24px;font-weight:900;letter-spacing:1.6px;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.92), 1px 1px 0 rgba(0,0,0,0.88)">ROUND SCORE</div>`,
+      `<div style="margin-top:6px;color:#fff7d1;font-size:68px;font-weight:950;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${stats.score}</div>`,
+      `<div style="margin-top:12px;color:#d7e6f4;font-size:22px;line-height:1.38;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
+      stats.isRecord ? '<div style="margin-top:14px;color:#9ff6a9;font-size:30px;font-weight:950;letter-spacing:1.3px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.88)">NEW BEST SCORE</div>' : '',
       '</div>',
     ].join('') : '';
 
-    const subtitleMarkup = subtitle
-      ? `<div style="margin-top:10px;color:#d9e6ef;font-size:22px;max-width:720px;line-height:1.35;text-shadow:0 0 10px rgba(0,0,0,0.44)">${subtitle}</div>`
+    const masteryBadge = title === 'All rounds completed!'
+      ? '<div style="margin-top:10px;color:#ffe3a1;font-size:36px;font-weight:950;letter-spacing:2.2px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.92), 1px 1px 0 rgba(0,0,0,0.86)">ARENA MASTER</div>'
       : '';
 
+    const subtitleMarkup = subtitle
+      ? `<div style="margin-top:12px;color:#d9e6ef;font-size:28px;max-width:760px;line-height:1.34;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">${subtitle}</div>`
+      : '';
+
+    const clickHint = '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:16px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9)">CLICK TO CONTINUE</div>';
+
     this._roundOverlay.innerHTML = [
-      `<div style="padding:30px 38px;border:1px solid rgba(240,221,182,0.22);border-radius:28px;background:${panelBackground};box-shadow:0 18px 60px rgba(0,0,0,0.35);backdrop-filter:blur(18px) saturate(118%)">`,
-      `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 0 18px rgba(255,208,134,0.34), 0 0 22px rgba(117,193,230,0.24)">${title}</div>`,
+      '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
+      `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
+      masteryBadge,
       subtitleMarkup,
       scoreCard,
+      clickHint,
       '</div>',
     ].join('');
+
+    this._overlayShownAt = performance.now();
 
     requestAnimationFrame(() => {
       if (this._roundOverlay) this._roundOverlay.style.opacity = '1';
     });
+
+    // Install click-skip after min display window
+    this._installOverlayClickSkip();
+  }
+
+  /** Install a click handler on the overlay that triggers after _overlayMinShowMs.
+   *  On click: immediately fire the pending round reset, then drain the queue. */
+  _installOverlayClickSkip() {
+    if (!this._roundOverlay) return;
+    // Remove any previous handler first
+    this._removeOverlayClickSkip();
+
+    const minMs = this._overlayCurrentMinShowMs;
+    const shownAt = this._overlayShownAt;
+
+    const handler = () => {
+      const age = performance.now() - shownAt;
+      if (age < minMs) {
+        // Too soon — re-attach after remaining time so the overlay stays for at least minMs
+        const remaining = minMs - age;
+        setTimeout(() => {
+          if (this._roundOverlay && this._overlayClickHandlerBound === handler) {
+            this._roundOverlay.addEventListener('click', handler, { once: true });
+          }
+        }, remaining + 20);
+        return;
+      }
+      this._overlayClickHandlerBound = null;
+      this._roundOverlay.style.pointerEvents = 'none';
+      // Fire the pending reset timer immediately
+      if (this._roundResetTimer) {
+        clearTimeout(this._roundResetTimer);
+        this._roundResetTimer = null;
+        this._roundResetPending = false;
+        if (this._pendingResetCallback) {
+          const cb = this._pendingResetCallback;
+          this._pendingResetCallback = null;
+          cb();
+        }
+      }
+      // Drain queue
+      this._drainOverlayQueue();
+    };
+
+    this._overlayClickHandlerBound = handler;
+    // Make clickable after a tiny delay (allow any pending click from gameplay to pass)
+    setTimeout(() => {
+      if (this._roundOverlay && this._overlayClickHandlerBound === handler) {
+        this._roundOverlay.style.pointerEvents = 'auto';
+        this._roundOverlay.addEventListener('click', handler, { once: true });
+      }
+    }, minMs);
+  }
+
+  _removeOverlayClickSkip() {
+    if (this._overlayClickHandlerBound && this._roundOverlay) {
+      this._roundOverlay.removeEventListener('click', this._overlayClickHandlerBound);
+    }
+    this._overlayClickHandlerBound = null;
+    if (this._roundOverlay) this._roundOverlay.style.pointerEvents = 'none';
+  }
+
+  _drainOverlayQueue() {
+    if (this._overlayQueue.length === 0) return;
+    const next = this._overlayQueue.shift();
+    // Small gap between messages
+    setTimeout(() => {
+      this._doShowRoundOverlay(next.title, next.subtitle, next.stats, next.overlayOptions ?? {});
+      next.onShown?.();
+    }, 160);
   }
 
   _hideRoundOverlay() {
     if (!this._roundOverlay) return;
+    this._removeOverlayClickSkip();
+    this._overlayQueue.length = 0;
     this._roundOverlay.style.opacity = '0';
   }
 

@@ -227,8 +227,9 @@ export class Audio {
 
   _getMusicVolumeForState(state = 'none', volumeScale = 1) {
     const clampedScale = Math.max(0.1, Math.min(1.6, Number.isFinite(volumeScale) ? volumeScale : 1));
-    if (state === 'gameplay') return 0.14 * clampedScale;
-    if (state === 'pause') return 0.11 * clampedScale;
+    // Keep gameplay/pause states for flow logic, but leave them effectively silent.
+    if (state === 'gameplay') return 0.0001;
+    if (state === 'pause') return 0.0001;
     if (state === 'victory') return 0.18 * clampedScale;
     return 0;
   }

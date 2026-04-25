@@ -26,6 +26,44 @@ const _movingBetween = new THREE.Vector3();
 const _movingClosestA = new THREE.Vector3();
 const _movingClosestB = new THREE.Vector3();
 const _staticHitPoint = new THREE.Vector3();
+const _beamHitPoint = new THREE.Vector3();
+const _beamVisStart = new THREE.Vector3();
+const _beamVisEnd = new THREE.Vector3();
+const _beamVisDir = new THREE.Vector3();
+const _beamSlugPos = new THREE.Vector3();
+const _beamUp = new THREE.Vector3(0, 1, 0);
+const _beamQuat = new THREE.Quaternion();
+// Geometry and material caches — keyed by rounded slug length / color
+const _beamGeoCache = new Map();
+const _beamMatCache = new Map();
+
+function _getBeamGeo(typeKey, r, len, segH, segV) {
+  const roundedLen = Math.round(len * 10) / 10;
+  const key = `${typeKey}-${roundedLen}`;
+  let geo = _beamGeoCache.get(key);
+  if (!geo) {
+    geo = new THREE.CapsuleGeometry(r, roundedLen, segH, segV);
+    _beamGeoCache.set(key, geo);
+  }
+  return geo;
+}
+
+function _getBeamMat(typeKey, colorHex, opacity) {
+  const key = `${typeKey}-${colorHex}`;
+  let mat = _beamMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    _beamMatCache.set(key, mat);
+  }
+  return mat;
+}
+
 const CLOSE_RANGE_AIM_FALLOFF = 2.9;
 const CLOSE_RANGE_AIM_BONUS = 0.2;
 
@@ -295,14 +333,15 @@ export class MomentumWeapon {
         }
         
         if (hit || hitCloud) {
-          const hitPoint = origin.clone().addScaledVector(dir, hitDistance);
+          _beamHitPoint.copy(origin).addScaledVector(dir, hitDistance);
+          const hitPointStored = _beamHitPoint.clone();
           this._hitscanHits.push({
            type: 'plasma',
            owner: fairy,
            direction: dir.clone(),
            power,
-           position: hitPoint.clone(),
-           endPoint: hitPoint,
+           position: hitPointStored,
+           endPoint: hitPointStored,
            hitEntity: hit,
            hitCloud,
            sideSign: Math.sign((-dir.z) + dir.x) || 1,
@@ -314,16 +353,16 @@ export class MomentumWeapon {
         const visualStart = fairy.type === 'player'
           ? getPlayerVisualOrigin(fairy, camera, dir, _spawnWorld)
           : origin;
-        const start = visualStart.clone();
-        const end = visualStart.clone().add(dir.clone().multiplyScalar(hitDistance));
-        this._createBeamVisual(start, end, power, scene, fairy.color);
+        _beamVisStart.copy(visualStart);
+        _beamVisEnd.copy(visualStart).addScaledVector(dir, hitDistance);
+        this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.color);
         
         newShots.push({
           owner: fairy,
           direction: dir.clone(),
-          position: start.clone(),
-          endPoint: end.clone(),
-          velocity: dir.clone().multiplyScalar(LASER_PROJECTILE_SPEED),
+          position: _beamVisStart.clone(),
+          endPoint: _beamVisEnd.clone(),
+          velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
           shooterId: fairy.id,
           power: power,
           color: fairy.color,
@@ -482,47 +521,30 @@ export class MomentumWeapon {
   }
 
   _createBeamVisual(from, to, power, scene, colorHex) {
-    const dir = new THREE.Vector3().subVectors(to, from);
-    const len = dir.length();
-    dir.normalize();
+    _beamVisDir.subVectors(to, from);
+    const len = _beamVisDir.length();
+    _beamVisDir.normalize();
     const slugLen = Math.min(1.8, Math.max(0.95, len * 0.22));
-    const slugPos = from.clone().addScaledVector(dir, Math.min(len * 0.28, 1.2));
+    _beamSlugPos.copy(from).addScaledVector(_beamVisDir, Math.min(len * 0.28, 1.2));
 
     const group = new THREE.Group();
-    group.position.copy(slugPos);
-    const up = new THREE.Vector3(0, 1, 0);
-    const quat = new THREE.Quaternion().setFromUnitVectors(up, dir);
-    group.setRotationFromQuaternion(quat);
+    group.position.copy(_beamSlugPos);
+    _beamQuat.setFromUnitVectors(_beamUp, _beamVisDir);
+    group.setRotationFromQuaternion(_beamQuat);
 
+    const cColor = colorHex || 0x88eeff;
+    const gColor = colorHex || 0x44ddff;
     const core = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.1 + power * 0.03, slugLen, 5, 10),
-      new THREE.MeshBasicMaterial({
-        color: colorHex || 0x88eeff,
-        transparent: true,
-        opacity: 1,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+      _getBeamGeo('c', 0.1 + power * 0.03, slugLen, 5, 10),
+      _getBeamMat('c', cColor, 1),
     );
     const glow = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.22 + power * 0.04, slugLen * 1.05, 5, 10),
-      new THREE.MeshBasicMaterial({
-        color: colorHex || 0x44ddff,
-        transparent: true,
-        opacity: 0.5,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+      _getBeamGeo('g', 0.22 + power * 0.04, slugLen * 1.05, 5, 10),
+      _getBeamMat('g', gColor, 0.5),
     );
     const trail = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.06 + power * 0.02, slugLen * 1.4, 4, 8),
-      new THREE.MeshBasicMaterial({
-        color: colorHex || 0x88eeff,
-        transparent: true,
-        opacity: 0.16,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
+      _getBeamGeo('t', 0.06 + power * 0.02, slugLen * 1.4, 4, 8),
+      _getBeamMat('t', cColor, 0.16),
     );
     trail.position.z += slugLen * 0.18;
     group.add(glow);
