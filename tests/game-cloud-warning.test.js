@@ -130,6 +130,28 @@ describe('Game cloud warning', () => {
     expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledWith(7);
   });
 
+  it('counts a bot cloud capture only once when duplicate events report the same id', () => {
+    const game = Object.create(Game.prototype);
+    game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
+    game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn() };
+    game.player = {
+      isDead: false,
+      position: new THREE.Vector3(0, 0, 0),
+    };
+    game.bots = [{ id: 7, teamId: 1, position: new THREE.Vector3(3, 4, 0) }];
+    game.teamCloudCaptures = { 0: 0, 1: 0 };
+    game._getCurrentTeamSize = () => 4;
+    game.scoring = { onBotCapturedByCloud: vi.fn() };
+    game._updateTeamObjectivesUI = vi.fn();
+
+    game._registerCloudCapture(7);
+    game._registerCloudCapture(7);
+
+    expect(game.teamCloudCaptures[1]).toBe(1);
+    expect(game.scoring.onBotCapturedByCloud).toHaveBeenCalledTimes(1);
+    expect(game.hud.showCaptureAlert).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the teammate color and wording when the cloud catches an ally bot', () => {
     const game = Object.create(Game.prototype);
     game.audio = { playAtDistance: vi.fn(), play: vi.fn() };
@@ -200,7 +222,7 @@ describe('Game cloud warning', () => {
     game._handleFullTeamCapture(1);
 
     expect(game._roundClearCounts[2]).toBe(1);
-    expect(game.hud.playCoinAward).toHaveBeenCalledWith(0, 10, false, expect.arrayContaining([0, 0, 1]));
+    expect(game.hud.playCoinAward).toHaveBeenCalledWith(2, 10, false, expect.arrayContaining([0, 0, 1]));
   });
 
   it('uses scripted round copy for round progression overlays', () => {

@@ -492,19 +492,27 @@ export class HUD {
     const currentIndex = Math.min(Math.max(0, completed), Math.max(0, total - 1));
     let totalAttempts = 0;
     for (let index = 0; index < this._progressSlots.length; index++) {
-      const active = index < completed && index < total;
       let count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
+      const active = (index < completed && index < total) || count > 0;
       const current = index === currentIndex && index < total;
       totalAttempts += count;
-      const visible = active || current;
-      this._progressSlots[index].style.opacity = visible ? '1' : '0.55';
-      this._progressSlots[index].style.transform = visible ? 'scale(1)' : 'scale(0.92)';
-      this._progressSlots[index].style.borderColor = visible ? 'rgba(255,233,136,0.96)' : 'rgba(255,223,132,0.3)';
-      this._progressSlots[index].style.background = visible
+      // active = completed round (golden filled); current = next round to play (bright border, empty)
+      this._progressSlots[index].style.opacity = (active || current) ? '1' : '0.55';
+      this._progressSlots[index].style.transform = (active || current) ? 'scale(1)' : 'scale(0.92)';
+      this._progressSlots[index].style.borderColor = active
+        ? 'rgba(255,233,136,0.96)'
+        : current
+          ? 'rgba(255,233,136,0.72)'
+          : 'rgba(255,223,132,0.3)';
+      this._progressSlots[index].style.background = active
         ? 'radial-gradient(circle at 32% 30%, #fff4b0, #ffd54a 42%, #b4780f 78%, #5b3605 100%)'
-        : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
-      this._progressSlots[index].style.boxShadow = visible
+        : current
+          ? 'radial-gradient(circle at 32% 30%, rgba(255,250,200,0.20) 0%, rgba(255,196,48,0.22) 36%, rgba(80,55,10,0.58) 68%, rgba(28,20,6,0.9) 100%)'
+          : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
+      this._progressSlots[index].style.boxShadow = active
         ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
+        : current
+          ? '0 0 14px rgba(255,214,84,0.32), inset 0 0 8px rgba(255,196,48,0.12), inset 0 0 0 1px rgba(255,255,255,0.14)'
           : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
       const badge = this._progressCounts?.[index] ?? null;
       if (badge) {
@@ -721,7 +729,8 @@ export class HUD {
       const start = projected[index];
       const end = projected[index + 1];
       const t = segments <= 1 ? 0 : index / (segments - 1);
-      const taper = 2 - t;
+      const taper = Math.max(0.18, 0.7 + t * 2.0);
+      const segOpacity = opacity * Math.max(0.03, t * 0.90 + 0.08);
       const color = t < 0.45
         ? this._mixColor(startColor, midColor, t / 0.45, 1)
         : this._mixColor(midColor, endColor, (t - 0.45) / 0.55, 1);
@@ -733,7 +742,7 @@ export class HUD {
         color,
         strokeWidth * taper * burst * 1.5,
         'none', /* Убрали все фильтры для радикальной оптимизации! */
-        opacity * 0.8
+        segOpacity
       );
     }
 
@@ -963,6 +972,8 @@ export class HUD {
     coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">WIN</div>';
     document.body.appendChild(coin);
 
+    this._spawnRoundConfetti();
+
     requestAnimationFrame(() => {
       coin.style.transform = 'scale(1.04)';
     });
@@ -990,6 +1001,35 @@ export class HUD {
         this._spawnMasteryConfetti();
       }
     }, 1740);
+  }
+
+  /** Spawn a smaller confetti burst for each individual round win. */
+  _spawnRoundConfetti() {
+    for (let index = 0; index < 22; index++) {
+      const piece = document.createElement('div');
+      const hue = [45, 32, 340, 190, 60][index % 5];
+      const startX = 30 + Math.random() * 40; // concentrate around center
+      piece.style.cssText = [
+        'position:fixed',
+        `left:${startX}%`,
+        'top:-14px',
+        `width:${6 + Math.random() * 7}px`,
+        `height:${8 + Math.random() * 10}px`,
+        `background:hsl(${hue} 96% 62%)`,
+        'border-radius:3px',
+        'z-index:10021',
+        'pointer-events:none',
+        `transform:rotate(${Math.random() * 140}deg)`,
+        'transition:transform 1400ms cubic-bezier(0.2, 0.8, 0.2, 1), top 1400ms linear, opacity 1200ms ease',
+      ].join(';');
+      document.body.appendChild(piece);
+      requestAnimationFrame(() => {
+        piece.style.top = `${40 + Math.random() * 40}%`;
+        piece.style.opacity = '0';
+        piece.style.transform = `translateX(${(Math.random() - 0.5) * 120}px) rotate(${360 + Math.random() * 360}deg)`;
+      });
+      setTimeout(() => piece.remove(), 1500);
+    }
   }
 
   /** Spawn celebratory confetti when mastery is reached (the text is now in the round overlay). */

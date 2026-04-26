@@ -241,10 +241,10 @@ describe('CloudMonster targeting', () => {
     cloud.position.set(0, 10, 0);
     const target = new THREE.Vector3(2.3, 10, 0);
 
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 0.8, cloudAggression: 0.1, cloudSpeed: 0.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 0.8, cloudAggression: 0.1, cloudSpeedPercent: 3 });
     const catchesWithSmallDiameter = cloud._touchesDanger(target, 0.42, 1);
 
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 6.4, cloudAggression: 0.1, cloudSpeed: 0.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 6.4, cloudAggression: 0.1, cloudSpeedPercent: 3 });
     const catchesWithLargeDiameter = cloud._touchesDanger(target, 0.42, 1);
 
     expect(catchesWithSmallDiameter).toBe(false);
@@ -256,7 +256,7 @@ describe('CloudMonster targeting', () => {
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.position.set(2.15, 10, 0);
@@ -276,7 +276,7 @@ describe('CloudMonster targeting', () => {
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.position.set(1.35, 11.95, 0);
@@ -289,7 +289,7 @@ describe('CloudMonster targeting', () => {
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.position.set(2.9, 10.05, 0);
@@ -309,7 +309,7 @@ describe('CloudMonster targeting', () => {
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
     cloud._previousPosition.copy(cloud.position);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.previousPosition = new THREE.Vector3(-3, 10, 0);
@@ -325,7 +325,7 @@ describe('CloudMonster targeting', () => {
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
     cloud._previousPosition.copy(cloud.position);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.position.set(-2.6, 10, 0);
@@ -357,7 +357,7 @@ describe('CloudMonster targeting', () => {
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
     cloud._previousPosition.copy(cloud.position);
-    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeed: 2.2 });
+    cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
     fairy.position.set(-2.55, 10, 0);

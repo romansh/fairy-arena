@@ -475,8 +475,8 @@ export class Greenhouse {
     let collisionTop = crownY + crownHeight * 1.1;
     const collisionNodes = [
       { offsetX: 0, offsetZ: 0, radius: trunkRadius * 0.85, top: trunkHeight * 0.56 },
-      { offsetX: 0, offsetZ: 0, radius: Math.max(trunkRadius * 1.12, crownRadius * 0.58), top: trunkHeight + crownHeight * 0.34, bottom: trunkHeight * 0.68 },
-      { offsetX: 0, offsetZ: 0, radius: crownRadius * 0.92, top: collisionTop, bottom: trunkHeight + crownHeight * 0.06 },
+      { offsetX: 0, offsetZ: 0, radius: Math.max(trunkRadius * 1.12, crownRadius * 0.58), top: trunkHeight + crownHeight * 0.34, bottom: trunkHeight * 0.68, wingAvoidance: 1.1 },
+      { offsetX: 0, offsetZ: 0, radius: crownRadius * 0.92, top: collisionTop, bottom: trunkHeight + crownHeight * 0.06, wingAvoidance: 1.2 },
     ];
 
     const heightScale = THREE.MathUtils.clamp(targetHeight / Math.max(0.001, collisionTop), 0.42, 3.8);

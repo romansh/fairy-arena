@@ -4,9 +4,9 @@ const SAVE_URL = '/__runtime-tuning';
 export const FIXED_TEAM_COUNT = 2;
 
 export const DEFAULT_RUNTIME_TUNING = Object.freeze({
-  cloudAggression: 0.68,
+  cloudAggression: 0.75,
   cloudCaptureDiameter: 3.2,
-  cloudSpeed: 2.2,
+  cloudSpeedPercent: 50,
   fanLift: 1.45,
   playerFlightSpeed: 1.0,
   botFlightSpeed: 1.0,
@@ -45,12 +45,12 @@ export function normalizeRuntimeTuning(value = {}) {
   return {
     cloudAggression: clampValue(value.cloudAggression, 0.2, 0.95, DEFAULT_RUNTIME_TUNING.cloudAggression),
     cloudCaptureDiameter: clampValue(value.cloudCaptureDiameter, 0.8, 4.4, DEFAULT_RUNTIME_TUNING.cloudCaptureDiameter),
-    cloudSpeed: clampValue(value.cloudSpeed, 0.6, 3.2, DEFAULT_RUNTIME_TUNING.cloudSpeed),
+    cloudSpeedPercent: clampValue(value.cloudSpeedPercent, 10, 100, DEFAULT_RUNTIME_TUNING.cloudSpeedPercent),
     fanLift: clampValue(value.fanLift, 0.4, 8.0, DEFAULT_RUNTIME_TUNING.fanLift),
     playerFlightSpeed: clampValue(value.playerFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.playerFlightSpeed),
     botFlightSpeed: clampValue(value.botFlightSpeed, 0.6, 2.2, DEFAULT_RUNTIME_TUNING.botFlightSpeed),
     pointBlankPushRadii: clampValue(value.pointBlankPushRadii, 0, 50, DEFAULT_RUNTIME_TUNING.pointBlankPushRadii),
-    shotPower: clampValue(value.shotPower, 1, 20, DEFAULT_RUNTIME_TUNING.shotPower),
+    shotPower: clampValue(value.shotPower, 1, 40, DEFAULT_RUNTIME_TUNING.shotPower),
     freezeDuration: clampValue(value.freezeDuration, 0.2, 3.0, DEFAULT_RUNTIME_TUNING.freezeDuration),
     crystalSpeedMul: clampValue(value.crystalSpeedMul, 1.0, 3.0, DEFAULT_RUNTIME_TUNING.crystalSpeedMul),
     crystalDuration: clampValue(value.crystalDuration, 1.0, 15.0, DEFAULT_RUNTIME_TUNING.crystalDuration),

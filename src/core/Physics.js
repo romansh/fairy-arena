@@ -222,9 +222,22 @@ export class Physics {
             const overlap = obstacleHit.minDist - dist;
             const nx = obstacleHit.dx / dist;
             const nz = obstacleHit.dz / dist;
-            e.position.x += nx * (overlap + 0.02);
-            e.position.z += nz * (overlap + 0.02);
-            this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
+            if (obstacleHit.shellOnlyContact) {
+              // Wing shell touch: nudge sideways around round crowns instead of letting wings clip in.
+              e.position.x += nx * (overlap + 0.03);
+              e.position.z += nz * (overlap + 0.03);
+              this._slideAlongHorizontalObstacle(e, nx, nz, 1.01, 0.04, 0.02);
+              const tangentX = -nz;
+              const tangentZ = nx;
+              const sideBias = e.velocity.x * tangentX + e.velocity.z * tangentZ;
+              const tangentSign = sideBias >= 0 ? 1 : -1;
+              e.velocity.x += nx * (0.45 + overlap * 0.45) + tangentX * (0.3 + overlap * 0.35) * tangentSign;
+              e.velocity.z += nz * (0.45 + overlap * 0.45) + tangentZ * (0.3 + overlap * 0.35) * tangentSign;
+            } else {
+              e.position.x += nx * (overlap + 0.02);
+              e.position.z += nz * (overlap + 0.02);
+              this._slideAlongHorizontalObstacle(e, nx, nz, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
+            }
           } else {
             e.position.x += obstacleHit.minDist;
             this._slideAlongHorizontalObstacle(e, 1, 0, e.knockbackTimer > 0 ? 1.02 : 0.995, e.knockbackTimer > 0 ? 0.92 : 0.02, e.knockbackTimer > 0 ? 0.3 : 0.06);
@@ -672,23 +685,31 @@ export class Physics {
     if (!obstacle?.position || !obstacle?.userData) return null;
 
     const peakY = Math.max(entity.position.y, entity.previousPosition?.y ?? entity.position.y);
+    const bodyCollisionRadius = horizontalRadius;
+    const wingCollisionRadius = Math.max(horizontalRadius, (entity.radius ?? horizontalRadius) * 2.35);
+    const isGlassTree = obstacle.userData?.groundDecor === 'glass-tree';
     let bestHit = null;
     const rotationY = obstacle.rotation?.y ?? 0;
     const cosY = Math.cos(rotationY);
     const sinY = Math.sin(rotationY);
     const obstacleBaseY = obstacle.position.y ?? 0;
 
-    const considerHit = (centerX, centerZ, radius, top, bottom = null) => {
+    const considerHit = (centerX, centerZ, radius, top, bottom = null, wingAvoidance = 1) => {
       if (!Number.isFinite(radius) || radius <= 0) return;
       if (peakY > top + entity.radius * 0.35) return;
-      const minDist = horizontalRadius + radius;
+      const bodyMinDist = bodyCollisionRadius + radius;
+      const wingMinDist = Math.max(bodyMinDist, wingCollisionRadius * wingAvoidance + radius);
       const dx = entity.position.x - centerX;
       const dz = entity.position.z - centerZ;
       const distSq = dx * dx + dz * dz;
       const sweepHit = this._getHorizontalSweepHit(entity.previousPosition, entity.position, centerX, centerZ);
-      const hitsNow = distSq < minDist * minDist;
-      const hitsSweep = !!(sweepHit && sweepHit.distSq < minDist * minDist);
+      const useWingShell = isGlassTree && bottom != null;
+      const detectMinDist = useWingShell ? wingMinDist : bodyMinDist;
+      const hitsNow = distSq < detectMinDist * detectMinDist;
+      const hitsSweep = !!(sweepHit && sweepHit.distSq < detectMinDist * detectMinDist);
       if (!hitsNow && !hitsSweep) return;
+      const shellOnlyContact = useWingShell && distSq >= bodyMinDist * bodyMinDist;
+      const actualMinDist = shellOnlyContact ? wingMinDist : bodyMinDist;
 
       // Bottom surface hit: entity is below the crown bottom and moving upward
       const isBottomHit = bottom != null
@@ -697,8 +718,8 @@ export class Physics {
         && (entity.velocity?.y ?? 0) > 0.1;
 
       const candidate = hitsNow
-        ? { dx, dz, distSq, minDist, isBottomHit }
-        : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist, isBottomHit: false };
+        ? { dx, dz, distSq, minDist: actualMinDist, isBottomHit, shellOnlyContact }
+        : { dx: sweepHit.dx, dz: sweepHit.dz, distSq: sweepHit.distSq, minDist: actualMinDist, isBottomHit: false, shellOnlyContact };
       if (!bestHit || candidate.distSq < bestHit.distSq) {
         bestHit = candidate;
       }
@@ -713,7 +734,14 @@ export class Physics {
       const offsetZ = node.offsetZ ?? 0;
       const nodeX = obstacle.position.x + offsetX * cosY - offsetZ * sinY;
       const nodeZ = obstacle.position.z + offsetX * sinY + offsetZ * cosY;
-      considerHit(nodeX, nodeZ, node.radius ?? baseRadius, obstacleBaseY + (node.top ?? (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity)), node.bottom ?? null);
+      considerHit(
+        nodeX,
+        nodeZ,
+        node.radius ?? baseRadius,
+        obstacleBaseY + (node.top ?? (obstacle.userData.collisionTop ?? obstacle.userData.top ?? Infinity)),
+        node.bottom ?? null,
+        Number.isFinite(node.wingAvoidance) ? Math.max(1, node.wingAvoidance) : 1,
+      );
     }
 
     return bestHit;

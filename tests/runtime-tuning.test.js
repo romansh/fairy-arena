@@ -5,7 +5,7 @@ describe('RuntimeTuning normalization', () => {
   it('returns defaults for empty input', () => {
     const result = normalizeRuntimeTuning({});
     expect(result.cloudAggression).toBe(DEFAULT_RUNTIME_TUNING.cloudAggression);
-    expect(result.cloudSpeed).toBe(DEFAULT_RUNTIME_TUNING.cloudSpeed);
+    expect(result.cloudSpeedPercent).toBe(DEFAULT_RUNTIME_TUNING.cloudSpeedPercent);
     expect(result.playerFlightSpeed).toBe(DEFAULT_RUNTIME_TUNING.playerFlightSpeed);
     expect(result.botFlightSpeed).toBe(DEFAULT_RUNTIME_TUNING.botFlightSpeed);
     expect(result.pointBlankPushRadii).toBe(DEFAULT_RUNTIME_TUNING.pointBlankPushRadii);
@@ -26,7 +26,7 @@ describe('RuntimeTuning normalization', () => {
     const result = normalizeRuntimeTuning({
       cloudAggression: -5,
       cloudCaptureDiameter: -5,
-      cloudSpeed: -5,
+      cloudSpeedPercent: -5,
       cloudAggressionMax: 99,
       fanLift: 99,
       playerFlightSpeed: 99,
@@ -40,12 +40,12 @@ describe('RuntimeTuning normalization', () => {
     });
     expect(result.cloudAggression).toBe(0.2); // min
     expect(result.cloudCaptureDiameter).toBe(0.8); // min
-    expect(result.cloudSpeed).toBe(0.6); // min
+    expect(result.cloudSpeedPercent).toBe(10); // min
     expect(result.fanLift).toBe(8.0); // max
     expect(result.playerFlightSpeed).toBe(2.2); // max
     expect(result.botFlightSpeed).toBe(0.6); // min
     expect(result.pointBlankPushRadii).toBe(50); // max
-    expect(result.shotPower).toBe(20); // max
+    expect(result.shotPower).toBe(40); // max
     expect(result.freezeDuration).toBe(3.0); // max
     expect(result.teamCount).toBe(2); // fixed
     expect(result.initialTeamSize).toBe(10); // max

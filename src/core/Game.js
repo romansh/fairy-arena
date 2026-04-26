@@ -10,6 +10,7 @@ import { CombatSystem } from '../systems/CombatSystem.js';
 import { MomentumWeapon } from '../systems/MomentumWeapon.js';
 import { CloudMonster } from '../entities/CloudMonster.js';
 import { ParticleSystem } from '../systems/ParticleSystem.js';
+import { TracerSystem } from '../systems/TracerSystem.js';
 import { JuiceSystem } from '../systems/JuiceSystem.js';
 import { emitRocketFlightEffects, emitLauncherBackblast } from '../systems/RocketEffects.js';
 import { applyBalancedFlight } from '../systems/FlightModel.js';
@@ -56,6 +57,10 @@ const _impactReverseDir = new THREE.Vector3();
 const _celebrationCenter = new THREE.Vector3();
 const _segmentToPoint = new THREE.Vector3();
 const _objectiveGlowPos = new THREE.Vector3();
+const _muzzleSide = new THREE.Vector3();
+const _muzzleAuxPosA = new THREE.Vector3();
+const _muzzleAuxPosB = new THREE.Vector3();
+const _tracerPos = new THREE.Vector3();
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -68,6 +73,7 @@ const KNOCKBACK_TRAIL_MAX_POINTS = 52;
 const KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS = 10;
 const KNOCKBACK_TRAIL_MIN_LENGTH_METERS = 3;
 const KNOCKBACK_TRAIL_MAX_LENGTH_METERS = 30;
+const SHOOT_AUDIO_STYLE_STORAGE_KEY = 'fairy-arena-shoot-audio-style';
 
 const ROUND_ADVANCE_COPY = {
   2: { line1: '+1 Fairy per team', line2: 'Speed increased', line3: '' },
@@ -86,7 +92,7 @@ function _pick(arr) {
 }
 
 function getShotPowerMultiplier(setting = 5) {
-  const normalized = THREE.MathUtils.clamp((setting - 1) / 19, 0, 1);
+  const normalized = THREE.MathUtils.clamp((setting - 1) / 39, 0, 1);
   return THREE.MathUtils.lerp(0.5, 20, normalized);
 }
 
@@ -144,6 +150,7 @@ export class Game {
     this.cloud = new CloudMonster(this.renderer.scene);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
+    this.tracers = new TracerSystem(this.renderer.scene);
     this.juice = new JuiceSystem(this.renderer);
     this.wowDetector = new WowDetector();
     this.replayCamera = new ReplayCamera(this.renderer);
@@ -218,7 +225,12 @@ export class Game {
     this._frameTimeEmaMs = 16.7;
     this._fxBudgetScale = 1;
     this.teamCloudCaptures = { 0: 0, 1: 0 };
+    this._countedCloudCaptureBotIds = new Set();
     this._lookSensitivity = 0.0032;
+    this._lookSmoothingFactor = 0.22; // 0.18-0.28 for responsive yet smooth control
+    this._targetFacingYaw = 0;
+    this._targetLookPitch = 0;
+    this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
@@ -289,6 +301,11 @@ export class Game {
     // Esc → pause menu (item 24)
     this._onKeyDown = (e) => {
       if (e.repeat) return;
+      if (e.code === 'F8') {
+        e.preventDefault();
+        this._toggleShootAudioStyle();
+        return;
+      }
       if (e.key === 'Escape' || e.code === 'Space' || e.code === 'Tab') {
         e.preventDefault();
         this._openPauseMenu({ toggle: true });
@@ -403,6 +420,58 @@ export class Game {
     else this.hud.hidePointerLockHint?.();
   }
 
+  _loadShootAudioStyle() {
+    const storage = globalThis?.localStorage;
+    if (!storage?.getItem) return 'classic';
+    try {
+      const value = storage.getItem(SHOOT_AUDIO_STYLE_STORAGE_KEY);
+      return value === 'flak' ? 'flak' : 'classic';
+    } catch {
+      return 'classic';
+    }
+  }
+
+  _persistShootAudioStyle(style) {
+    const storage = globalThis?.localStorage;
+    if (!storage?.setItem) return;
+    try {
+      storage.setItem(SHOOT_AUDIO_STYLE_STORAGE_KEY, style);
+    } catch {
+      // Ignore storage failures (private mode/quota).
+    }
+  }
+
+  _toggleShootAudioStyle() {
+    this._shootAudioStyle = this._shootAudioStyle === 'classic' ? 'flak' : 'classic';
+    this._persistShootAudioStyle(this._shootAudioStyle);
+    const label = this._shootAudioStyle === 'classic' ? 'Classic' : 'Flak Burst';
+    this.hud?.showCaptureAlert?.(`Shoot SFX: ${label}`, '#bde9ff', 'commentary');
+  }
+
+  _playShootSound(owner, distanceToPlayer = 0) {
+    const style = this._shootAudioStyle === 'flak' ? 'flak' : 'classic';
+    if (owner === this.player) {
+      this.audio.playShootStyle?.(style, 0.78);
+      return;
+    }
+    if (!this.player) return;
+    const attenuation = Math.max(0, 1 - distanceToPlayer / 55);
+    const scaledVolume = 0.26 * attenuation * attenuation;
+    if (scaledVolume <= 0.01) return;
+    // Stagger simultaneous bot shots so they don't merge into noise.
+    const now = performance.now();
+    this._lastBotShootSoundMs = this._lastBotShootSoundMs ?? 0;
+    const elapsed = now - this._lastBotShootSoundMs;
+    const minSpacing = 38;
+    const delay = elapsed < minSpacing ? minSpacing - elapsed : 0;
+    this._lastBotShootSoundMs = now + delay;
+    if (delay > 0) {
+      setTimeout(() => { this.audio.playShootStyle?.(style, scaledVolume / 0.34); }, delay);
+    } else {
+      this.audio.playShootStyle?.(style, scaledVolume / 0.34);
+    }
+  }
+
   applyArenaConfig(nextConfig) {
     const previousRoundLimit = this._getRoundLimit();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
@@ -483,6 +552,8 @@ export class Game {
     this.player.velocity.copy(saved.velocity);
     this.player.facingYaw = saved.facingYaw;
     this.player.lookPitch = saved.lookPitch;
+    this._targetFacingYaw = saved.facingYaw;
+    this._targetLookPitch = saved.lookPitch;
     this.player.isDead = saved.isDead;
     this.player.gameState = saved.gameState;
     if (this.player.mesh) this.player.mesh.visible = saved.meshVisible;
@@ -624,6 +695,7 @@ export class Game {
     this._ensureRoundClearCountsLength();
     const safeIndex = clamp(roundIndex, 0, this._getRoundLimit() - 1);
     this._roundClearCounts[safeIndex] = Math.max(0, Math.round(this._roundClearCounts[safeIndex] ?? 0)) + 1;
+    return safeIndex;
   }
 
   _persistRoundProgress() {
@@ -713,6 +785,63 @@ export class Game {
       offset.z,
     );
     return target;
+  }
+
+  _spawnTreeFireworks() {
+    const trees = this.arena?._glassTrees ?? [];
+    if (!this.particles) return;
+
+    // Fallback: if no trees, emit from a ring around the arena centre.
+    const sources = trees.length > 0
+      ? trees.map((t) => ({
+          x: t.group.position.x,
+          // Emit from ABOVE the glass crown (treeHeight ≈ full height + group y=0.02)
+          y: (t.group.position.y ?? 0) + (t.group.userData?.glassTreeHeight ?? 5) + 2.0,
+          z: t.group.position.z,
+        }))
+      : [0, 1, 2, 3, 4].map((i) => ({
+          x: Math.cos((i / 5) * Math.PI * 2) * 8,
+          y: 6,
+          z: Math.sin((i / 5) * Math.PI * 2) * 8,
+        }));
+
+    const burstColors = [0xffd766, 0x00ffee, 0xff88ff, 0xaaff88, 0xff9944, 0xffffa0, 0xff66aa];
+    for (let si = 0; si < sources.length; si++) {
+      const src = sources[si];
+      const treeDelay = si * 80;
+      for (let burst = 0; burst < 3; burst++) {
+        const delay = treeDelay + burst * 340;
+        const burstColor = burstColors[(si + burst) % burstColors.length];
+        // Each successive burst shoots higher above the previous one
+        const burstX = src.x;
+        const burstY = src.y + burst * 3.2;
+        const burstZ = src.z;
+        setTimeout(() => {
+          if (!this._running) return;
+          const pos = new THREE.Vector3(burstX, burstY, burstZ);
+          // Fast upward sparks
+          this.particles.emit('deathShard', pos, {
+            count: 22,
+            color: burstColor,
+            scale: 1.2,
+            upward: 12 + burst * 3,
+            speed: 7 + burst * 2,
+            gravity: -10,
+            spread: 0.5,
+            life: 1.1,
+          });
+          // Large bright flash at launch point
+          this.particles.emit('killFlash', pos, {
+            count: 12,
+            color: burstColor,
+            scale: 1.1,
+            upward: 4,
+            gravity: -4,
+            life: 0.55,
+          });
+        }, delay);
+      }
+    }
   }
 
   _startFinalVictoryCelebration(durationMs = 4200) {
@@ -882,7 +1011,7 @@ export class Game {
 
     const volume = THREE.MathUtils.clamp(1 / (distance + 1), 0.1, 0.7) * (0.28 + aggression * 0.34);
     this.audio.play?.('cloudBreath', volume);
-    this._cloudBreathCooldown = 1000;
+    this._cloudBreathCooldown = 1440;
   }
 
   _resolveMusicState() {
@@ -1214,6 +1343,7 @@ export class Game {
 
   _resetCloudCatchSummary() {
     this.teamCloudCaptures = { 0: 0, 1: 0 };
+    this._countedCloudCaptureBotIds = new Set();
     this._roundCommentary = { shown: new Set() };
     this._updateTeamObjectivesUI();
   }
@@ -1446,15 +1576,16 @@ export class Game {
       ? this._roundClearCounts
       : Array.from({ length: roundLimit }, () => 0);
     const firstEmptySlotBeforeWin = clearCountsBeforeWin.findIndex((count) => Math.max(0, Math.round(count ?? 0)) === 0);
-    this._recordRoundClear(this._getRoundIndex());
+    const awardedRoundIndex = this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
     if (teamId === 1) {
       const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
       const reachedMastery = completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
+      this._spawnTreeFireworks();
       const fallbackSlot = Math.max(0, completedAfterWin - 1);
-      const awardSlot = firstEmptySlotBeforeWin >= 0 ? firstEmptySlotBeforeWin : fallbackSlot;
+      const awardSlot = Number.isFinite(awardedRoundIndex) ? awardedRoundIndex : (firstEmptySlotBeforeWin >= 0 ? firstEmptySlotBeforeWin : fallbackSlot);
       this.hud?.playCoinAward?.(awardSlot, roundLimit, reachedMastery, this._roundClearCounts);
       if (reachedMastery) {
         this._startFinalVictoryCelebration(FINAL_CYCLE_DELAY_MS);
@@ -1530,6 +1661,12 @@ export class Game {
   _registerCloudCapture(botId) {
     const bot = this.bots.find((entity) => entity.id === botId);
     if (!bot) return;
+
+    // The same capture can be reported via forced hit-capture and cloud.update
+    // in one frame. Count each bot once until respawn or round reset.
+    this._countedCloudCaptureBotIds ??= new Set();
+    if (this._countedCloudCaptureBotIds.has(bot.id)) return;
+    this._countedCloudCaptureBotIds.add(bot.id);
 
     if (bot.teamId === 0 || bot.teamId === 1) {
       this._registerTeamCloudCapture(bot.teamId);
@@ -1844,13 +1981,15 @@ export class Game {
       : [];
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
+      if (shot.hitObstacle && !shot.hitEntity && !shot.hitCloud) {
+        this._onPlasmaImpact(shot);
+      }
       if (shot.owner === this.player) {
-        this.audio.play('shoot', 0.34);
-        this.audio.play('shootSupport', 0.18);
+        this._playShootSound(shot.owner);
       } else if (this.player) {
         const shooter = this.allFairies.find((entity) => entity.id === shot.shooterId);
         const distance = shooter ? shooter.position.distanceTo(this.player.position) : 0;
-        this.audio.playAtDistance('shoot', 0.26, distance, 55);
+        this._playShootSound(shot.owner, distance);
       }
     }
 
@@ -2004,6 +2143,7 @@ export class Game {
     // update particles
     t0 = performance.now();
     this.particles.update(dt);
+    this.tracers.update(dt);
     this.perf.section('particles', performance.now() - t0);
 
     // update juice
@@ -2058,8 +2198,16 @@ export class Game {
 
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
       const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
-      this.player.facingYaw -= lookDelta.x * touchSensitivity;
-      this.player.lookPitch = clamp(this.player.lookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
+      
+      // Update target angles from raw mouse delta
+      this._targetFacingYaw -= lookDelta.x * touchSensitivity;
+      this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
+      
+      // Apply smoothing to reduce inertia and jerky movement
+      // Use lerp-based easing for frame-time-independent smoothing
+      const smoothingAlpha = Math.min(1, this._lookSmoothingFactor * dt * 60); // normalize to 60fps
+      this.player.facingYaw += (this._targetFacingYaw - this.player.facingYaw) * smoothingAlpha;
+      this.player.lookPitch += (this._targetLookPitch - this.player.lookPitch) * smoothingAlpha;
     }
 
     this.player.getLookDirection(_playerLookDir);
@@ -2132,11 +2280,12 @@ export class Game {
     }
     if (shot.position && shot.direction) {
       const color = shot.owner?.color ?? 0x88eeff;
+      const baseScale = 0.85 + shot.power * 0.2;
       this.particles.emit('plasmaMuzzle', shot.position, {
         color,
         direction: shot.direction,
         count: 7,
-        scale: 0.85 + shot.power * 0.2,
+        scale: baseScale,
       });
       this.particles.emit('plasmaTrailBurst', shot.position, {
         color,
@@ -2144,31 +2293,110 @@ export class Game {
         count: 5,
         scale: 0.8 + shot.power * 0.2,
       });
+      // Tracer rounds — one per shooter per ~80 ms to keep the pool lean.
+      const _now = performance.now();
+      const _shooterId = shot.owner?.id ?? -1;
+      this._tracerLastEmit ??= {};
+      if (_now - (this._tracerLastEmit[_shooterId] ?? 0) >= 80) {
+        this._tracerLastEmit[_shooterId] = _now;
+        this.tracers?.add(shot.position, shot.direction, color);
+      }
+      if (this._shootAudioStyle === 'flak') {
+        _muzzleSide.copy(shot.direction).cross(new THREE.Vector3(0, 1, 0));
+        if (_muzzleSide.lengthSq() < 1e-6) {
+          _muzzleSide.copy(shot.direction).cross(new THREE.Vector3(1, 0, 0));
+        }
+        _muzzleSide.normalize();
+        _muzzleAuxPosA.copy(shot.position).addScaledVector(_muzzleSide, 0.16).addScaledVector(shot.direction, 0.12);
+        _muzzleAuxPosB.copy(shot.position).addScaledVector(_muzzleSide, -0.16).addScaledVector(shot.direction, 0.12);
+        this.particles.emit('plasmaMuzzle', _muzzleAuxPosA, {
+          color,
+          direction: shot.direction,
+          count: 4,
+          scale: baseScale * 0.62,
+        });
+        this.particles.emit('plasmaMuzzle', _muzzleAuxPosB, {
+          color,
+          direction: shot.direction,
+          count: 4,
+          scale: baseScale * 0.62,
+        });
+      }
     }
   }
 
   _onPlasmaImpact(shot) {
+    const hitObstacle = shot?.hitObstacle ?? null;
+    const hitGlass = (hitObstacle?.name === 'shell-glass-column-collider')
+      || hitObstacle?.userData?.isGlass === true;
+    const impactDir = _impactReverseDir.copy(shot.direction).negate();
+    const wallImpactColor = hitGlass ? 0xff748f : 0xff5a48;
+
     this.particles.emit('laserImpact', shot.endPoint, {
-      count: shot.hitEntity || shot.hitCloud ? 7 : 4,
-      scale: shot.hitEntity || shot.hitCloud ? 0.95 : 0.72,
-      color: shot.owner?.color ?? 0x88eeff,
-      direction: _impactReverseDir.copy(shot.direction).negate(),
+      count: shot.hitEntity || shot.hitCloud ? 3 : hitObstacle ? 5 : 3,
+      scale: shot.hitEntity || shot.hitCloud ? 0.72 : hitObstacle ? 0.84 : 0.72,
+      color: hitObstacle ? wallImpactColor : (shot.owner?.color ?? 0x88eeff),
+      direction: impactDir,
     });
 
     // Red hit marker on entity hits
     if (shot.hitEntity || shot.hitCloud) {
       this.particles.emit('laserHitMark', shot.endPoint, {
-        count: 6,
+        count: 4,
+        scale: 0.9,
+        color: 0xff7662,
+      });
+      this.particles.emit('bulletSpark', shot.endPoint, {
+        count: 8,
         scale: 1.05,
+        direction: impactDir,
+      });
+      this.particles.emit('bulletDust', shot.endPoint, {
+        count: 6,
+        scale: 1.0,
+      });
+      this._emitQueuedImpactTrace(shot.endPoint, {
+        burstCount: 3,
+        count: 3,
+        scale: 1.35,
+        color: 0xff8d7a,
+      });
+    } else if (hitObstacle) {
+      this.particles.emit('laserHitMark', shot.endPoint, {
+        count: hitGlass ? 8 : 7,
+        scale: hitGlass ? 1.25 : 1.18,
+        color: hitGlass ? 0xff869f : 0xff614d,
+      });
+      this.particles.emit('bulletSpark', shot.endPoint, {
+        count: hitGlass ? 11 : 8,
+        scale: hitGlass ? 1.3 : 1.12,
+        color: hitGlass ? 0xffa6bd : 0xff8d70,
+        direction: impactDir,
+      });
+      this.particles.emit(hitGlass ? 'glassPing' : 'bulletDust', shot.endPoint, {
+        count: hitGlass ? 12 : 10,
+        scale: hitGlass ? 1.22 : 1.15,
+        color: hitGlass ? 0xff91af : 0xff7560,
+      });
+      {
+        const _ringBase = hitGlass ? 0.18 : 0.09;
+        const _ringDist = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
+        this.audio.playAtDistance('glassRing', _ringBase, _ringDist, 62);
+      }
+      this._emitQueuedImpactTrace(shot.endPoint, {
+        burstCount: hitGlass ? 4 : 3,
+        count: hitGlass ? 4 : 3,
+        scale: hitGlass ? 1.45 : 1.38,
+        color: hitGlass ? 0xff7f9e : 0xff5e4b,
       });
     }
 
     const results = this.combat.processLaserHit(shot, this.allFairies, this.cloud);
     if (results.hitCloud || results.hits.length > 0) {
+      const d = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
       if (shot.owner === this.player) {
-        this.audio.play('hit', 0.48);
+        this.audio.playAtDistance('hit', 0.48, d, 55);
       } else {
-        const d = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
         this.audio.playAtDistance('hit', 0.48, d);
       }
       const playerInvolved = shot.owner === this.player || results.hits.some((hit) => hit.entity === this.player);
@@ -2206,6 +2434,37 @@ export class Game {
 
     for (const hit of results.hits) {
       this._forceCloudCaptureAfterHit(hit.entity);
+    }
+  }
+
+  _emitQueuedImpactTrace(point, options = {}) {
+    if (!point || !this.particles) return;
+    const basePoint = point.clone ? point.clone() : point;
+    const burstCount = Math.max(1, Math.round(options.burstCount ?? 3));
+    const count = Math.max(1, Math.round(options.count ?? 3));
+    const scale = Math.max(0.2, Number.isFinite(options.scale) ? options.scale : 1);
+    const color = options.color;
+    // Pre-compute radial offsets so each burst lands at a visibly distinct position.
+    // Burst 0 stays at impact center; burst i >= 1 is i * 0.11 units away at a spread angle.
+    const angleStep = (Math.PI * 2) / Math.max(1, burstCount - 1);
+    const angleBase = Math.random() * Math.PI * 2;
+    for (let i = 0; i < burstCount; i++) {
+      const radius = i * 0.11;
+      const angle = angleBase + i * angleStep;
+      const offsetX = Math.cos(angle) * radius;
+      const offsetZ = Math.sin(angle) * radius;
+      const delayMs = i * 28;
+      setTimeout(() => {
+        if (!this.particles) return;
+        const burstPoint = { x: basePoint.x + offsetX, y: basePoint.y + (Math.random() - 0.5) * 0.04, z: basePoint.z + offsetZ };
+        this.particles.emit('bulletHitTrace', burstPoint, {
+          count,
+          scale: Math.max(0.2, scale * (1 - i * 0.08)),
+          color,
+          spread: 0.06 + i * 0.015,
+          upward: 0.02 + i * 0.006,
+        });
+      }, delayMs);
     }
   }
 
@@ -2403,6 +2662,7 @@ export class Game {
     );
     entity.isObjective = false;
     entity.respawn(spawnPos);
+    this._countedCloudCaptureBotIds?.delete?.(entity.id);
     entity.setSpeedMultiplier?.(entity.type === 'bot'
       ? this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1)
       : this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
@@ -2498,6 +2758,7 @@ export class Game {
     }
     this._respawnTimers?.clear?.();
     this._capturedBotCount = 0;
+    this._tracerLastEmit = {};
     this._roundTimeRemainingSec = this._roundDurationSec;
     this._overtimeTriggered = false;
     this.cloud?.reset?.(this.bots);
@@ -2541,6 +2802,21 @@ export class Game {
         this.renderer.remove(bot.mesh);
         const idx = this.allFairies.indexOf(bot);
         if (idx >= 0) this.allFairies.splice(idx, 1);
+      }
+      // Re-seat surviving bots so their teamId reflects the new round's distribution.
+      // This must happen before queueing new bots so indices 0..existing-1 are correct.
+      for (let _i = 0; _i < this.bots.length; _i++) {
+        const _bot = this.bots[_i];
+        this._respawnTimers.delete(_bot.id);
+        _bot.teamId = this._getBotTeam(_i);
+        _bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+        const _sp = this.arena?.spawnSystem?.selectSpawn(
+          this.allFairies.filter((f) => f !== _bot),
+          [],
+          this.arena,
+        );
+        if (_sp) _bot.respawn(_sp);
+        if (_bot.reassignName) _bot.reassignName();
       }
       // Queue remaining bots for creation
       this._expectedBotCount = desiredCount;

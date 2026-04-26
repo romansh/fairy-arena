@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA_HEIGHT } from '../constants.js';
+import { ARENA_HEIGHT, FORWARD_SPEED } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
 import { createCloudMesh, recolorFairyMesh } from '../utils/ProceduralModels.js';
@@ -183,7 +183,9 @@ export class CloudMonster {
   setRuntimeTuning(tuning = {}) {
     const aggression = Number.isFinite(tuning.cloudAggression) ? tuning.cloudAggression : 0.68;
     const captureDiameter = Number.isFinite(tuning.cloudCaptureDiameter) ? tuning.cloudCaptureDiameter : 3.2;
-    const cloudSpeed = Number.isFinite(tuning.cloudSpeed) ? tuning.cloudSpeed : 2.2;
+    const cloudSpeedPercent = Number.isFinite(tuning.cloudSpeedPercent) ? tuning.cloudSpeedPercent : 50;
+    const playerFlightSpeed = Number.isFinite(tuning.playerFlightSpeed) ? tuning.playerFlightSpeed : 1.0;
+    const cloudSpeed = FORWARD_SPEED * playerFlightSpeed * cloudSpeedPercent / 100;
 
     this.baseSpeed = cloudSpeed + aggression * 2.1;
     this._aggressionMin = THREE.MathUtils.clamp(0.48 + aggression * 0.18, 0.48, 0.82);
@@ -273,7 +275,18 @@ export class CloudMonster {
     const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, entity.position).normalize());
     const speedShellBonus = THREE.MathUtils.clamp(speedTowardDanger * dt * 0.22, 0, 0.7);
     const pullShell = (nearest.isHead ? 1.38 : 0.88) + speedShellBonus;
-    if (nearest.gap <= 0 || nearest.gap > pullShell) return;
+    if (nearest.gap > pullShell) return;
+
+    if (nearest.gap <= 0) {
+      // Entity is inside capture zone — damp any escape velocity so high-speed
+      // knockback fairies don't tunnel through the cloud in a single frame.
+      if (_dangerPull.lengthSq() < 0.0001) return;
+      const escapeSpeed = -entity.velocity.dot(_dangerPull); // positive = moving away
+      if (escapeSpeed > 0.5) {
+        entity.velocity.addScaledVector(_dangerPull, escapeSpeed * Math.min(1, dt * 40));
+      }
+      return;
+    }
 
     if (_dangerPull.lengthSq() < 0.0001) return;
 
@@ -731,7 +744,7 @@ export class CloudMonster {
   _touchesDanger(position, radius, captureScale = 1, previousPosition = null, projectedPosition = null) {
     const previousTravel = previousPosition ? previousPosition.distanceTo(position) : 0;
     const projectedTravel = projectedPosition ? projectedPosition.distanceTo(position) : 0;
-    const speedPad = Math.min(0.36, Math.max(previousTravel, projectedTravel) * 0.09);
+    const speedPad = Math.min(1.4, Math.max(previousTravel, projectedTravel) * 0.55);
 
     const headRadius = this._headCaptureRadius * captureScale + radius + speedPad;
     const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);

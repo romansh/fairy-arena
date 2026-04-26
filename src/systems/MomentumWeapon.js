@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
 import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME } from '../constants.js';
-import { getArenaFloorY, getArenaMaxRadiusAtHeight } from '../core/Physics.js';
+import { getArenaFloorY, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds } from '../core/Physics.js';
 
 const _spawnPos = new THREE.Vector3();
 const _tmpTargets = [];
@@ -369,6 +369,9 @@ export class MomentumWeapon {
           direction: dir.clone(),
           position: _beamVisStart.clone(),
           endPoint: _beamVisEnd.clone(),
+          hitEntity: hit,
+          hitCloud,
+          hitObstacle: staticHit?.obstacle ?? null,
           velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
           shooterId: fairy.id,
           power: power,
@@ -764,6 +767,21 @@ export class MomentumWeapon {
       }
     }
 
+    const shellHitDistance = this._intersectArenaShellRay(origin, direction, arena, bestDistance);
+    if (shellHitDistance !== null && shellHitDistance < bestDistance) {
+      bestDistance = shellHitDistance;
+      bestHit = {
+        distance: shellHitDistance,
+        obstacle: {
+          name: 'arena-shell-wall',
+          userData: {
+            isArenaShell: true,
+            isGlass: arena?.getArenaConfig?.()?.wallTexture === 'glass-grid',
+          },
+        },
+      };
+    }
+
     return bestHit;
   }
 
@@ -784,7 +802,77 @@ export class MomentumWeapon {
       }
     }
 
+    const shellHitDistance = this._intersectArenaShellSegment(start, end, arena, bestDistance);
+    if (shellHitDistance !== null && shellHitDistance < bestDistance) {
+      bestDistance = shellHitDistance;
+      bestHit = {
+        distance: shellHitDistance,
+        obstacle: {
+          name: 'arena-shell-wall',
+          userData: {
+            isArenaShell: true,
+            isGlass: arena?.getArenaConfig?.()?.wallTexture === 'glass-grid',
+          },
+        },
+      };
+    }
+
     return bestHit;
+  }
+
+  _intersectArenaShellRay(origin, direction, arena, maxDist) {
+    const arenaConfig = arena?.getArenaConfig?.();
+    if (!arenaConfig || maxDist <= 0) return null;
+    if (!isArenaPointInsideBounds(origin.x, origin.y, origin.z, 0, arenaConfig)) return null;
+
+    const endX = origin.x + direction.x * maxDist;
+    const endY = origin.y + direction.y * maxDist;
+    const endZ = origin.z + direction.z * maxDist;
+    if (isArenaPointInsideBounds(endX, endY, endZ, 0, arenaConfig)) return null;
+
+    let lo = 0;
+    let hi = maxDist;
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) * 0.5;
+      const x = origin.x + direction.x * mid;
+      const y = origin.y + direction.y * mid;
+      const z = origin.z + direction.z * mid;
+      if (isArenaPointInsideBounds(x, y, z, 0, arenaConfig)) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return hi;
+  }
+
+  _intersectArenaShellSegment(start, end, arena, maxDist) {
+    const arenaConfig = arena?.getArenaConfig?.();
+    if (!arenaConfig || maxDist <= 0) return null;
+    if (!isArenaPointInsideBounds(start.x, start.y, start.z, 0, arenaConfig)) return null;
+    if (isArenaPointInsideBounds(end.x, end.y, end.z, 0, arenaConfig)) return null;
+
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const dz = end.z - start.z;
+    const segmentLength = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (segmentLength <= 0.0001) return null;
+
+    let lo = 0;
+    let hi = Math.min(maxDist, segmentLength);
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) * 0.5;
+      const t = mid / segmentLength;
+      const x = start.x + dx * t;
+      const y = start.y + dy * t;
+      const z = start.z + dz * t;
+      if (isArenaPointInsideBounds(x, y, z, 0, arenaConfig)) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return hi;
   }
 
   _getArenaDecorCollisionCandidates(obstacle, sampleY) {

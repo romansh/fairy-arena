@@ -224,8 +224,29 @@ const PARTICLE_PRESETS = {
     spread: 0.15, gravity: -1, drag: 0.94, upward: 1.5,
   },
   laserHitMark: {
-    count: 4, color: 0xff2200, speed: 1.5, life: 0.24, size: 0.16,
+    count: 5, color: 0xff6f5f, speed: 1.4, life: 0.34, size: 0.22,
     spread: 0.06, gravity: 0, drag: 0.92, upward: 0,
+  },
+  bulletSpark: {
+    count: 5, color: 0xfff4c8, speed: 4.2, life: 0.12, size: 0.07,
+    spread: 0.05, gravity: -0.4, drag: 0.9, upward: 0.12,
+  },
+  bulletDust: {
+    count: 6, color: 0xdde6ef, speed: 1.4, life: 0.26, size: 0.12,
+    spread: 0.1, gravity: 0.12, drag: 0.94, upward: 0.18,
+  },
+  glassPing: {
+    count: 7, color: 0xc7f6ff, speed: 2.3, life: 0.2, size: 0.09,
+    spread: 0.07, gravity: -0.2, drag: 0.91, upward: 0.14,
+  },
+  bulletHitTrace: {
+    count: 3, color: 0xff8f7d, speed: 0.1, life: 0.95, size: 0.34,
+    spread: 0.02, gravity: 0.02, drag: 0.988, upward: 0.015,
+  },
+  bulletTracer: {
+    // Fast directional particle — stretched by velocity into a visible line segment. Color overridden per shot.
+    count: 1, color: 0xffffff, speed: 44, life: 0.42, size: 0.32,
+    spread: 0.005, gravity: 0, drag: 0.996, upward: 0,
   },
   fanDust: {
     count: 2, color: 0xaaddff, speed: 0.8, life: 0.8, size: 0.06,

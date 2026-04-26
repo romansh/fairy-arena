@@ -123,6 +123,38 @@ describe('Fairy collisions', () => {
     expect(fairy.velocity.x).toBeGreaterThan(-2.8);
   });
 
+  it('pushes sideways on wing-only contact with a glass-tree crown shell', () => {
+    const physics = new Physics();
+    const fairy = new Fairy(0xffffff);
+    fairy.isDead = false;
+    fairy.previousPosition = new THREE.Vector3(2.35, 3.6, 0);
+    fairy.position.set(2.05, 3.6, 0);
+    fairy.velocity.set(-3.4, 0, 0.08);
+
+    const greenhouse = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() {
+        return [{
+          position: new THREE.Vector3(0, 0, 0),
+          rotation: { y: 0 },
+          userData: {
+            isObstacle: true,
+            groundDecor: 'glass-tree',
+            radius: 0.3,
+            collisionTop: 2.4,
+            collisionNodes: [{ offsetX: 0, offsetZ: 0, radius: 1.0, top: 5.2, bottom: 2.3, wingAvoidance: 1.2 }],
+          },
+        }];
+      },
+    };
+
+    physics.handleStaticCollisions([fairy], greenhouse);
+
+    expect(fairy.position.x).toBeGreaterThan(2.12);
+    expect(fairy.velocity.x).toBeGreaterThan(-3.0);
+  });
+
   it('blocks side entries through flower petals', () => {
     const physics = new Physics();
     const fairy = new Fairy(0xffffff);

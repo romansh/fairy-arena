@@ -25,7 +25,21 @@ describe('HUD round attempts', () => {
 
     expect(hud._progressCounts[0].style.display).toBe('flex');
     expect(hud._progressCounts[0].textContent).toBe('0');
+    // current (not yet won) slot should be dark/empty, NOT golden
+    expect(hud._progressSlots[0].style.background).not.toContain('#ffd54a');
+  });
+
+  it('keeps a cleared slot filled when clearCounts already has a win', () => {
+    const hud = Object.create(HUD.prototype);
+    hud._syncCloudCounterHeight = () => {};
+    hud._progressSlots = Array.from({ length: 4 }, () => ({ style: {} }));
+    hud._progressCounts = Array.from({ length: 4 }, () => ({ style: {}, textContent: '' }));
+    hud._totalAttemptsBadge = { textContent: '' };
+
+    HUD.prototype.updateRoundProgress.call(hud, 0, 4, [1, 0, 0, 0]);
+
     expect(hud._progressSlots[0].style.background).toContain('#ffd54a');
+    expect(hud._progressCounts[0].textContent).toBe('1');
   });
 
   it('moves highlight to the next round after a cleared round while keeping the cleared count', () => {
@@ -40,7 +54,8 @@ describe('HUD round attempts', () => {
     expect(hud._progressCounts[2].textContent).toBe('1');
     expect(hud._progressCounts[3].style.display).toBe('flex');
     expect(hud._progressCounts[3].textContent).toBe('0');
-    expect(hud._progressSlots[3].style.background).toContain('#ffd54a');
+    // current (not yet won) slot should be dark/empty, NOT golden
+    expect(hud._progressSlots[3].style.background).not.toContain('#ffd54a');
   });
 
   it('reports remaining uncaptured fairies in the top-center score badge', () => {

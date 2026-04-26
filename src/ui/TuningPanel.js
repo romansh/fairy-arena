@@ -40,7 +40,7 @@ export class TuningPanel {
       '</div>',
       this._controlMarkup('cloudAggression', 'Cloud Aggression', '0.20', '0.95', '0.01'),
       this._controlMarkup('cloudCaptureDiameter', 'Cloud Capture Diameter', '0.8', '4.4', '0.1'),
-      this._controlMarkup('cloudSpeed', 'Cloud Speed', '0.6', '3.2', '0.1'),
+      this._controlMarkup('cloudSpeedPercent', 'Cloud Speed (% of fairy)', '10', '100', '1'),
       this._controlMarkup('fanLift', 'Fan Lift Force', '0.4', '8.0', '0.1'),
       this._controlMarkup('shotPower', 'Shot Power', '1', '20', '1'),
       this._controlMarkup('playerFlightSpeed', 'Player Flight Speed', '0.6', '2.2', '0.05'),
@@ -58,7 +58,7 @@ export class TuningPanel {
     this._inputs = {
       cloudAggression: this._root.querySelector('[data-key="cloudAggression"]'),
       cloudCaptureDiameter: this._root.querySelector('[data-key="cloudCaptureDiameter"]'),
-      cloudSpeed: this._root.querySelector('[data-key="cloudSpeed"]'),
+      cloudSpeedPercent: this._root.querySelector('[data-key="cloudSpeedPercent"]'),
       fanLift: this._root.querySelector('[data-key="fanLift"]'),
       shotPower: this._root.querySelector('[data-key="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-key="playerFlightSpeed"]'),
@@ -70,7 +70,7 @@ export class TuningPanel {
     this._outputs = {
       cloudAggression: this._root.querySelector('[data-out="cloudAggression"]'),
       cloudCaptureDiameter: this._root.querySelector('[data-out="cloudCaptureDiameter"]'),
-      cloudSpeed: this._root.querySelector('[data-out="cloudSpeed"]'),
+      cloudSpeedPercent: this._root.querySelector('[data-out="cloudSpeedPercent"]'),
       fanLift: this._root.querySelector('[data-out="fanLift"]'),
       shotPower: this._root.querySelector('[data-out="shotPower"]'),
       playerFlightSpeed: this._root.querySelector('[data-out="playerFlightSpeed"]'),
@@ -111,7 +111,7 @@ export class TuningPanel {
   _formatValue(key, value) {
     if (key === 'shotPower') return `${Math.round(value)}`;
     if (key === 'cloudCaptureDiameter') return `${value.toFixed(1)} m`;
-    if (key === 'cloudSpeed') return `${value.toFixed(1)}`;
+    if (key === 'cloudSpeedPercent') return `${Math.round(value)}%`;
     if (key === 'playerFlightSpeed' || key === 'botFlightSpeed') return `x${value.toFixed(2)}`;
     if (key === 'pointBlankPushRadii') return `${Math.round(value)}r`;
     if (key === 'initialTeamSize') return `${Math.round(value)} per team / ${getBotCountForTeamSize(value)} bots total`;

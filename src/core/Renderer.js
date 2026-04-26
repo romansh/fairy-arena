@@ -105,16 +105,30 @@ export class Renderer {
     this._insetCamera = new THREE.PerspectiveCamera(62, 1, 0.1, 200);
     this._initialCameraPositioned = false;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+      depth: true,
+      preserveDrawingBuffer: false,
+      logarithmicDepthBuffer: false,
+    });
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     this._isMobileUserAgent = /Mobi|Android/i.test(globalThis.navigator?.userAgent ?? '');
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this._isMobileUserAgent ? 1.0 : 1.25));
+    
+    // Optimize for driver compatibility and reduce synchronous GPU stalls
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    // Keep a bright anime-style presentation while preserving stable performance.
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    
+    // Reduce CPU/GPU sync overhead on some drivers
+    if (this.renderer.getPixelRatio && this.renderer.getPixelRatio() > 1) {
+      // Keep a bright anime-style presentation while preserving stable performance.
+    }
 
     this._composer = new EffectComposer(this.renderer);
     this._composer.setSize(canvas.clientWidth, canvas.clientHeight);
@@ -293,27 +307,27 @@ export class Renderer {
   }
 
   _onResize() {
-    this._syncViewportFromCanvas();
+    this._scheduleResizeSync(2);
   }
 
   _onVisibilityChange() {
     if (!document.hidden) {
       // Delay to the next frames because some browsers update fullscreen/tab
       // geometry asynchronously after visibility returns.
-      this._scheduleResizeSync(2);
+      this._scheduleResizeSync(3);
     }
   }
 
   _onFocus() {
-    this._scheduleResizeSync(2);
+    this._scheduleResizeSync(3);
   }
 
   _onPageShow() {
-    this._scheduleResizeSync(2);
+    this._scheduleResizeSync(3);
   }
 
   _onFullscreenChange() {
-    this._scheduleResizeSync(3);
+    this._scheduleResizeSync(4);
   }
 
   _onContextLost(event) {

@@ -49,6 +49,8 @@ export class Audio {
     this._proceduralBuffers.charge = this._makeSineSweep(0.3, 220, 880);
     this._proceduralBuffers.shoot = this._makeShoot();
     this._proceduralBuffers.shootSupport = this._makeShootSupport();
+    this._proceduralBuffers.shootFlak = this._makeShootFlak();
+    this._proceduralBuffers.glassRing = this._makeGlassRing();
     this._proceduralBuffers.explosion = this._makeExplosion();
     this._proceduralBuffers.hit = this._makeImpact(0.1, 800);
     this._proceduralBuffers.damage = this._makeImpact(0.15, 300);
@@ -193,9 +195,34 @@ export class Audio {
    * @param {number} maxDist Distance at which sound is inaudible (default 50)
    */
   playAtDistance(id, baseVolume, distance, maxDist = 50) {
-    const attenuation = Math.max(0, 1 - distance / maxDist);
-    const vol = baseVolume * attenuation * attenuation; // quadratic falloff
+    // Smoothstep rolloff: louder than quadratic at close range, same midpoint,
+    // gradual tail rather than abrupt cut-off. Sounds more natural in an arena.
+    const t = Math.max(0, 1 - distance / maxDist);
+    const attenuation = t * t * (3 - 2 * t);
+    const vol = baseVolume * attenuation;
     if (vol > 0.01) this.play(id, vol);
+  }
+
+  playShootStyle(style = 'classic', volumeScale = 1) {
+    const vol = Math.max(0.05, Math.min(2.5, Number.isFinite(volumeScale) ? volumeScale : 1));
+    if (style === 'flak') {
+      const burstVolumes = [0.36, 0.31, 0.27, 0.23];
+      const delays = [0, 0.048, 0.102, 0.162];
+      for (let i = 0; i < burstVolumes.length; i++) {
+        const trigger = () => {
+          this.play('shootFlak', burstVolumes[i] * vol);
+          this.play('shootSupport', 0.06 * vol);
+        };
+        if (delays[i] <= 0 || typeof setTimeout !== 'function') {
+          trigger();
+        } else {
+          setTimeout(trigger, Math.round(delays[i] * 1000));
+        }
+      }
+      return;
+    }
+    this.play('shoot', 0.34 * vol);
+    this.play('shootSupport', 0.18 * vol);
   }
 
   playLoop(id, volume = 0.3) {
@@ -375,6 +402,49 @@ export class Audio {
         const body = Math.sin(2 * Math.PI * freq * i / sr) * 0.45;
         const sub = Math.sin(2 * Math.PI * freq * 0.5 * i / sr) * 0.22;
         d[i] = (body + sub) * env;
+      }
+    });
+  }
+
+  _makeShootFlak() {
+    return this._createBuffer(0.16, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const attack = t < 0.028 ? (t / 0.028) : 1;
+        const env = Math.exp(-t * 6.9);
+        const transient = (Math.random() * 2 - 1) * 0.22 * attack * Math.exp(-t * 16);
+        const sub = Math.sin(2 * Math.PI * (92 - t * 16) * i / sr) * 0.22 * Math.exp(-t * 5.8);
+        const lowThunk = Math.sin(2 * Math.PI * (118 - t * 28) * i / sr) * 0.44 * env;
+        const lowBody = Math.sin(2 * Math.PI * (176 - t * 42) * i / sr) * 0.32 * env;
+        const clangA = Math.sin(2 * Math.PI * (316 - t * 28) * i / sr) * 0.18 * Math.exp(-t * 5.9);
+        const clangB = Math.sin(2 * Math.PI * (476 - t * 52) * i / sr) * 0.15 * Math.exp(-t * 6.1);
+        const metalRingA = Math.sin(2 * Math.PI * (682 - t * 80) * i / sr) * 0.11 * Math.exp(-t * 7.8);
+        const metalRingB = Math.sin(2 * Math.PI * (1040 - t * 170) * i / sr) * 0.08 * Math.exp(-t * 8.8);
+        const clickA = Math.sin(2 * Math.PI * (2740 - t * 420) * i / sr) * 0.04 * Math.exp(-t * 19);
+        const clickB = Math.sin(2 * Math.PI * (3960 - t * 620) * i / sr) * 0.028 * Math.exp(-t * 22);
+        const tailNoise = (Math.random() * 2 - 1) * 0.04 * Math.exp(-t * 3.4);
+        const sample = transient + sub + lowThunk + lowBody + clangA + clangB + metalRingA + metalRingB + clickA + clickB + tailNoise;
+        d[i] = Math.max(-1, Math.min(1, sample));
+      }
+    });
+  }
+
+  _makeGlassRing() {
+    return this._createBuffer(0.22, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const attack = t < 0.004 ? (t / 0.004) : 1;
+        const transient = (Math.random() * 2 - 1) * 0.12 * attack * Math.exp(-t * 60);
+        // inharmonic metallic partials — classic glass/bell zing
+        const r1 = Math.sin(2 * Math.PI * 1740 * i / sr) * 0.22 * Math.exp(-t * 9.5);
+        const r2 = Math.sin(2 * Math.PI * 2630 * i / sr) * 0.18 * Math.exp(-t * 11.2);
+        const r3 = Math.sin(2 * Math.PI * 3810 * i / sr) * 0.12 * Math.exp(-t * 14.0);
+        const r4 = Math.sin(2 * Math.PI * 5290 * i / sr) * 0.07 * Math.exp(-t * 18.0);
+        const r5 = Math.sin(2 * Math.PI * 7140 * i / sr) * 0.04 * Math.exp(-t * 24.0);
+        // low body click
+        const body = Math.sin(2 * Math.PI * (480 - t * 60) * i / sr) * 0.14 * Math.exp(-t * 7.2);
+        const sample = transient + body + r1 + r2 + r3 + r4 + r5;
+        d[i] = Math.max(-1, Math.min(1, sample));
       }
     });
   }
