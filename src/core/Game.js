@@ -3267,7 +3267,7 @@ export class Game {
       ? `<div style="margin-top:12px;color:#d9e6ef;font-size:16px;max-width:760px;line-height:1.34;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">${subtitle}</div>`
       : '';
 
-    const clickHint = '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:28px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9)">CLICK TO CONTINUE</div>';
+    const clickHint = '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:28px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9);text-align:center;">CLICK TO CONTINUE</div>';
 
     const parts = [
       '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
