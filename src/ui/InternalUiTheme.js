@@ -35,7 +35,7 @@ export function ensureInternalUiTheme() {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 9000;
+  z-index: 10050;
   background: radial-gradient(120% 96% at 50% 6%, rgba(112, 180, 215, 0.06), transparent 52%), radial-gradient(90% 76% at 50% 100%, rgba(205, 96, 78, 0.06), transparent 48%), rgba(8, 10, 16, 0.12);
   font-family: var(--fa-ui-font-body);
   text-align: center;
@@ -234,6 +234,11 @@ export function ensureInternalUiTheme() {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 6px;
+}
+
+.fa-ui-control-row > span:not(.fa-ui-control-value) {
+  color: #f7ecd7;
+  font-weight: 800;
 }
 
 .fa-ui-control-value {

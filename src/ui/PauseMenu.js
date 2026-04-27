@@ -17,6 +17,14 @@ export class PauseMenu {
     this._onDismiss = null;
     this._onResumeRequest = null;
     this._onSettingsChange = null;
+    this._soundCallbacks = {
+      onOpen: null,
+      onClose: null,
+      onNavigate: null,
+      onConfirm: null,
+      onVolumePreview: null,
+    };
+    this._lastVolumePreviewAt = 0;
     this._suspendSettingsEvents = false;
     this._settings = {
       shape: 'spherical',
@@ -47,7 +55,7 @@ export class PauseMenu {
       '</div>',
       '<div id="pause-settings-view" class="fa-ui-pause-view" style="display:none;min-width:min(90vw,560px)">',
       '<div class="fa-ui-modal-title">SETTINGS</div>',
-      '<div id="pause-settings-shape" class="fa-ui-modal-subtitle" style="font-size:16px;letter-spacing:0.8px;margin-bottom:12px">ARENA</div>',
+      '<div id="pause-settings-shape" class="fa-ui-modal-subtitle" style="font-size:16px;letter-spacing:0.8px;margin-bottom:12px">ARENA SETTINGS</div>',
       '<label data-setting-row="arenaRadius" class="fa-ui-control" style="margin-top:8px;text-align:left">',
       '<div class="fa-ui-control-row"><span>Arena Radius</span><span data-setting-out="arenaRadius" class="fa-ui-control-value"></span></div>',
       '<input data-setting="arenaRadius" class="fa-ui-range" type="range" min="6" max="110" step="0.5" />',
@@ -66,7 +74,7 @@ export class PauseMenu {
       '</label>',
       '<label class="fa-ui-control" style="margin-top:8px;text-align:left">',
       '<div class="fa-ui-control-row"><span>Master Volume</span><span data-setting-out="masterVolume" class="fa-ui-control-value"></span></div>',
-      '<input data-setting="masterVolume" class="fa-ui-range" type="range" min="0" max="4" step="0.01" />',
+      '<input data-setting="masterVolume" class="fa-ui-range" type="range" min="0" max="2" step="0.01" />',
       '</label>',
       '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">',
       '<button id="pause-settings-main" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:0">MAIN MENU</button>',
@@ -138,6 +146,12 @@ export class PauseMenu {
       this.close({ invokeResume: false });
     });
 
+    for (const button of overlay.querySelectorAll('button')) {
+      button.addEventListener('mouseenter', () => this._emitUiSound('onNavigate'));
+      button.addEventListener('focus', () => this._emitUiSound('onNavigate'));
+      button.addEventListener('click', () => this._emitUiSound('onConfirm'));
+    }
+
     for (const [key, input] of Object.entries(this._settingsInputs)) {
       if (!input) continue;
       input.addEventListener('input', (event) => this._handleSettingInput(event, key, false));
@@ -156,7 +170,9 @@ export class PauseMenu {
   }
 
   _setView(view = 'main') {
+    const previousView = this._view;
     this._view = view === 'settings' ? 'settings' : 'main';
+    if (previousView !== this._view) this._emitUiSound('onNavigate');
     if (this._mainView?.style) this._mainView.style.display = this._view === 'main' ? 'block' : 'none';
     if (this._settingsView?.style) this._settingsView.style.display = this._view === 'settings' ? 'block' : 'none';
   }
@@ -171,7 +187,7 @@ export class PauseMenu {
       arenaHeight: clamp(settings.arenaHeight, 8, 120, this._settings?.arenaHeight ?? 25),
       roundCount: Math.round(clamp(settings.roundCount, 1, 20, this._settings?.roundCount ?? 10)),
       initialTeamSize: Math.round(clamp(settings.initialTeamSize, 1, 10, this._settings?.initialTeamSize ?? 3)),
-      masterVolume: clamp(settings.masterVolume, 0, 4, this._settings?.masterVolume ?? 1.0),
+      masterVolume: clamp(settings.masterVolume, 0, 2, this._settings?.masterVolume ?? 1.0),
     };
   }
 
@@ -200,7 +216,7 @@ export class PauseMenu {
       this._settingsRows.arenaRadius.style.display = showRadius ? 'block' : 'none';
     }
     if (this._settingsShapeLabel) {
-      this._settingsShapeLabel.textContent = `SHAPE: ${String(this._settings.shape).toUpperCase()}`;
+      this._settingsShapeLabel.textContent = 'ARENA SETTINGS';
     }
   }
 
@@ -224,6 +240,16 @@ export class PauseMenu {
     if (key === 'masterVolume' || commit) {
       this._emitSettingsChange();
     }
+
+    if (key === 'masterVolume') {
+      const now = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now()
+        : Date.now();
+      if (commit || now - this._lastVolumePreviewAt >= 120) {
+        this._lastVolumePreviewAt = now;
+        this._emitUiSound('onVolumePreview', this._settings.masterVolume, commit);
+      }
+    }
   }
 
   get isPaused() { return this._paused; }
@@ -235,6 +261,7 @@ export class PauseMenu {
     this._onDismiss = null;
     this._onResumeRequest = null;
     this._setView('main');
+    this._emitUiSound('onClose');
     if (invokeResume && this._onResume) this._onResume();
   }
 
@@ -262,6 +289,7 @@ export class PauseMenu {
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
     this._setView(options.defaultView === 'settings' ? 'settings' : 'main');
     this._overlay.style.display = 'flex';
+    this._emitUiSound('onOpen');
     if (options.releasePointerLock !== false && document.pointerLockElement) {
       document.exitPointerLock();
     }
@@ -277,5 +305,18 @@ export class PauseMenu {
       return;
     }
     this.resume();
+  }
+
+  setSoundCallbacks(callbacks = {}) {
+    this._soundCallbacks = {
+      ...this._soundCallbacks,
+      ...callbacks,
+    };
+  }
+
+  _emitUiSound(eventName, ...args) {
+    const callback = this._soundCallbacks?.[eventName];
+    if (typeof callback !== 'function') return;
+    callback(...args);
   }
 }

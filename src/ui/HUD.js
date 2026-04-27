@@ -35,8 +35,10 @@ export class HUD {
     this._tmpProjectedPoint = new THREE.Vector3();
     this._pauseModeActive = false;
     this._infoPanelFocusMode = false;
+    this._introHintsVisible = false;
     this._createPointerLockHint();
     this._createThreatGuidanceLayer();
+    this._createIntroHintsLayer();
     this._createAnnouncementLayer();
     this._createRoundProgress();
     this._teamDotSize = 16;
@@ -177,6 +179,40 @@ export class HUD {
     this._trailDataMap = new Map(); // entityId → {pointsWorld, options}
     this._hud.appendChild(this._trailCanvas);
     this._resizeTrailCanvas();
+  }
+
+  _createIntroHintsLayer() {
+    this._introHintsLayer = document.createElement('div');
+    this._introHintsLayer.style.cssText = [
+      'position:fixed',
+      'left:50%',
+      'top:190px',
+      'transform:translateX(-50%)',
+      'display:none',
+      'align-items:flex-start',
+      'justify-content:space-between',
+      'gap:16px',
+      'width:min(1000px,calc(100vw - 24px))',
+      'z-index:131',
+      'pointer-events:none',
+    ].join(';');
+
+    this._introHintsLayer.innerHTML = [
+      '<div data-role="hint-objective" style="flex:1;max-width:420px;padding:14px 16px;border-radius:14px;background:rgba(22,28,42,0.58);border:2px solid rgba(68,226,190,0.88);box-shadow:0 10px 28px rgba(0,0,0,0.25)">',
+      '<div style="color:#79f3cf;font:900 14px/1 system-ui,sans-serif;letter-spacing:1px;text-transform:uppercase">Objective</div>',
+      '<div style="margin-top:8px;color:#ffffff;font:800 34px/1.05 system-ui,sans-serif;text-shadow:0 2px 4px rgba(0,0,0,0.8)">Push enemies onto the cloud</div>',
+      '<div style="margin-top:8px;color:rgba(230,242,255,0.94);font:700 18px/1.2 system-ui,sans-serif">Shoot rivals to knock them off the arena.</div>',
+      '</div>',
+      '<div data-role="hint-controls" style="flex:1;max-width:420px;padding:14px 16px;border-radius:14px;background:rgba(24,22,34,0.58);border:2px solid rgba(255,182,57,0.9);box-shadow:0 10px 28px rgba(0,0,0,0.25)">',
+      '<div style="color:#ffd46f;font:900 14px/1 system-ui,sans-serif;letter-spacing:1px;text-transform:uppercase">Controls</div>',
+      '<div style="margin-top:8px;color:#ffffff;font:800 34px/1.05 system-ui,sans-serif;text-shadow:0 2px 4px rgba(0,0,0,0.8)">Mouse only</div>',
+      '<div style="margin-top:8px;color:rgba(230,242,255,0.94);font:700 18px/1.2 system-ui,sans-serif">Aim and fire with the mouse. No keyboard required.</div>',
+      '</div>',
+    ].join('');
+
+    this._objectiveHintCard = this._introHintsLayer.querySelector('[data-role="hint-objective"]');
+    this._controlsHintCard = this._introHintsLayer.querySelector('[data-role="hint-controls"]');
+    document.body.appendChild(this._introHintsLayer);
   }
 
   _createAnnouncementLayer() {
@@ -423,6 +459,33 @@ export class HUD {
     } else {
       this._roundProgress.style.transform = 'translateX(-50%)';
       this._teamScoreBadge.style.transform = 'translateX(-50%)';
+    }
+
+    if (this._introHintsLayer) {
+      this._introHintsLayer.style.width = `${Math.max(260, Math.round(
+        mobile
+          ? width - 14
+          : compact
+            ? Math.min(920, width - 18)
+            : Math.min(1000, width - 24)
+      ))}px`;
+      this._introHintsLayer.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 12))}px`;
+      this._introHintsLayer.style.flexDirection = mobile ? 'column' : 'row';
+      this._introHintsLayer.style.alignItems = mobile ? 'stretch' : 'flex-start';
+      this._introHintsLayer.style.gap = mobile ? '8px' : '16px';
+
+      const titleSize = mobile ? '13px' : compact ? '13px' : '14px';
+      const headlineSize = mobile ? '20px' : compact ? '23px' : '34px';
+      const bodySize = mobile ? '14px' : compact ? '15px' : '18px';
+      for (const card of [this._objectiveHintCard, this._controlsHintCard]) {
+        if (!card) continue;
+        card.style.maxWidth = mobile ? '100%' : '420px';
+        card.style.padding = mobile ? '10px 12px' : '14px 16px';
+        const nodes = card.children;
+        if (nodes[0]) nodes[0].style.fontSize = titleSize;
+        if (nodes[1]) nodes[1].style.fontSize = headlineSize;
+        if (nodes[2]) nodes[2].style.fontSize = bodySize;
+      }
     }
   }
 
@@ -1122,17 +1185,27 @@ export class HUD {
     if (this._pauseModeActive || this._infoPanelFocusMode) {
       this._roundProgress.style.zIndex = '10011';
       this._teamScoreBadge.style.zIndex = '10012';
+      if (this._introHintsLayer) this._introHintsLayer.style.zIndex = '10010';
       return;
     }
 
     this._roundProgress.style.zIndex = '133';
     this._teamScoreBadge.style.zIndex = '132';
+    if (this._introHintsLayer) this._introHintsLayer.style.zIndex = '131';
+  }
+
+  setIntroHintsVisible(active = false) {
+    this._introHintsVisible = active === true;
+    if (!this._introHintsLayer) return;
+    this._introHintsLayer.style.display = this._introHintsVisible ? 'flex' : 'none';
+    if (this._introHintsVisible) this._applyResponsiveLayout();
   }
 
   hide() {
     this._hud.style.opacity = '0';
     this.hideCloudDanger();
     this.clearKnockbackTrails();
+    this.setIntroHintsVisible(false);
   }
   show() { this._hud.style.opacity = '1'; }
 

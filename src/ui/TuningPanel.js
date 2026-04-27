@@ -34,7 +34,7 @@ export class TuningPanel {
       '<div class="fa-ui-panel-head">',
       '<div>',
       '<div class="fa-ui-panel-title">Arena Tuning</div>',
-      '<div class="fa-ui-panel-note">F9 toggles this panel. Changes apply instantly.</div>',
+      '<div class="fa-ui-panel-note">F9 toggles this panel in dev mode. Changes apply instantly.</div>',
       '</div>',
       '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
@@ -151,6 +151,7 @@ export class TuningPanel {
   }
 
   _onKeyDown(event) {
+    if (!import.meta.env.DEV) return;
     if (event.key !== 'F9') return;
     event.preventDefault();
     this.toggle();

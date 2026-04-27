@@ -39,6 +39,7 @@ export class ArenaEditorPanel {
 
   _bindGlobalKey() {
     this._onKeyDown = (event) => {
+      if (!import.meta.env.DEV) return;
       if (event.key !== 'F10') return;
       event.preventDefault();
       this.toggle();
@@ -49,7 +50,7 @@ export class ArenaEditorPanel {
   _render() {
     this._root.innerHTML = [
       '<div class="fa-ui-panel-head">',
-      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles. Geometry, materials, neon glow and trail length apply instantly.</div></div>',
+      '<div><div class="fa-ui-panel-title">Arena Editor</div><div class="fa-ui-panel-note">F10 toggles in dev mode. Geometry, materials, neon glow and trail length apply instantly.</div></div>',
       '<button data-action="close" class="fa-ui-action fa-ui-action--slate" style="width:auto;margin:0;padding:8px 12px;font-size:13px">Close</button>',
       '</div>',
       this._selectMarkup('shape', 'Arena shape', ARENA_SHAPES),
