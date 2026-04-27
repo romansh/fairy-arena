@@ -315,6 +315,7 @@ describe('Game pause on pointer unlock', () => {
     game.scoring = { resetSession: vi.fn(), resetRound: vi.fn() };
     game._resetCloudCatchSummary = vi.fn();
     game._rebuildBotRoster = vi.fn();
+    game._applyTeamColors = vi.fn();
     game._spawnPlayer = vi.fn();
     game.introFlow = { resetToSpectator: vi.fn() };
     game.player = {
@@ -348,6 +349,7 @@ describe('Game pause on pointer unlock', () => {
     game.startFlow = { resetToAttract: vi.fn() };
     game.respawnFlow = { reset: vi.fn() };
     game._rebuildBotRoster = vi.fn();
+    game._applyTeamColors = vi.fn();
     game._persistRoundProgress = vi.fn();
     game._setPointerUnlockGrace = vi.fn();
     game._getDesiredBotCount = () => 1;
@@ -426,5 +428,45 @@ describe('Game pause on pointer unlock', () => {
       TEAM_COLORS[0] = originalColors[0];
       TEAM_COLORS[1] = originalColors[1];
     }
+  });
+
+  it('reapplies team colors when rebuildBots only reseats surviving bots', () => {
+    const game = Object.create(Game.prototype);
+    game.weapon = { cleanup: vi.fn() };
+    game.renderer = { scene: {}, remove: vi.fn(), setCameraMode: vi.fn(), resetCameraState: vi.fn(), stopInsetReplay: vi.fn() };
+    game.combat = { recentExplosions: [] };
+    game._respawnTimers = new Map();
+    game.cloud = { reset: vi.fn() };
+    game.scoring = { resetSession: vi.fn(), resetRound: vi.fn() };
+    game._resetCloudCatchSummary = vi.fn();
+    game.startFlow = { setRoundIntro: vi.fn(), resetToAttract: vi.fn() };
+    game.respawnFlow = { reset: vi.fn() };
+    game._freeSpectatorState = { active: false, savedPlayerState: null };
+    game._stopFinalVictoryCelebration = vi.fn();
+    game._hideRoundOverlay = vi.fn();
+    game._clearKnockbackTrails = vi.fn();
+    game._applyTeamColors = vi.fn();
+    game._persistRoundProgress = vi.fn();
+    game._getCurrentTeamSize = () => 3;
+    game._getDesiredBotCount = () => 5;
+    game._getBotTeam = Game.prototype._getBotTeam;
+    game._getEffectiveFlightSpeed = vi.fn(() => 1);
+    game.runtimeTuning = { botFlightSpeed: 1, initialTeamSize: 3 };
+    game.arena = { spawnSystem: { selectSpawn: vi.fn(() => new THREE.Vector3(1, 2, 3)) } };
+    game.player = { isDead: false, gameState: 'active', velocity: new THREE.Vector3(), position: new THREE.Vector3(), mesh: { visible: true } };
+    game.bots = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 1,
+      teamId: 0,
+      mesh: {},
+      setSpeedMultiplier: vi.fn(),
+      respawn: vi.fn(),
+      reassignName: vi.fn(),
+    }));
+    game.allFairies = [game.player, ...game.bots];
+
+    game._resetCombatLoop({ rebuildBots: true, resetTeamSize: false });
+
+    expect(game.bots.map((bot) => bot.teamId)).toEqual([0, 0, 1, 1, 1]);
+    expect(game._applyTeamColors).toHaveBeenCalledTimes(1);
   });
 });

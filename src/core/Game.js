@@ -30,7 +30,7 @@ import {
   TEAM_COLORS, THRUST_FORCE,
   STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
-import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
+import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
 import { loadArenaConfigFromStorage, normalizeArenaConfig } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
@@ -238,6 +238,8 @@ export class Game {
     this._cloudBreathCooldown = 0;
     this._capturedBotCount = 0; // track bots consumed by cloud for respawn wave
     this._runtimeTuningReloadPromise = null;
+    this._runtimeTuningSaveTimer = null;
+    this._runtimeTuningSavePromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
     this._pointerUnlockGraceUntil = 0;
     this._pointerRelockAfter = 0;
@@ -275,6 +277,7 @@ export class Game {
       KNOCKBACK_TRAIL_MIN_LENGTH_METERS,
       KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
     );
+    this._syncAudioPreferencesToRuntimeTuning();
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
 
@@ -642,13 +645,14 @@ export class Game {
   }
 
   _loadMasterVolume() {
+    const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 4, 1);
     const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return 1;
+    if (!storage?.getItem) return fallback;
     try {
       const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
-      return clampFinite(stored, 0, 4, 1);
+      return clampFinite(stored, 0, 4, fallback);
     } catch {
-      return 1;
+      return fallback;
     }
   }
 
@@ -666,16 +670,18 @@ export class Game {
     this._masterVolume = clampFinite(volume, 0, 4, this._masterVolume ?? 1);
     this.audio?.setMasterVolume?.(this._masterVolume);
     this._persistMasterVolume(this._masterVolume);
+    this._scheduleRuntimeTuningSave({ masterVolume: this._masterVolume });
   }
 
   _loadShootAudioStyle() {
+    const fallback = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
     const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return 'classic';
+    if (!storage?.getItem) return fallback;
     try {
       const value = storage.getItem(SHOOT_AUDIO_STYLE_STORAGE_KEY);
-      return value === 'flak' ? 'flak' : 'classic';
+      return value === 'flak' ? 'flak' : fallback;
     } catch {
-      return 'classic';
+      return fallback;
     }
   }
 
@@ -692,11 +698,43 @@ export class Game {
   _toggleShootAudioStyle() {
     this._shootAudioStyle = this._shootAudioStyle === 'classic' ? 'flak' : 'classic';
     this._persistShootAudioStyle(this._shootAudioStyle);
+    this._scheduleRuntimeTuningSave({ shootAudioStyle: this._shootAudioStyle });
     const label = this._shootAudioStyle === 'classic' ? 'Classic' : 'Flak Burst';
     this.hud?.showCaptureAlert?.(`Shoot SFX: ${label}`, '#bde9ff', 'commentary');
   }
 
-  _playShootSound(owner, distanceToPlayer = 0) {
+  _syncAudioPreferencesToRuntimeTuning() {
+    const runtimeVolume = clampFinite(this.runtimeTuning?.masterVolume, 0, 4, 1);
+    const runtimeShootAudioStyle = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
+    if (Math.abs(runtimeVolume - this._masterVolume) <= 0.0001 && runtimeShootAudioStyle === this._shootAudioStyle) {
+      return;
+    }
+    this._scheduleRuntimeTuningSave({
+      masterVolume: this._masterVolume,
+      shootAudioStyle: this._shootAudioStyle,
+    });
+  }
+
+  _scheduleRuntimeTuningSave(patch = {}) {
+    this.runtimeTuning = normalizeRuntimeTuning({ ...this.runtimeTuning, ...patch });
+    clearTimeout(this._runtimeTuningSaveTimer);
+    this._runtimeTuningSaveTimer = setTimeout(() => {
+      const valueToSave = this.runtimeTuning;
+      this._runtimeTuningSavePromise = saveRuntimeTuning(valueToSave)
+        .then((savedTuning) => {
+          this.runtimeTuning = savedTuning;
+          this.tuningPanel?.setValue(this.runtimeTuning);
+          return savedTuning;
+        })
+        .finally(() => {
+          this._runtimeTuningSavePromise = null;
+        });
+    }, 180);
+  }
+
+  _playShootSound(shot, distanceToPlayer = 0) {
+    if (!shot || (shot.burstIndex ?? 0) !== 0) return;
+    const owner = shot.owner;
     const style = this._shootAudioStyle === 'flak' ? 'flak' : 'classic';
     if (owner === this.player) {
       this.audio.playShootStyle?.(style, 1.0);
@@ -722,6 +760,7 @@ export class Game {
 
   applyArenaConfig(nextConfig) {
     const previousRoundLimit = this._getRoundLimit();
+    const previousTeamSize = this._getCurrentTeamSize();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
     this.environmentBuilder.rebuild(this.arenaConfig);
     this.arenaEditor?.setValue(this.arenaConfig);
@@ -730,6 +769,9 @@ export class Game {
       this._ensureRoundClearCountsLength();
       this._currentTeamSize = clamp(this._getCurrentTeamSize(), this._getInitialTeamSize(), this._getProgressMaxTeamSize());
       this._persistRoundProgress();
+      if (this._running && this._getCurrentTeamSize() !== previousTeamSize) {
+        this._resetCombatLoop({ rebuildBots: true });
+      }
     }
   }
 
@@ -2242,11 +2284,11 @@ export class Game {
         this._onPlasmaImpact(shot);
       }
       if (shot.owner === this.player) {
-        this._playShootSound(shot.owner);
+        this._playShootSound(shot);
       } else if (this.player) {
         const shooter = this.allFairies.find((entity) => entity.id === shot.shooterId);
         const distance = shooter ? shooter.position.distanceTo(this.player.position) : 0;
-        this._playShootSound(shot.owner, distance);
+        this._playShootSound(shot, distance);
       }
     }
 
@@ -2560,10 +2602,11 @@ export class Game {
       const _lastEmit = this._tracerLastEmit.get(_shooterId) ?? -Infinity;
       if (_now - _lastEmit >= _cadenceMs) {
         this._tracerLastEmit.set(_shooterId, _now);
+        const tracerDistance = Math.max(0.6, shot.position.distanceTo(shot.endPoint ?? shot.position) * 0.84);
         if (shot.owner === this.player) {
-          this.tracers?.add(shot.position, shot.direction, color, { thickness: 0.16, length: 3.8 });
+          this.tracers?.add(shot.position, shot.direction, color, { thickness: 0.16, distance: tracerDistance, life: 0.075 });
         } else {
-          this.tracers?.add(shot.position, shot.direction, color);
+          this.tracers?.add(shot.position, shot.direction, color, { distance: tracerDistance, life: 0.08 });
         }
       }
       if (this._tracerLastEmit.size > 48) {
@@ -2649,9 +2692,15 @@ export class Game {
         color: hitGlass ? 0xff91af : 0xff7560,
       });
       {
-        const _ringBase = hitGlass ? 0.18 : 0.09;
+        const _ringBase = hitGlass ? 0.11 : 0.07;
         const _ringDist = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
-        this.audio.playAtDistance('glassRing', _ringBase, _ringDist, 62);
+        this._glassImpactSoundAt ??= 0;
+        const _now = performance.now();
+        const _glassCooldownMs = hitGlass ? 90 : 120;
+        if (_now - this._glassImpactSoundAt >= _glassCooldownMs) {
+          this._glassImpactSoundAt = _now;
+          this.audio.playAtDistance('glassRing', _ringBase, _ringDist, 58);
+        }
       }
       this._emitQueuedImpactTrace(shot.endPoint, {
         burstCount: hitGlass ? 4 : 3,
@@ -3069,6 +3118,7 @@ export class Game {
         if (_sp) _bot.respawn(_sp);
         if (_bot.reassignName) _bot.reassignName();
       }
+      this._applyTeamColors();
       // Queue remaining bots for creation
       this._expectedBotCount = desiredCount;
       this._botCreationQueue = Array.from({ length: desiredCount - this.bots.length }, (_, i) => this.bots.length + i);
