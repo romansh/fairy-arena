@@ -218,6 +218,23 @@ describe('Game pause on pointer unlock', () => {
     expect(options.onResetCurrentRound).toBeUndefined();
   });
 
+  it('does not force intro hints on pause open outside spectate mode', () => {
+    const game = Object.create(Game.prototype);
+    game._freeSpectatorState = { active: false };
+    game.startFlow = { shouldSpectate: () => false };
+    game.pauseMenu = { pause: vi.fn() };
+    game.hud = { show: vi.fn(), setIntroHintsVisible: vi.fn(), setPauseMode: vi.fn() };
+    game._resetRound = vi.fn();
+    game._getRoundNumber = () => 4;
+    game._getCurrentTeamSize = () => 6;
+    game._enterFreeSpectatorMode = vi.fn();
+
+    game._openPauseMenu();
+
+    expect(game.hud.show).toHaveBeenCalledTimes(1);
+    expect(game.hud.setIntroHintsVisible).toHaveBeenCalledWith(false);
+  });
+
   it('resets pointer state when pause resume is finalized', () => {
     const game = Object.create(Game.prototype);
     game._pauseResumePending = true;
@@ -247,6 +264,21 @@ describe('Game pause on pointer unlock', () => {
     expect(game._requestPauseResume).toHaveBeenCalledWith({ allowPointerLockFallback: true });
   });
 
+  it('ignores Tab as a pause toggle key', () => {
+    const game = Object.create(Game.prototype);
+    game.pauseMenu = { isPaused: false };
+    game._requestPauseResume = vi.fn();
+    game._openPauseMenu = vi.fn();
+
+    const downEvent = { key: 'Tab', code: 'Tab', repeat: false, preventDefault: vi.fn() };
+
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(downEvent.preventDefault).not.toHaveBeenCalled();
+    expect(game._openPauseMenu).not.toHaveBeenCalled();
+    expect(game._requestPauseResume).not.toHaveBeenCalled();
+  });
+
   it('shows an escape click hint and skips auto-relock on fallback resume', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: true, close: vi.fn() };
@@ -268,6 +300,39 @@ describe('Game pause on pointer unlock', () => {
     expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
     expect(game.hud.showPointerLockHint).toHaveBeenCalledWith('Escape released cursor. Click to continue');
     expect(game._reacquirePointerLockAfterPause).not.toHaveBeenCalled();
+  });
+
+  it('releases pointer lock before scheduling a click-only round overlay', () => {
+    const game = Object.create(Game.prototype);
+    game._roundResetTimer = null;
+    game._cycleMessageTimer = null;
+    game._showRoundOverlay = vi.fn();
+    game._hideRoundOverlay = vi.fn();
+    game._resetCombatLoop = vi.fn();
+
+    const previousDocument = globalThis.document;
+    const fakeDocument = {
+      pointerLockElement: {},
+      exitPointerLock: vi.fn(),
+    };
+
+    try {
+      globalThis.document = fakeDocument;
+      game._scheduleRoundReset(
+        'Caught by the Cloud!',
+        'Round continues...',
+        2200,
+        { rebuildBots: true, resetScore: true },
+        null,
+        { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      );
+
+      expect(fakeDocument.exitPointerLock).toHaveBeenCalledTimes(1);
+      expect(game._roundResetClickOnly).toBe(true);
+      expect(game._showRoundOverlay).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.document = previousDocument;
+    }
   });
 
   it('resets the arena state before handing the player back in on rejoin', () => {

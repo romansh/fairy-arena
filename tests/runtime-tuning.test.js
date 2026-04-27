@@ -55,7 +55,7 @@ describe('RuntimeTuning normalization', () => {
     expect(result.initialTeamSize).toBe(10); // max
     expect(result.crystalSpeedMul).toBe(1.0); // min
     expect(result.capturedBotsForRespawn).toBe(1); // min
-    expect(result.masterVolume).toBe(4); // max
+    expect(result.masterVolume).toBe(2); // max
     expect(result.shootAudioStyle).toBe('classic');
   });
 

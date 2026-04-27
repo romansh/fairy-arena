@@ -200,8 +200,9 @@ describe('Game cloud warning', () => {
       'ROUND 2',
       expect.stringContaining('+1 Fairy per team'),
       expect.any(Number),
-      { rebuildBots: true, resetScore: false, resetTeamSize: false },
+      { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
       expect.any(Function),
+      { overlayOptions: { showClickHint: false, allowClickSkip: false } },
     );
     expect(game._scheduleRoundReset.mock.calls[0][1]).toContain('Speed increased');
   });
@@ -263,9 +264,9 @@ describe('Game cloud warning', () => {
       'All rounds completed!',
       'Your team wins!',
       expect.any(Number),
-      { rebuildBots: true, resetScore: false, resetTeamSize: true },
+      { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: true },
       expect.any(Function),
-      { overlayOptions: { transparentBackdrop: true, disableBlur: true } },
+      { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
     );
 
     globalThis.setTimeout = prevSetTimeout;
@@ -288,6 +289,14 @@ describe('Game cloud warning', () => {
       'Caught by the Cloud!',
       '#ff88aa',
       'round-loss',
+    );
+    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
+      'Caught by the Cloud!',
+      expect.any(String),
+      2200,
+      { rebuildBots: true, resetScore: true },
+      null,
+      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );
   });
 
