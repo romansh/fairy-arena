@@ -26,8 +26,26 @@ export default defineConfig({
     minify: 'esbuild',
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
+        manualChunks(id) {
+          // Keep chunk boundaries on external modules only so internal cyclic
+          // imports cannot produce circular chunk warnings.
+          const moduleId = id.replace(/\\/g, '/');
+          if (
+            moduleId.includes('/node_modules/three/examples/jsm/postprocessing/')
+            || moduleId.includes('/node_modules/three/examples/jsm/shaders/')
+          ) {
+            return 'three-fx';
+          }
+          if (
+            moduleId.includes('/node_modules/three/examples/jsm/loaders/')
+            || moduleId.includes('/node_modules/three/examples/jsm/libs/')
+            || moduleId.includes('/node_modules/three/examples/jsm/utils/')
+          ) {
+            return 'three-extras';
+          }
+          if (moduleId.includes('/node_modules/three/')) return 'three-core';
+          if (moduleId.includes('/node_modules/')) return 'vendor';
+          return undefined;
         },
       },
     },
