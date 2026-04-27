@@ -19,6 +19,7 @@ export class Audio {
     this._deferredSoundQueue = [];
     this._deferredSoundTimer = null;
     this._fadeStopTimers = {};
+    this._pendingReadyActions = [];
   }
 
   init() {
@@ -35,14 +36,49 @@ export class Audio {
     this._assetManifestPromise = this.loadAssetManifest().catch(() => null);
   }
 
-  resume() {
-    if (this._ctx && this._ctx.state === 'suspended') {
-      this._ctx.resume();
+  async resume() {
+    if (!this._ctx) return false;
+
+    try {
+      if (this._ctx.state !== 'running' && typeof this._ctx.resume === 'function') {
+        await this._ctx.resume();
+      }
+    } catch {
+      return false;
     }
+
+    if (this.isReady) {
+      this._flushPendingReadyActions();
+      return true;
+    }
+
+    return false;
   }
 
   get isReady() {
     return !!this._ctx && this._ctx.state === 'running';
+  }
+
+  _runWhenReady(action) {
+    if (typeof action !== 'function' || !this._ctx) return false;
+    if (this.isReady) {
+      action();
+      return true;
+    }
+    this._pendingReadyActions.push(action);
+    return false;
+  }
+
+  _flushPendingReadyActions() {
+    if (!this.isReady || this._pendingReadyActions.length === 0) return;
+    const pendingActions = this._pendingReadyActions.splice(0, this._pendingReadyActions.length);
+    for (const action of pendingActions) {
+      try {
+        action();
+      } catch {
+        // Ignore one-off playback failures during unlock flush.
+      }
+    }
   }
 
   _generateCoreSounds() {
@@ -179,13 +215,17 @@ export class Audio {
 
   play(id, volume = 1) {
     const buffer = this._resolveBuffer(id);
-    if (!this.isReady || !buffer) return;
-    const src = this._ctx.createBufferSource();
-    src.buffer = buffer;
-    const gain = this._ctx.createGain();
-    gain.gain.value = volume;
-    src.connect(gain).connect(this._master);
-    src.start();
+    if (!this._ctx || !buffer) return;
+    this._runWhenReady(() => {
+      const readyBuffer = this._resolveBuffer(id);
+      if (!this.isReady || !readyBuffer) return;
+      const src = this._ctx.createBufferSource();
+      src.buffer = readyBuffer;
+      const gain = this._ctx.createGain();
+      gain.gain.value = volume;
+      src.connect(gain).connect(this._master);
+      src.start();
+    });
   }
 
   /**
@@ -206,38 +246,44 @@ export class Audio {
 
   playShootStyle(style = 'classic', volumeScale = 1) {
     const vol = Math.max(0.05, Math.min(2.5, Number.isFinite(volumeScale) ? volumeScale : 1));
-    if (style === 'flak') {
-      const burstVolumes = [0.36, 0.31, 0.27, 0.23];
-      const delays = [0, 0.048, 0.102, 0.162];
-      for (let i = 0; i < burstVolumes.length; i++) {
-        const trigger = () => {
-          this.play('shootFlak', burstVolumes[i] * vol);
-          this.play('shootSupport', 0.07 * vol);
-        };
-        if (delays[i] <= 0 || typeof setTimeout !== 'function') {
-          trigger();
-        } else {
-          setTimeout(trigger, Math.round(delays[i] * 1000));
+    const leadBuffer = style === 'flak' ? 'shootFlak' : 'shoot';
+    const tailBuffer = style === 'flak' ? 'shoot' : 'shootSupport';
+    const burstVolumes = [0.3, 0.2, 0.18, 0.16];
+    const supportVolumes = [0.03, 0.06, 0.05, 0.04];
+    const delays = [0, 0.05, 0.105, 0.16];
+    for (let i = 0; i < burstVolumes.length; i++) {
+      const trigger = () => {
+        if (i === 0) {
+          this.play(leadBuffer, burstVolumes[i] * vol);
+          this.play('shootSupport', supportVolumes[i] * vol);
+          return;
         }
+        this.play(tailBuffer, burstVolumes[i] * vol);
+        this.play('shootSupport', supportVolumes[i] * vol);
+      };
+      if (delays[i] <= 0 || typeof setTimeout !== 'function') {
+        trigger();
+      } else {
+        setTimeout(trigger, Math.round(delays[i] * 1000));
       }
-      return;
     }
-    this.play('shoot', 0.34 * vol);
-    this.play('shootSupport', 0.2 * vol);
   }
 
   playLoop(id, volume = 0.3) {
     const buffer = this._resolveBuffer(id);
-    if (!this.isReady || !buffer) return;
-    if (this._loops[id]) return;
-    const src = this._ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-    const gain = this._ctx.createGain();
-    gain.gain.value = volume;
-    src.connect(gain).connect(this._master);
-    src.start();
-    this._loops[id] = { src, gain };
+    if (!this._ctx || !buffer) return;
+    this._runWhenReady(() => {
+      const readyBuffer = this._resolveBuffer(id);
+      if (!this.isReady || !readyBuffer || this._loops[id]) return;
+      const src = this._ctx.createBufferSource();
+      src.buffer = readyBuffer;
+      src.loop = true;
+      const gain = this._ctx.createGain();
+      gain.gain.value = volume;
+      src.connect(gain).connect(this._master);
+      src.start();
+      this._loops[id] = { src, gain };
+    });
   }
 
   stopLoop(id) {
@@ -268,8 +314,16 @@ export class Audio {
     const fadeTime = Math.max(0, Number.isFinite(options.fadeTime) ? options.fadeTime : 0.2);
     const volumeScale = Number.isFinite(options.volumeScale) ? options.volumeScale : 1;
 
-    if (!this._ctx || !this.isReady) {
+    if (!this._ctx) {
       this._musicState = nextState;
+      return;
+    }
+
+    if (!this.isReady) {
+      this._musicState = nextState;
+      this._runWhenReady(() => {
+        this.setMusicState(nextState, options);
+      });
       return;
     }
 

@@ -58,4 +58,36 @@ describe('Audio hybrid pipeline', () => {
     expect(audio._musicState).toBe('gameplay');
   });
 
+  it('queues playback until the audio context is running', async () => {
+    const audio = new Audio();
+    const start = vi.fn();
+    const gainNode = {
+      gain: { value: 0 },
+      connect: vi.fn(() => null),
+    };
+    const sourceNode = {
+      buffer: null,
+      connect: vi.fn(() => gainNode),
+      start,
+    };
+
+    audio._ctx = {
+      state: 'suspended',
+      resume: vi.fn(async () => {
+        audio._ctx.state = 'running';
+      }),
+      createBufferSource: vi.fn(() => sourceNode),
+      createGain: vi.fn(() => gainNode),
+    };
+    audio._master = {};
+    audio._proceduralBuffers.hit = { id: 'proc-hit' };
+
+    audio.play('hit', 0.5);
+    expect(start).not.toHaveBeenCalled();
+
+    await audio.resume();
+
+    expect(start).toHaveBeenCalledTimes(1);
+  });
+
 });
