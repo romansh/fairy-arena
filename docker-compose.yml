@@ -1,0 +1,10 @@
+version: '3.8'
+
+services:
+  web:
+    build: ./docker/server
+    ports:
+      - "80:80"
+    volumes:
+      - ./dist:/usr/share/caddy
+    restart: unless-stopped
