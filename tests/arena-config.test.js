@@ -1,9 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   DEFAULT_ARENA_CONFIG,
   createArenaMapPayload,
   formatArenaMapTimestamp,
   getArenaMapFilename,
+  loadArenaConfig,
   normalizeArenaConfig,
 } from '../src/core/ArenaConfig.js';
 
@@ -117,5 +118,35 @@ describe('ArenaConfig normalization', () => {
     expect(payload.name).toBe('debug-shell');
     expect(typeof payload.savedAt).toBe('string');
     expect(new Date(payload.savedAt).toString()).not.toBe('Invalid Date');
+  });
+
+  it('merges stored user arena overrides over the build-time arena file', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalStorage = globalThis.localStorage;
+    const storage = {
+      _store: new Map([[
+        'fairy-arena-editor-map',
+        JSON.stringify({ version: 2, mode: 'patch', values: { width: 88, wallTexture: 'cement' } }),
+      ]]),
+      getItem(key) { return this._store.has(key) ? this._store.get(key) : null; },
+      setItem(key, value) { this._store.set(key, value); },
+      removeItem(key) { this._store.delete(key); },
+    };
+
+    globalThis.localStorage = storage;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ width: 64, height: 31, wallTexture: 'brick' }),
+    }));
+
+    try {
+      const result = await loadArenaConfig({ preferFile: true });
+      expect(result.width).toBe(88);
+      expect(result.height).toBe(31);
+      expect(result.wallTexture).toBe('cement');
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.localStorage = originalStorage;
+    }
   });
 });

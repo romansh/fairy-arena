@@ -12,5 +12,7 @@
   "crystalDuration": 5,
   "teamCount": 2,
   "initialTeamSize": 4,
-  "capturedBotsForRespawn": 3
+  "capturedBotsForRespawn": 3,
+  "masterVolume": 1,
+  "shootAudioStyle": "classic"
 }

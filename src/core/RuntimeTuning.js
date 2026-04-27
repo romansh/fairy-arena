@@ -1,7 +1,9 @@
 const STORAGE_KEY = 'fairy-arena-runtime-tuning';
 const FILE_URL = '/game-tuning.json';
 const SAVE_URL = '/__runtime-tuning';
+const STORAGE_SCHEMA_VERSION = 2;
 export const FIXED_TEAM_COUNT = 2;
+let cachedFileRuntimeTuning = null;
 
 export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   cloudAggression: 0.75,
@@ -18,6 +20,8 @@ export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   teamCount: FIXED_TEAM_COUNT,
   initialTeamSize: 3,
   capturedBotsForRespawn: 3,
+  masterVolume: 1,
+  shootAudioStyle: 'classic',
 });
 
 export function getBotCountForTeamSize(teamSize) {
@@ -41,6 +45,7 @@ export function normalizeRuntimeTuning(value = {}) {
       : (Number.isFinite(value.botCount)
         ? Math.round((value.botCount + 1) / FIXED_TEAM_COUNT)
         : DEFAULT_RUNTIME_TUNING.initialTeamSize));
+  const shootAudioStyle = value.shootAudioStyle === 'flak' ? 'flak' : DEFAULT_RUNTIME_TUNING.shootAudioStyle;
 
   return {
     cloudAggression: clampValue(value.cloudAggression, 0.2, 0.95, DEFAULT_RUNTIME_TUNING.cloudAggression),
@@ -62,6 +67,8 @@ export function normalizeRuntimeTuning(value = {}) {
       10,
       DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn,
     ),
+    masterVolume: clampValue(value.masterVolume, 0, 4, DEFAULT_RUNTIME_TUNING.masterVolume),
+    shootAudioStyle,
   };
 }
 
@@ -73,41 +80,68 @@ function safeParse(json) {
   }
 }
 
-function readStoredRuntimeTuning(storage = globalThis?.localStorage) {
+function readStoredRuntimeTuningSource(storage = globalThis?.localStorage) {
   if (!storage?.getItem) return null;
   const raw = safeParse(storage.getItem(STORAGE_KEY) || 'null');
   if (!raw) return null;
-  return normalizeRuntimeTuning(raw);
+  if (raw?.version === STORAGE_SCHEMA_VERSION && raw?.mode === 'patch' && raw.values && typeof raw.values === 'object') {
+    return raw.values;
+  }
+  return raw;
 }
 
-function writeStoredRuntimeTuning(value, storage = globalThis?.localStorage) {
+function buildRuntimeTuningStoragePatch(value, baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
+  const normalized = normalizeRuntimeTuning(value);
+  const normalizedBase = normalizeRuntimeTuning(baseValue);
+  const patch = {};
+
+  for (const key of Object.keys(DEFAULT_RUNTIME_TUNING)) {
+    if (normalized[key] !== normalizedBase[key]) {
+      patch[key] = normalized[key];
+    }
+  }
+
+  return patch;
+}
+
+function writeStoredRuntimeTuning(value, storage = globalThis?.localStorage, baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
   if (!storage?.setItem) return;
-  storage.setItem(STORAGE_KEY, JSON.stringify(value));
+  const patch = buildRuntimeTuningStoragePatch(value, baseValue);
+  if (Object.keys(patch).length === 0) {
+    storage.removeItem?.(STORAGE_KEY);
+    return;
+  }
+  storage.setItem(STORAGE_KEY, JSON.stringify({
+    version: STORAGE_SCHEMA_VERSION,
+    mode: 'patch',
+    values: patch,
+  }));
 }
 
 export async function loadRuntimeTuning({ preferFile = false } = {}) {
-  const stored = readStoredRuntimeTuning();
-  if (!preferFile && stored) {
-    return stored;
-  }
+  const storedSource = readStoredRuntimeTuningSource();
 
   try {
     const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
     if (response.ok) {
-      const data = normalizeRuntimeTuning(await response.json());
-      writeStoredRuntimeTuning(data);
-      return data;
+      const fileData = normalizeRuntimeTuning(await response.json());
+      cachedFileRuntimeTuning = fileData;
+      const merged = normalizeRuntimeTuning(storedSource ? { ...fileData, ...storedSource } : fileData);
+      writeStoredRuntimeTuning(merged);
+      return merged;
     }
   } catch {
     // fall back to local storage below
   }
 
-  if (stored) {
-    return stored;
+  if (storedSource) {
+    return normalizeRuntimeTuning(storedSource);
   }
 
   const fallback = normalizeRuntimeTuning(DEFAULT_RUNTIME_TUNING);
-  writeStoredRuntimeTuning(fallback);
+  if (preferFile) {
+    cachedFileRuntimeTuning = fallback;
+  }
   return fallback;
 }
 
@@ -121,6 +155,8 @@ export async function saveRuntimeTuning(value) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(normalized),
     });
+    cachedFileRuntimeTuning = normalized;
+    writeStoredRuntimeTuning(normalized);
   } catch {
     // localStorage fallback already persisted the tuning for static builds
   }

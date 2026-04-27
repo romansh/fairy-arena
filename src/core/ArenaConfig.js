@@ -1,6 +1,8 @@
 const STORAGE_KEY = 'fairy-arena-editor-map';
 const FILE_URL = '/arena-config.json';
 const SAVE_URL = '/__arena-config';
+const STORAGE_SCHEMA_VERSION = 2;
+let cachedFileArenaConfig = null;
 
 export const ARENA_SHAPES = Object.freeze(['spherical', 'cylindrical', 'rectangular']);
 export const ARENA_TEXTURE_PRESETS = Object.freeze(['sky-panels', 'ion-mesh', 'neon-grid', 'glass-grid', 'hex-grid', 'concrete', 'warning-stripes', 'brick', 'cement', 'tiles']);
@@ -183,43 +185,89 @@ function safeParse(json) {
   }
 }
 
-export function loadArenaConfigFromStorage(storage = globalThis?.localStorage) {
-  if (!storage?.getItem) return normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+function readStoredArenaConfigSource(storage = globalThis?.localStorage) {
+  if (!storage?.getItem) return null;
   const value = safeParse(storage.getItem(STORAGE_KEY) || 'null');
-  if (!value) return normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
+  if (!value) return null;
+  if (value?.version === STORAGE_SCHEMA_VERSION && value?.mode === 'patch' && value.values && typeof value.values === 'object') {
+    return value.values;
+  }
+  return value;
+}
+
+function buildArenaConfigStoragePatch(value, baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
+  const normalized = normalizeArenaConfig(value);
+  const normalizedBase = normalizeArenaConfig(baseValue);
+  const patch = {};
+
+  for (const key of Object.keys(DEFAULT_ARENA_CONFIG)) {
+    const left = normalized[key];
+    const right = normalizedBase[key];
+    if (JSON.stringify(left) !== JSON.stringify(right)) {
+      patch[key] = left;
+    }
+  }
+
+  return patch;
+}
+
+export function loadArenaConfigFromStorage(storage = globalThis?.localStorage, fallback = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
+  const value = readStoredArenaConfigSource(storage);
+  if (!value) return normalizeArenaConfig(fallback);
   if (value.version !== DEFAULT_ARENA_CONFIG.version) {
     return normalizeArenaConfig({
-      ...DEFAULT_ARENA_CONFIG,
+      ...fallback,
       ...pickLegacyGeometryFields(value),
     });
   }
-  return normalizeArenaConfig(value);
+  return normalizeArenaConfig({
+    ...fallback,
+    ...value,
+  });
 }
 
-export function saveArenaConfigToStorage(value, storage = globalThis?.localStorage) {
+export function saveArenaConfigToStorage(value, storage = globalThis?.localStorage, baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
   const normalized = normalizeArenaConfig(value);
-  storage?.setItem?.(STORAGE_KEY, JSON.stringify(normalized));
+  const patch = buildArenaConfigStoragePatch(normalized, baseValue);
+  if (Object.keys(patch).length === 0) {
+    storage?.removeItem?.(STORAGE_KEY);
+    return normalized;
+  }
+  storage?.setItem?.(STORAGE_KEY, JSON.stringify({
+    version: STORAGE_SCHEMA_VERSION,
+    mode: 'patch',
+    values: patch,
+  }));
   return normalized;
 }
 
 export async function loadArenaConfig({ preferFile = false } = {}) {
-  const stored = loadArenaConfigFromStorage();
-  if (!preferFile && stored) {
-    return stored;
-  }
+  const storedSource = readStoredArenaConfigSource();
 
   try {
     const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
     if (response.ok) {
-      const data = normalizeArenaConfig(await response.json());
-      saveArenaConfigToStorage(data);
-      return data;
+      const fileData = normalizeArenaConfig(await response.json());
+      cachedFileArenaConfig = fileData;
+      const merged = normalizeArenaConfig(storedSource ? { ...fileData, ...storedSource } : fileData);
+      saveArenaConfigToStorage(merged);
+      return merged;
     }
   } catch {
     // fallback below
   }
 
-  return stored;
+  const fallback = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG;
+  if (storedSource) {
+    return normalizeArenaConfig({
+      ...fallback,
+      ...storedSource,
+    });
+  }
+  if (preferFile) {
+    cachedFileArenaConfig = normalizeArenaConfig(fallback);
+  }
+  return normalizeArenaConfig(fallback);
 }
 
 export async function saveArenaConfig(value) {
@@ -230,6 +278,8 @@ export async function saveArenaConfig(value) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(normalized),
     });
+    cachedFileArenaConfig = normalized;
+    saveArenaConfigToStorage(normalized);
   } catch {
     // localStorage save already applied
   }

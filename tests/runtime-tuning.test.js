@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { normalizeRuntimeTuning, DEFAULT_RUNTIME_TUNING } from '../src/core/RuntimeTuning.js';
+import { describe, it, expect, vi } from 'vitest';
+import { normalizeRuntimeTuning, DEFAULT_RUNTIME_TUNING, loadRuntimeTuning } from '../src/core/RuntimeTuning.js';
 
 describe('RuntimeTuning normalization', () => {
   it('returns defaults for empty input', () => {
@@ -15,6 +15,8 @@ describe('RuntimeTuning normalization', () => {
     expect(result.teamCount).toBe(DEFAULT_RUNTIME_TUNING.teamCount);
     expect(result.initialTeamSize).toBe(DEFAULT_RUNTIME_TUNING.initialTeamSize);
     expect(result.capturedBotsForRespawn).toBe(DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn);
+    expect(result.masterVolume).toBe(DEFAULT_RUNTIME_TUNING.masterVolume);
+    expect(result.shootAudioStyle).toBe(DEFAULT_RUNTIME_TUNING.shootAudioStyle);
   });
 
   it('uses 0.5s as the default freeze duration', () => {
@@ -37,6 +39,8 @@ describe('RuntimeTuning normalization', () => {
       initialTeamSize: 999,
       crystalSpeedMul: 0.1,
       capturedBotsForRespawn: -1,
+      masterVolume: 999,
+      shootAudioStyle: 'broken',
     });
     expect(result.cloudAggression).toBe(0.2); // min
     expect(result.cloudCaptureDiameter).toBe(0.8); // min
@@ -51,6 +55,8 @@ describe('RuntimeTuning normalization', () => {
     expect(result.initialTeamSize).toBe(10); // max
     expect(result.crystalSpeedMul).toBe(1.0); // min
     expect(result.capturedBotsForRespawn).toBe(1); // min
+    expect(result.masterVolume).toBe(4); // max
+    expect(result.shootAudioStyle).toBe('classic');
   });
 
   it('rounds initialTeamSize to integer', () => {
@@ -64,5 +70,35 @@ describe('RuntimeTuning normalization', () => {
     const result = normalizeRuntimeTuning({ botCount: 20 });
     expect(result.teamCount).toBe(2);
     expect(result.initialTeamSize).toBe(10);
+  });
+
+  it('merges stored user overrides over the build-time tuning file', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalStorage = globalThis.localStorage;
+    const storage = {
+      _store: new Map([[
+        'fairy-arena-runtime-tuning',
+        JSON.stringify({ version: 2, mode: 'patch', values: { masterVolume: 0.35, shootAudioStyle: 'flak' } }),
+      ]]),
+      getItem(key) { return this._store.has(key) ? this._store.get(key) : null; },
+      setItem(key, value) { this._store.set(key, value); },
+      removeItem(key) { this._store.delete(key); },
+    };
+
+    globalThis.localStorage = storage;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ playerFlightSpeed: 1.8, masterVolume: 1, shootAudioStyle: 'classic' }),
+    }));
+
+    try {
+      const result = await loadRuntimeTuning({ preferFile: true });
+      expect(result.playerFlightSpeed).toBe(1.8);
+      expect(result.masterVolume).toBe(0.35);
+      expect(result.shootAudioStyle).toBe('flak');
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.localStorage = originalStorage;
+    }
   });
 });
