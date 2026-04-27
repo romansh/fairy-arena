@@ -912,7 +912,8 @@ function addCylindricalAccents(root, config) {
   root.add(bottomRing);
 
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x20455d, emissiveIntensity: 0.1, roughness: 0.3 });
-  const ribCount = 14;
+  const footprint = Math.sqrt(Math.max(1, config.width * config.depth));
+  const ribCount = Math.max(8, Math.min(14, Math.round(footprint / 4)));
   const ribGeometry = new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22);
   const ribInstances = new THREE.InstancedMesh(ribGeometry, ribMat, ribCount);
   const ribDummy = new THREE.Object3D();
@@ -1132,7 +1133,7 @@ function addGlassColumns(root, config) {
   const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: true, roughness: 0.08, metalness: 0.22 });
   const ringMat = createAccentMaterial(0x90efff, { emissiveIntensity: 0.42, transparent: true, opacity: 0.76, depthWrite: false });
   const footprint = Math.sqrt(Math.max(1, config.width * config.depth));
-  const columnCount = THREE.MathUtils.clamp(Math.round(4 + footprint / 28), 4, 8);
+  const columnCount = footprint < 20 ? 2 : THREE.MathUtils.clamp(Math.round(4 + footprint / 28), 4, 8);
   const anchors = getDistributedInteriorAnchors(config, columnCount, 2.8);
   const columnBaseY = Math.max(0.9, config.height * 0.08);
   const stepCount = Math.max(1, Math.round(config.glassColumnHeightFifths));
