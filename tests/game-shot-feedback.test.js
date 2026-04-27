@@ -45,21 +45,34 @@ describe('Game shot feedback', () => {
     const bot = { id: 2, type: 'bot', color: 0xff6677, mesh: null };
     const direction = new THREE.Vector3(1, 0.1, 0).normalize();
     const position = new THREE.Vector3(2, 3, 4);
+    const endPoint = new THREE.Vector3(9, 3.7, 4);
     const perfNow = vi.spyOn(performance, 'now');
 
     // Player emits once, second shot throttled; bot shot still emits independently.
     perfNow.mockReturnValueOnce(1000);
-    game._onPlasmaFired({ owner: game.player, direction, position, power: 1 });
+    game._onPlasmaFired({ owner: game.player, direction, position, endPoint, power: 1 });
     perfNow.mockReturnValueOnce(1050);
-    game._onPlasmaFired({ owner: game.player, direction, position, power: 1 });
+    game._onPlasmaFired({ owner: game.player, direction, position, endPoint, power: 1 });
     perfNow.mockReturnValueOnce(1060);
-    game._onPlasmaFired({ owner: bot, direction, position, power: 1 });
+    game._onPlasmaFired({ owner: bot, direction, position, endPoint, power: 1 });
 
     expect(game.tracers.add).toHaveBeenCalledTimes(2);
-    expect(game.tracers.add).toHaveBeenNthCalledWith(1, position, direction, 0x66ccff, { thickness: 0.16, length: 3.8 });
-    expect(game.tracers.add).toHaveBeenNthCalledWith(2, position, direction, 0xff6677);
+    expect(game.tracers.add).toHaveBeenNthCalledWith(1, position, direction, 0x66ccff, expect.objectContaining({ thickness: 0.16, distance: expect.any(Number) }));
+    expect(game.tracers.add).toHaveBeenNthCalledWith(2, position, direction, 0xff6677, expect.objectContaining({ distance: expect.any(Number) }));
 
     perfNow.mockRestore();
+  });
+
+  it('plays shoot audio only on the first shot of a burst', () => {
+    const game = Object.create(Game.prototype);
+    game.player = { id: 1, type: 'player' };
+    game.audio = { playShootStyle: vi.fn() };
+    game._shootAudioStyle = 'classic';
+
+    game._playShootSound({ owner: game.player, burstIndex: 0 }, 0);
+    game._playShootSound({ owner: game.player, burstIndex: 1 }, 0);
+
+    expect(game.audio.playShootStyle).toHaveBeenCalledTimes(1);
   });
 
   it('triggers chromatic pulse when the player gets hit by plasma', () => {

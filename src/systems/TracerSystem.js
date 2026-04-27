@@ -48,9 +48,10 @@ export class TracerSystem {
    * @param {number} [opts.life=0.16]   - Seconds before the tracer vanishes
    * @param {number} [opts.speed=44]    - Units per second the streak travels
    * @param {number} [opts.length=2.5]  - Visible streak length in world units
+   * @param {number} [opts.distance]    - Full tracer distance to the impact point
    * @param {number} [opts.thickness=0.09] - Streak diameter in world units
    */
-  add(origin, direction, colorHex, { life = 0.16, speed = 44, length = 2.5, thickness = 0.09 } = {}) {
+  add(origin, direction, colorHex, { life = 0.16, speed = 44, length = 2.5, distance = null, thickness = 0.09 } = {}) {
     if (this._tracers.length >= MAX_TRACERS) return;
     const c = new THREE.Color(colorHex);
     this._tracers.push({
@@ -62,6 +63,7 @@ export class TracerSystem {
       maxLife: life,
       speed,
       length,
+      distance: Number.isFinite(distance) ? Math.max(0.001, distance) : null,
       thickness,
     });
   }
@@ -83,10 +85,11 @@ export class TracerSystem {
       const t = this._tracers[i];
       const alpha = t.life / t.maxLife;
 
-      const headDist = t.speed * t.time;
-      const tailDist = Math.max(0, headDist - t.length);
-      const length = Math.max(0.001, headDist - tailDist);
-      const midDist = (headDist + tailDist) * 0.5;
+      const staticDistance = Number.isFinite(t.distance) ? t.distance : null;
+      const headDist = staticDistance ?? (t.speed * t.time);
+      const tailDist = staticDistance == null ? Math.max(0, headDist - t.length) : 0;
+      const length = Math.max(0.001, staticDistance ?? (headDist - tailDist));
+      const midDist = staticDistance == null ? (headDist + tailDist) * 0.5 : length * 0.5;
 
       _tmpPosition.set(
         t.ox + t.dx * midDist,

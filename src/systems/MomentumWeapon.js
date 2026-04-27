@@ -37,6 +37,8 @@ const _beamQuat = new THREE.Quaternion();
 const _beamGeoCache = new Map();
 const _beamMatCache = new Map();
 const _rayCandidates = []; // reusable buffer for spatial-grid ray queries
+const BURST_SHOT_COUNT = 4;
+const BURST_INTERVAL_MS = 52;
 
 function _getBeamGeo(typeKey, r, len, segH, segV) {
   const roundedLen = Math.round(len * 10) / 10;
@@ -257,11 +259,22 @@ export class MomentumWeapon {
     this._beamLines = [];
     this._hitscanHits = []; // hitscan beam visuals
     this._arena = null;
+    this._burstStates = new WeakMap();
+  }
+
+  _getBurstState(fairy) {
+    let state = this._burstStates.get(fairy);
+    if (!state) {
+      state = { remaining: 0, nextShotAt: 0, burstId: 0 };
+      this._burstStates.set(fairy, state);
+    }
+    return state;
   }
 
   update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
     const newShots = [];
     this._arena = arena ?? null;
+    const now = performance.now();
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
     this._updateBeamLines(dt, scene);
@@ -269,116 +282,35 @@ export class MomentumWeapon {
     for (const fairy of fairies) {
       if (fairy.isDead) continue;
 
+      const burstState = this._getBurstState(fairy);
+      if (burstState.remaining > 0) {
+        if (now >= burstState.nextShotAt) {
+          const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
+            burstIndex: BURST_SHOT_COUNT - burstState.remaining,
+            burstSize: BURST_SHOT_COUNT,
+            burstId: burstState.burstId,
+          });
+          if (shot) newShots.push(shot);
+          burstState.remaining -= 1;
+          burstState.nextShotAt = now + BURST_INTERVAL_MS;
+        }
+        continue;
+      }
+
       if (fairy.canFire()) {
         if (fairy.type !== 'bot' && !fairy.intentToFire) continue;
-        
-        _tmpTargets.length = 0;
-        for (let i = 0; i < fairies.length; i++) {
-          if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
-        }
-        const fallbackDir = fairy.getAimDirection(_tmpTargets);
-        const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
-        const power = 1.0;
-        const dir = fairy.type === 'player'
-          ? getPlayerShotDirection(
-            origin,
-            camera,
-            fallbackDir,
-            fairies,
-            fairy,
-            cloud,
-            LASER_RANGE,
-            _playerAimDir,
-          )
-          : fallbackDir;
-
-        fairy.onFire(); // instant recharge implies we still call fire to reset but we should change cooldown
-        
-        let hit = null;
-        let hitCloud = false;
-        let hitDistance = LASER_RANGE;
-
-        // Broad-phase: narrow entity candidates to cells along the ray.
-        // Falls back to full fairies array when no grid is supplied.
-        const hitCandidates = spatialGrid
-          ? (spatialGrid.queryRayInto(origin, dir, LASER_RANGE, _rayCandidates), _rayCandidates)
-          : fairies;
-
-        for (let i = 0; i < hitCandidates.length; i++) {
-          const target = hitCandidates[i];
-          if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
-
-          const distance = intersectRayMovingSphere(
-            origin,
-            dir,
-            target.previousPosition ?? target.position,
-            target.position,
-            getEntityAimRadius(target, origin),
-            hitDistance,
-          );
-          if (distance !== null && distance < hitDistance) {
-            hitDistance = distance;
-            hit = target;
-            hitCloud = false;
-          }
-        }
-
-        if (cloud && cloud.health > 0) {
-          const cloudDistance = this._intersectSphere(origin, dir, cloud.position, cloud.radius, hitDistance);
-          if (cloudDistance !== null && cloudDistance < hitDistance) {
-            hitDistance = cloudDistance;
-            hit = null;
-            hitCloud = true;
-          }
-        }
-
-        const staticHit = this._intersectArenaDecor(origin, dir, this._arena, hitDistance);
-        if (staticHit && staticHit.distance < hitDistance) {
-          hitDistance = staticHit.distance;
-          hit = null;
-          hitCloud = false;
-        }
-        
-        if (hit || hitCloud) {
-          _beamHitPoint.copy(origin).addScaledVector(dir, hitDistance);
-          const hitPointStored = _beamHitPoint.clone();
-          this._hitscanHits.push({
-           type: 'plasma',
-           owner: fairy,
-           direction: dir.clone(),
-           power,
-           position: hitPointStored,
-           endPoint: hitPointStored,
-           hitEntity: hit,
-           hitCloud,
-           sideSign: Math.sign((-dir.z) + dir.x) || 1,
-           distance: hitDistance,
-          });
-        }
-        
-        // Visual: for the player, move the visible slug close to camera so it reads more like FPS.
-        const visualStart = fairy.type === 'player'
-          ? getPlayerVisualOrigin(fairy, camera, dir, _spawnWorld)
-          : origin;
-        _beamVisStart.copy(visualStart);
-        _beamVisEnd.copy(visualStart).addScaledVector(dir, hitDistance);
-        this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.color);
-        
-        newShots.push({
-          owner: fairy,
-          direction: dir.clone(),
-          position: _beamVisStart.clone(),
-          endPoint: _beamVisEnd.clone(),
-          hitEntity: hit,
-          hitCloud,
-          hitObstacle: staticHit?.obstacle ?? null,
-          velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
-          shooterId: fairy.id,
-          power: power,
-          color: fairy.color,
-          isPlayer: fairy.type === 'player',
+        fairy.onFire();
+        burstState.burstId += 1;
+        burstState.remaining = BURST_SHOT_COUNT - 1;
+        burstState.nextShotAt = now + BURST_INTERVAL_MS;
+        const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
+          burstIndex: 0,
+          burstSize: BURST_SHOT_COUNT,
+          burstId: burstState.burstId,
         });
-} }
+        if (shot) newShots.push(shot);
+      }
+    }
 
     // update active rockets — mark expired ones but don't remove yet
     for (const r of this._rockets) {
@@ -390,6 +322,108 @@ export class MomentumWeapon {
     }
 
     return newShots;
+  }
+
+  _emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, { burstIndex = 0, burstSize = 1, burstId = 0 } = {}) {
+    _tmpTargets.length = 0;
+    for (let i = 0; i < fairies.length; i++) {
+      if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
+    }
+    const fallbackDir = fairy.getAimDirection(_tmpTargets);
+    const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
+    const power = 1.0;
+    const dir = fairy.type === 'player'
+      ? getPlayerShotDirection(origin, camera, fallbackDir, fairies, fairy, cloud, LASER_RANGE, _playerAimDir)
+      : fallbackDir;
+
+    let hit = null;
+    let hitCloud = false;
+    let hitDistance = LASER_RANGE;
+
+    const hitCandidates = spatialGrid
+      ? (spatialGrid.queryRayInto(origin, dir, LASER_RANGE, _rayCandidates), _rayCandidates)
+      : fairies;
+
+    for (let i = 0; i < hitCandidates.length; i++) {
+      const target = hitCandidates[i];
+      if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
+
+      const distance = intersectRayMovingSphere(
+        origin,
+        dir,
+        target.previousPosition ?? target.position,
+        target.position,
+        getEntityAimRadius(target, origin),
+        hitDistance,
+      );
+      if (distance !== null && distance < hitDistance) {
+        hitDistance = distance;
+        hit = target;
+        hitCloud = false;
+      }
+    }
+
+    if (cloud && cloud.health > 0) {
+      const cloudDistance = this._intersectSphere(origin, dir, cloud.position, cloud.radius, hitDistance);
+      if (cloudDistance !== null && cloudDistance < hitDistance) {
+        hitDistance = cloudDistance;
+        hit = null;
+        hitCloud = true;
+      }
+    }
+
+    const staticHit = this._intersectArenaDecor(origin, dir, this._arena, hitDistance);
+    if (staticHit && staticHit.distance < hitDistance) {
+      hitDistance = staticHit.distance;
+      hit = null;
+      hitCloud = false;
+    }
+
+    if (hit || hitCloud) {
+      _beamHitPoint.copy(origin).addScaledVector(dir, hitDistance);
+      const hitPointStored = _beamHitPoint.clone();
+      this._hitscanHits.push({
+        type: 'plasma',
+        owner: fairy,
+        direction: dir.clone(),
+        power,
+        position: hitPointStored,
+        endPoint: hitPointStored,
+        hitEntity: hit,
+        hitCloud,
+        sideSign: Math.sign((-dir.z) + dir.x) || 1,
+        distance: hitDistance,
+        burstIndex,
+        burstSize,
+        burstId,
+      });
+    }
+
+    const visualStart = fairy.type === 'player'
+      ? getPlayerVisualOrigin(fairy, camera, dir, _spawnWorld)
+      : origin;
+    _beamVisStart.copy(visualStart);
+    _beamVisEnd.copy(visualStart).addScaledVector(dir, hitDistance);
+    this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.color);
+
+    return {
+      owner: fairy,
+      direction: dir.clone(),
+      position: _beamVisStart.clone(),
+      endPoint: _beamVisEnd.clone(),
+      hitEntity: hit,
+      hitCloud,
+      hitObstacle: staticHit?.obstacle ?? null,
+      velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
+      shooterId: fairy.id,
+      power,
+      color: fairy.color,
+      isPlayer: fairy.type === 'player',
+      distance: hitDistance,
+      burstIndex,
+      burstSize,
+      burstId,
+    };
   }
 
   _firePlasma(fairy, origin, direction, power, scene) {

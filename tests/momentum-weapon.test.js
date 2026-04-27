@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection, getPlayerVisualOrigin } from '../src/systems/MomentumWeapon.js';
 import { buildFollowCameraPose } from '../src/core/Renderer.js';
@@ -7,6 +7,51 @@ import { FAIRY_AIM_COLLISION_RADIUS } from '../src/constants.js';
 import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
 
 describe('MomentumWeapon ricochets', () => {
+  it('fires four plasma shots across a single burst', () => {
+    const weapon = new MomentumWeapon();
+    const scene = { add() {}, remove() {} };
+    const arena = {
+      group: { children: [] },
+      flowers: { getFlowers() { return []; } },
+      getStaticObstacles() { return []; },
+    };
+    const shooter = {
+      id: 1,
+      type: 'player',
+      isDead: false,
+      intentToFire: true,
+      gameState: 'active',
+      position: new THREE.Vector3(0, 1.2, 0),
+      mesh: { userData: {} },
+      color: 0xff5f9f,
+      canFire: vi.fn()
+        .mockReturnValueOnce(true)
+        .mockReturnValue(false),
+      onFire: vi.fn(),
+      getAimDirection() { return new THREE.Vector3(0, 0, -1); },
+    };
+    const perfNow = vi.spyOn(performance, 'now');
+
+    perfNow.mockReturnValueOnce(1000);
+    const shotsA = weapon.update([shooter], 1 / 60, scene, arena, null, null);
+    perfNow.mockReturnValueOnce(1055);
+    const shotsB = weapon.update([shooter], 1 / 60, scene, arena, null, null);
+    perfNow.mockReturnValueOnce(1110);
+    const shotsC = weapon.update([shooter], 1 / 60, scene, arena, null, null);
+    perfNow.mockReturnValueOnce(1165);
+    const shotsD = weapon.update([shooter], 1 / 60, scene, arena, null, null);
+
+    expect(shotsA).toHaveLength(1);
+    expect(shotsB).toHaveLength(1);
+    expect(shotsC).toHaveLength(1);
+    expect(shotsD).toHaveLength(1);
+    expect(shotsA[0].burstIndex).toBe(0);
+    expect(shotsD[0].burstIndex).toBe(3);
+    expect(shooter.onFire).toHaveBeenCalledTimes(1);
+
+    perfNow.mockRestore();
+  });
+
   it('bounces a rocket off the arena wall and arms the fuse instead of exploding immediately', () => {
     const weapon = new MomentumWeapon();
     const wallX = getArenaMaxRadiusAtHeight(5, 0.12) - 0.05;
