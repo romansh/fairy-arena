@@ -328,8 +328,11 @@ export class CloudMonster {
 
     if (this._celebrationMode) {
       this.mesh.visible = true;
-      this.velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
-      this.position.lerp(this._celebrationCenter, Math.min(1, dt * 2.8));
+      // Zero velocity immediately so cloud doesn't drift, then ease to center
+      // using frame-rate-independent lerp (lambda=4 → ~75% closure per second).
+      this.velocity.set(0, 0, 0);
+      const lerpT = 1 - Math.exp(-4 * dt);
+      this.position.lerp(this._celebrationCenter, Math.min(1, lerpT));
       this._updateVisuals(dt);
       this._updateFaceGaze([], dt);
       return { consumedPlayer: false, capturedBots: 0, tailCount: this.tail.length };

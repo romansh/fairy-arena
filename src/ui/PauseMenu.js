@@ -1,13 +1,31 @@
 import { ensureInternalUiTheme } from './InternalUiTheme.js';
 
+function clamp(value, min, max, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(max, Math.max(min, numeric));
+}
+
 export class PauseMenu {
   constructor() {
     this._paused = false;
+    this._view = 'main';
     this._overlay = null;
     this._onResume = null;
     this._onRestart = null;
     this._onExit = null;
     this._onDismiss = null;
+    this._onResumeRequest = null;
+    this._onSettingsChange = null;
+    this._suspendSettingsEvents = false;
+    this._settings = {
+      shape: 'spherical',
+      arenaRadius: 24,
+      arenaHeight: 25,
+      roundCount: 10,
+      initialTeamSize: 3,
+      masterVolume: 1.0,
+    };
     this._build();
   }
 
@@ -19,20 +37,77 @@ export class PauseMenu {
 
     overlay.innerHTML = [
       '<div class="fa-ui-modal-card fa-ui-modal-card--pause">',
+      '<div id="pause-main-view" class="fa-ui-pause-view">',
       '<div class="fa-ui-modal-title">PAUSED</div>',
       '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
+      '<button id="pause-open-settings" class="fa-ui-action fa-ui-action--teal">SETTINGS</button>',
       '<button id="pause-resume" class="fa-ui-action fa-ui-action--pause-resume">RESUME</button>',
       '<button id="pause-restart" class="fa-ui-action fa-ui-action--pause-restart">RESTART</button>',
       '<button id="pause-exit" class="fa-ui-action fa-ui-action--pause-spectator">FREE-FLY SPECTATOR</button>',
+      '</div>',
+      '<div id="pause-settings-view" class="fa-ui-pause-view" style="display:none;min-width:min(90vw,560px)">',
+      '<div class="fa-ui-modal-title">SETTINGS</div>',
+      '<div id="pause-settings-shape" class="fa-ui-modal-subtitle" style="font-size:16px;letter-spacing:0.8px;margin-bottom:12px">ARENA</div>',
+      '<label data-setting-row="arenaRadius" class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Arena Radius</span><span data-setting-out="arenaRadius" class="fa-ui-control-value"></span></div>',
+      '<input data-setting="arenaRadius" class="fa-ui-range" type="range" min="6" max="110" step="0.5" />',
+      '</label>',
+      '<label class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Arena Height</span><span data-setting-out="arenaHeight" class="fa-ui-control-value"></span></div>',
+      '<input data-setting="arenaHeight" class="fa-ui-range" type="range" min="8" max="120" step="0.5" />',
+      '</label>',
+      '<label class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Round Count</span><span data-setting-out="roundCount" class="fa-ui-control-value"></span></div>',
+      '<input data-setting="roundCount" class="fa-ui-range" type="range" min="1" max="20" step="1" />',
+      '</label>',
+      '<label class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Initial Team Size</span><span data-setting-out="initialTeamSize" class="fa-ui-control-value"></span></div>',
+      '<input data-setting="initialTeamSize" class="fa-ui-range" type="range" min="1" max="10" step="1" />',
+      '</label>',
+      '<label class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Master Volume</span><span data-setting-out="masterVolume" class="fa-ui-control-value"></span></div>',
+      '<input data-setting="masterVolume" class="fa-ui-range" type="range" min="0" max="4" step="0.01" />',
+      '</label>',
+      '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">',
+      '<button id="pause-settings-main" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:0">MAIN MENU</button>',
+      '<button id="pause-settings-resume" class="fa-ui-action fa-ui-action--pause-resume" style="width:auto;padding:8px 12px;font-size:15px;margin:0">RESUME</button>',
+      '<button id="pause-settings-restart" class="fa-ui-action fa-ui-action--pause-restart" style="width:auto;padding:8px 12px;font-size:15px;margin:0">RESTART</button>',
+      '<button id="pause-settings-exit" class="fa-ui-action fa-ui-action--pause-spectator" style="width:auto;padding:8px 12px;font-size:15px;margin:0">FREE-FLY</button>',
+      '</div>',
+      '</div>',
       '</div>',
     ].join('');
 
     document.body.appendChild(overlay);
     this._overlay = overlay;
+    this._mainView = overlay.querySelector('#pause-main-view');
+    this._settingsView = overlay.querySelector('#pause-settings-view');
+    this._settingsShapeLabel = overlay.querySelector('#pause-settings-shape');
+    this._settingsRows = {
+      arenaRadius: overlay.querySelector('[data-setting-row="arenaRadius"]'),
+    };
+    this._settingsInputs = {
+      arenaRadius: overlay.querySelector('[data-setting="arenaRadius"]'),
+      arenaHeight: overlay.querySelector('[data-setting="arenaHeight"]'),
+      roundCount: overlay.querySelector('[data-setting="roundCount"]'),
+      initialTeamSize: overlay.querySelector('[data-setting="initialTeamSize"]'),
+      masterVolume: overlay.querySelector('[data-setting="masterVolume"]'),
+    };
+    this._settingsOutputs = {
+      arenaRadius: overlay.querySelector('[data-setting-out="arenaRadius"]'),
+      arenaHeight: overlay.querySelector('[data-setting-out="arenaHeight"]'),
+      roundCount: overlay.querySelector('[data-setting-out="roundCount"]'),
+      initialTeamSize: overlay.querySelector('[data-setting-out="initialTeamSize"]'),
+      masterVolume: overlay.querySelector('[data-setting-out="masterVolume"]'),
+    };
 
+    overlay.querySelector('#pause-open-settings').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._setView('settings');
+    });
     overlay.querySelector('#pause-resume').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.resume();
+      this.requestResume();
     });
     overlay.querySelector('#pause-restart').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -44,15 +119,111 @@ export class PauseMenu {
       if (this._onExit) this._onExit();
       this.close({ invokeResume: false });
     });
+    overlay.querySelector('#pause-settings-main').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._setView('main');
+    });
+    overlay.querySelector('#pause-settings-resume').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.requestResume();
+    });
+    overlay.querySelector('#pause-settings-restart').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this._onRestart) this._onRestart();
+      this.resume();
+    });
+    overlay.querySelector('#pause-settings-exit').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this._onExit) this._onExit();
+      this.close({ invokeResume: false });
+    });
+
+    for (const [key, input] of Object.entries(this._settingsInputs)) {
+      if (!input) continue;
+      input.addEventListener('input', (event) => this._handleSettingInput(event, key, false));
+      input.addEventListener('change', (event) => this._handleSettingInput(event, key, true));
+    }
+
+    const card = overlay.querySelector('.fa-ui-modal-card--pause');
     overlay.addEventListener('click', (e) => {
-      // Allow clicks on buttons to be handled by their own listeners.
-      if (e.target.closest('button')) return;
+      if (card && card.contains(e.target)) return;
       if (this._onDismiss) {
         this._onDismiss();
         return;
       }
-      this.resume();
+      this.requestResume();
     });
+  }
+
+  _setView(view = 'main') {
+    this._view = view === 'settings' ? 'settings' : 'main';
+    if (this._mainView?.style) this._mainView.style.display = this._view === 'main' ? 'block' : 'none';
+    if (this._settingsView?.style) this._settingsView.style.display = this._view === 'settings' ? 'block' : 'none';
+  }
+
+  _normalizeSettings(settings = {}) {
+    const shape = settings.shape === 'rectangular' || settings.shape === 'cylindrical' || settings.shape === 'spherical'
+      ? settings.shape
+      : (this._settings?.shape ?? 'spherical');
+    return {
+      shape,
+      arenaRadius: clamp(settings.arenaRadius, 6, 110, this._settings?.arenaRadius ?? 24),
+      arenaHeight: clamp(settings.arenaHeight, 8, 120, this._settings?.arenaHeight ?? 25),
+      roundCount: Math.round(clamp(settings.roundCount, 1, 20, this._settings?.roundCount ?? 10)),
+      initialTeamSize: Math.round(clamp(settings.initialTeamSize, 1, 10, this._settings?.initialTeamSize ?? 3)),
+      masterVolume: clamp(settings.masterVolume, 0, 4, this._settings?.masterVolume ?? 1.0),
+    };
+  }
+
+  _formatSettingValue(key, value) {
+    if (key === 'arenaRadius' || key === 'arenaHeight') return `${value.toFixed(1)} m`;
+    if (key === 'roundCount' || key === 'initialTeamSize') return `${Math.round(value)}`;
+    if (key === 'masterVolume') return `${Math.round(value * 100)}%`;
+    return `${value}`;
+  }
+
+  _syncSettingsUi() {
+    this._suspendSettingsEvents = true;
+    for (const [key, input] of Object.entries(this._settingsInputs ?? {})) {
+      if (!input) continue;
+      input.value = `${this._settings[key]}`;
+      const out = this._settingsOutputs?.[key];
+      if (out) out.textContent = this._formatSettingValue(key, this._settings[key]);
+    }
+    this._syncSettingsVisibility();
+    this._suspendSettingsEvents = false;
+  }
+
+  _syncSettingsVisibility() {
+    const showRadius = this._settings.shape === 'spherical' || this._settings.shape === 'cylindrical';
+    if (this._settingsRows?.arenaRadius?.style) {
+      this._settingsRows.arenaRadius.style.display = showRadius ? 'block' : 'none';
+    }
+    if (this._settingsShapeLabel) {
+      this._settingsShapeLabel.textContent = `SHAPE: ${String(this._settings.shape).toUpperCase()}`;
+    }
+  }
+
+  _emitSettingsChange() {
+    if (this._suspendSettingsEvents) return;
+    if (typeof this._onSettingsChange !== 'function') return;
+    this._onSettingsChange({ ...this._settings });
+  }
+
+  _handleSettingInput(event, key, commit = false) {
+    if (!event?.currentTarget) return;
+    let nextValue = Number(event.currentTarget.value);
+    if (key === 'roundCount' || key === 'initialTeamSize') {
+      nextValue = Math.round(nextValue);
+    }
+
+    this._settings = this._normalizeSettings({ ...this._settings, [key]: nextValue });
+    const out = this._settingsOutputs?.[key];
+    if (out) out.textContent = this._formatSettingValue(key, this._settings[key]);
+
+    if (key === 'masterVolume' || commit) {
+      this._emitSettingsChange();
+    }
   }
 
   get isPaused() { return this._paused; }
@@ -60,8 +231,10 @@ export class PauseMenu {
   close({ invokeResume = false } = {}) {
     if (!this._paused) return;
     this._paused = false;
-    this._overlay.style.display = 'none';
+    if (this._overlay?.style) this._overlay.style.display = 'none';
     this._onDismiss = null;
+    this._onResumeRequest = null;
+    this._setView('main');
     if (invokeResume && this._onResume) this._onResume();
   }
 
@@ -77,16 +250,32 @@ export class PauseMenu {
     if (this._paused) return;
     this._paused = true;
     this._onResume = onResume;
+    this._onResumeRequest = typeof options.onResumeRequest === 'function' ? options.onResumeRequest : null;
     this._onRestart = onRestart;
     this._onExit = onExit;
     this._onDismiss = typeof options.onDismiss === 'function' ? options.onDismiss : null;
+    this._onSettingsChange = typeof options.onSettingsChange === 'function' ? options.onSettingsChange : null;
+    this._settings = this._normalizeSettings(options.settings ?? this._settings);
+    this._syncSettingsUi();
+
     const roundLabel = this._overlay?.querySelector?.('#pause-round-label');
     if (roundLabel) roundLabel.textContent = options.roundLabel ?? 'ROUND 1';
+    this._setView(options.defaultView === 'settings' ? 'settings' : 'main');
     this._overlay.style.display = 'flex';
-    if (document.pointerLockElement) document.exitPointerLock();
+    if (options.releasePointerLock !== false && document.pointerLockElement) {
+      document.exitPointerLock();
+    }
   }
 
   resume() {
     this.close({ invokeResume: true });
+  }
+
+  requestResume() {
+    if (typeof this._onResumeRequest === 'function') {
+      this._onResumeRequest();
+      return;
+    }
+    this.resume();
   }
 }

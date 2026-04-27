@@ -27,7 +27,7 @@ const TEXTURE_STYLE_PRESETS = Object.freeze({
   tiles: Object.freeze({ color: 0xe3d6c4, roughness: 0.64, metalness: 0.04, emissive: 0x241d17, emissiveIntensity: 0.05, opacity: 1 }),
   'warning-stripes': Object.freeze({ color: 0xc7853e, roughness: 0.44, metalness: 0.18, emissive: 0x5e3208, emissiveIntensity: 0.22, opacity: 0.96 }),
 });
-const CEILING_LED_COLORS = [0x87ddff, 0xffb1d6, 0xffe39b, 0xb8f7ff, 0xd2c4ff, 0xffc7a8];
+const CEILING_LED_COLORS = [0x36d9ff, 0xff6fbe, 0xffd76a, 0x7cf4ff, 0xa78bff, 0xffa364];
 
 function addSoftCloudBlobs(ctx, width, height, count = 28) {
   for (let i = 0; i < count; i++) {
@@ -871,7 +871,11 @@ function addCylindricalAccents(root, config) {
     ribDummy.lookAt(0, ribDummy.position.y, 0);
     ribDummy.updateMatrix();
     ribInstances.setMatrixAt(index, ribDummy.matrix);
+  }
+  ribInstances.instanceMatrix.needsUpdate = true;
+  root.add(ribInstances);
 
+  for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);
     const light = tagAccentMesh(
       new THREE.Mesh(
@@ -882,12 +886,11 @@ function addCylindricalAccents(root, config) {
       dividerNeonEnabled,
       'radial',
     );
+    const angle = (index / ribCount) * Math.PI * 2;
     light.position.set(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
     light.lookAt(0, light.position.y, 0);
     root.add(light);
   }
-  ribInstances.instanceMatrix.needsUpdate = true;
-  root.add(ribInstances);
 
   for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);

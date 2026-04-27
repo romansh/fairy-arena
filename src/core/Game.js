@@ -15,11 +15,8 @@ import { JuiceSystem } from '../systems/JuiceSystem.js';
 import { emitRocketFlightEffects, emitLauncherBackblast } from '../systems/RocketEffects.js';
 import { applyBalancedFlight } from '../systems/FlightModel.js';
 import { emitFairyDeathEffects } from '../systems/DeathEffects.js';
-import { WowDetector } from '../replay/WowDetector.js';
-import { ReplayCamera } from '../replay/ReplayCamera.js';
 import { HUD } from '../ui/HUD.js';
 import { StartFlowController } from '../ui/StartFlowController.js';
-import { ReplayOverlay } from '../ui/ReplayOverlay.js';
 import { TuningPanel } from '../ui/TuningPanel.js';
 import { ArenaEditorPanel } from '../ui/ArenaEditorPanel.js';
 import { ArenaPreview } from '../ui/ArenaPreview.js';
@@ -74,6 +71,7 @@ const KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS = 10;
 const KNOCKBACK_TRAIL_MIN_LENGTH_METERS = 3;
 const KNOCKBACK_TRAIL_MAX_LENGTH_METERS = 30;
 const SHOOT_AUDIO_STYLE_STORAGE_KEY = 'fairy-arena-shoot-audio-style';
+const MASTER_VOLUME_STORAGE_KEY = 'fairy-arena-master-volume';
 
 const ROUND_ADVANCE_COPY = {
   2: { line1: '+1 Fairy per team', line2: 'Speed increased', line3: '' },
@@ -94,6 +92,12 @@ function _pick(arr) {
 function getShotPowerMultiplier(setting = 5) {
   const normalized = THREE.MathUtils.clamp((setting - 1) / 39, 0, 1);
   return THREE.MathUtils.lerp(0.5, 20, normalized);
+}
+
+function clampFinite(value, min, max, fallback) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return clamp(numeric, min, max);
 }
 
 export function getAvailableObjectiveTeams(bots) {
@@ -138,6 +142,8 @@ export class Game {
     this.input = new Input(canvas);
     this.physics = new Physics(this.arenaConfig);
     this.audio = new Audio();
+    this._masterVolume = this._loadMasterVolume();
+    this.audio.setMasterVolume(this._masterVolume);
 
     // arena
     this.arena = new Greenhouse(this.renderer.scene, this.arenaConfig);
@@ -152,8 +158,6 @@ export class Game {
     this.particles = new ParticleSystem(this.renderer.scene);
     this.tracers = new TracerSystem(this.renderer.scene);
     this.juice = new JuiceSystem(this.renderer);
-    this.wowDetector = new WowDetector();
-    this.replayCamera = new ReplayCamera(this.renderer);
     this.environmentBuilder = new EnvironmentBuilder({
       arena: this.arena,
       physics: this.physics,
@@ -174,7 +178,6 @@ export class Game {
     this.hud = new HUD(this.renderer);
     this.startFlow = new StartFlowController();
     this.respawnFlow = new RespawnController();
-    this.replayOverlay = new ReplayOverlay();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
     this.pauseMenu = new PauseMenu();
@@ -238,6 +241,9 @@ export class Game {
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
     this._pointerUnlockGraceUntil = 0;
     this._pointerRelockAfter = 0;
+    this._pauseResumePending = false;
+    this._pointerLockHintMessage = 'Click to continue flying';
+    this._intentionalPointerUnlockUntil = 0;
     this._roundDurationSec = 180;
     this._roundTimeRemainingSec = this._roundDurationSec;
     this._overtimeTriggered = false;
@@ -275,6 +281,7 @@ export class Game {
     this.input.onFirstInteraction(() => {
       this.audio.init();
       this.audio.resume();
+      this.audio.setMasterVolume(this._masterVolume);
     });
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
@@ -294,24 +301,16 @@ export class Game {
     this._enterFreeSpectatorMode = this._enterFreeSpectatorMode.bind(this);
     this._restorePlayerFromFreeSpectator = this._restorePlayerFromFreeSpectator.bind(this);
     this._updateFreeSpectator = this._updateFreeSpectator.bind(this);
+    this._requestPauseResume = this._requestPauseResume.bind(this);
+    this._finalizePauseResume = this._finalizePauseResume.bind(this);
+    this._handlePauseToggleKeyDown = this._handlePauseToggleKeyDown.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
     this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
+    this._requestPointerLockFromUserGesture = this._requestPointerLockFromUserGesture.bind(this);
     this._onCrosshairPointerMove = this._onCrosshairPointerMove.bind(this);
 
     // Esc → pause menu (item 24)
-    this._onKeyDown = (e) => {
-      if (e.repeat) return;
-      if (e.code === 'F8') {
-        e.preventDefault();
-        this._toggleShootAudioStyle();
-        return;
-      }
-      if (e.key === 'Escape' || e.code === 'Space' || e.code === 'Tab') {
-        e.preventDefault();
-        this._openPauseMenu({ toggle: true });
-      }
-    };
-    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keydown', this._handlePauseToggleKeyDown);
     window.addEventListener('pointermove', this._onCrosshairPointerMove, { passive: true });
     window.addEventListener('mousemove', this._onCrosshairPointerMove, { passive: true });
 
@@ -327,14 +326,14 @@ export class Game {
     document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
-  _openPauseMenu({ toggle = false } = {}) {
+  _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main' } = {}) {
+    this._setPointerLockHintMessage();
     const wasFreeSpectator = this._freeSpectatorState?.active === true;
+    if (releasePointerLock && globalThis?.document?.pointerLockElement) {
+      this._intentionalPointerUnlockUntil = performance.now() + 750;
+    }
     const onResume = () => {
-      this.hud?.setPauseMode?.(false);
-      if (this._freeSpectatorState.active) {
-        this._restorePlayerFromFreeSpectator();
-      }
-      this._requestPointerLockSafely();
+      this._requestPauseResume();
     };
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
     const onExit = () => {
@@ -342,18 +341,33 @@ export class Game {
       this._enterFreeSpectatorMode();
     };
     const pauseOptions = {
+      defaultView,
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
+      settings: this._buildPauseSettingsState(),
+      onSettingsChange: (nextSettings) => {
+        this._applyPauseSettings(nextSettings);
+      },
+      onResumeRequest: () => {
+        this._requestPauseResume();
+      },
+      releasePointerLock,
       onDismiss: () => {
         this.pauseMenu?.close?.({ invokeResume: false });
+        this._pauseResumePending = false;
         this.hud?.setPauseMode?.(false);
         if (!wasFreeSpectator && this._freeSpectatorState.active) {
           this._restorePlayerFromFreeSpectator();
         }
+        this._reacquirePointerLockAfterPause();
       },
     };
     if (toggle) {
-      this.pauseMenu.toggle(onResume, onRestart, onExit, pauseOptions);
-      this.hud?.setPauseMode?.(this.pauseMenu?.isPaused === true);
+      if (this.pauseMenu?.isPaused) {
+        this._requestPauseResume();
+      } else {
+        this.pauseMenu.toggle(onResume, onRestart, onExit, pauseOptions);
+        this.hud?.setPauseMode?.(this.pauseMenu?.isPaused === true);
+      }
       return;
     }
 
@@ -361,30 +375,221 @@ export class Game {
     this.hud?.setPauseMode?.(true);
   }
 
+  _handlePauseToggleKeyDown(e) {
+    if (e.repeat) return;
+    if (e.code === 'F8') {
+      e.preventDefault();
+      this._toggleShootAudioStyle();
+      return;
+    }
+
+    const isPauseKey = e.key === 'Escape' || e.code === 'Space' || e.code === 'Tab';
+    if (!isPauseKey) return;
+
+    e.preventDefault();
+    if (this.pauseMenu?.isPaused) {
+      if (e.key === 'Escape') {
+        this._requestPauseResume({ allowPointerLockFallback: true });
+        return;
+      }
+      this._requestPauseResume();
+      return;
+    }
+
+    this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+  }
+
+  _requestPauseResume({ allowPointerLockFallback = false } = {}) {
+    if (!this.pauseMenu?.isPaused) return;
+
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked) {
+      this._setPointerLockHintMessage();
+      this._finalizePauseResume();
+      return;
+    }
+
+    if (allowPointerLockFallback) {
+      this._setPointerLockHintMessage('Escape released cursor. Click to continue');
+      this._finalizePauseResume();
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+      return;
+    }
+
+    this._setPointerLockHintMessage();
+    this._pauseResumePending = true;
+    this._setPointerUnlockGrace(1200);
+    const didRequest = this._requestPointerLockFromUserGesture();
+    if (!didRequest) {
+      this._pauseResumePending = false;
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+    }
+  }
+
+  _finalizePauseResume() {
+    this._pauseResumePending = false;
+    this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
+    this.pauseMenu?.close?.({ invokeResume: false });
+    this.hud?.setPauseMode?.(false);
+    if (this._freeSpectatorState.active) {
+      this._restorePlayerFromFreeSpectator();
+    }
+    this._setPointerUnlockGrace(1200);
+  }
+
+  _buildPauseSettingsState() {
+    const width = Number(this.arenaConfig?.width ?? 48);
+    const depth = Number(this.arenaConfig?.depth ?? 48);
+    return {
+      shape: this.arenaConfig?.shape ?? 'spherical',
+      arenaRadius: Math.min(width, depth) * 0.5,
+      arenaHeight: Number(this.arenaConfig?.height ?? 25),
+      roundCount: Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS),
+      initialTeamSize: Math.round(this.runtimeTuning?.initialTeamSize ?? 3),
+      masterVolume: this._masterVolume,
+    };
+  }
+
+  _applyPauseSettings(nextSettings = {}) {
+    if (!nextSettings || typeof nextSettings !== 'object') return;
+
+    const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 4, this._masterVolume ?? 1);
+    if (Math.abs(desiredVolume - this._masterVolume) > 0.0001) {
+      this._setMasterVolume(desiredVolume);
+    }
+
+    const currentTeamSize = Math.round(this.runtimeTuning?.initialTeamSize ?? 3);
+    const desiredTeamSize = Math.round(clampFinite(nextSettings.initialTeamSize, 1, 10, currentTeamSize));
+    if (desiredTeamSize !== currentTeamSize) {
+      this.applyRuntimeTuning({
+        ...this.runtimeTuning,
+        initialTeamSize: desiredTeamSize,
+      });
+    }
+
+    const currentHeight = Number(this.arenaConfig?.height ?? 25);
+    const currentRoundCount = Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS);
+    const desiredHeight = clampFinite(nextSettings.arenaHeight, 8, 120, currentHeight);
+    const desiredRoundCount = Math.round(clampFinite(nextSettings.roundCount, 1, 20, currentRoundCount));
+
+    let nextArenaConfig = this.arenaConfig;
+    let arenaChanged = false;
+
+    if (Math.abs(desiredHeight - currentHeight) > 0.0001) {
+      nextArenaConfig = { ...nextArenaConfig, height: desiredHeight };
+      arenaChanged = true;
+    }
+    if (desiredRoundCount !== currentRoundCount) {
+      nextArenaConfig = { ...nextArenaConfig, roundCount: desiredRoundCount };
+      arenaChanged = true;
+    }
+
+    const shape = this.arenaConfig?.shape;
+    if (shape === 'spherical' || shape === 'cylindrical') {
+      const currentRadius = Math.min(
+        Number(this.arenaConfig?.width ?? 48),
+        Number(this.arenaConfig?.depth ?? 48),
+      ) * 0.5;
+      const desiredRadius = clampFinite(nextSettings.arenaRadius, 6, 110, currentRadius);
+      if (Math.abs(desiredRadius - currentRadius) > 0.0001) {
+        const diameter = desiredRadius * 2;
+        nextArenaConfig = {
+          ...nextArenaConfig,
+          width: diameter,
+          depth: diameter,
+        };
+        arenaChanged = true;
+      }
+    }
+
+    if (arenaChanged) {
+      this.applyArenaConfig(nextArenaConfig);
+    }
+  }
+
   _handlePointerLockChange(isLocked) {
     if (isLocked) {
+      this._setPointerLockHintMessage();
+      if (this._pauseResumePending && this.pauseMenu?.isPaused) {
+        this._finalizePauseResume();
+        return;
+      }
       this._pointerRelockAfter = 0;
       this.hud?.hidePointerLockHint?.();
       return;
     }
+
+    if (this._pauseResumePending) {
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+      return;
+    }
+
     this._pointerRelockAfter = performance.now() + 1100;
     if (!this.input?.anyClickEver || this.input?.isTouchDevice) return;
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
     if (!this._running || this.respawnFlow?.isDeathBeatActive?.()) return;
-    if (performance.now() < this._pointerUnlockGraceUntil) {
-      this.hud?.showPointerLockHint?.('Click to continue flying');
+    if (performance.now() < this._pointerUnlockGraceUntil || performance.now() < this._intentionalPointerUnlockUntil) {
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
       return;
     }
     this._openPauseMenu();
   }
 
-  _requestPointerLockSafely() {
-    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return;
-    if (performance.now() < this._pointerRelockAfter) {
-      this._setPointerUnlockGrace(1200);
+  _setPointerLockHintMessage(message = 'Click to continue flying') {
+    if (typeof message === 'string' && message.trim().length > 0) {
+      this._pointerLockHintMessage = message;
       return;
+    }
+    this._pointerLockHintMessage = 'Click to continue flying';
+  }
+
+  _getPointerLockHintMessage() {
+    if (typeof this._pointerLockHintMessage === 'string' && this._pointerLockHintMessage.trim().length > 0) {
+      return this._pointerLockHintMessage;
+    }
+    return 'Click to continue flying';
+  }
+
+  _requestPointerLockFromUserGesture() {
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
+    this._pointerRelockAfter = 0;
+    try {
+      this.canvas.focus?.({ preventScroll: true });
+    } catch {
+      // Ignore focus errors on unsupported canvas implementations.
+    }
+    try {
+      const maybePromise = this.canvas.requestPointerLock();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          this._pointerRelockAfter = performance.now() + 900;
+          if (!this.pauseMenu?.isPaused) {
+            this._reacquirePointerLockAfterPause();
+          }
+        });
+      }
+      return true;
+    } catch {
+      this._pointerRelockAfter = performance.now() + 900;
+      if (!this.pauseMenu?.isPaused) {
+        this._reacquirePointerLockAfterPause();
+      }
+      return false;
+    }
+  }
+
+  _requestPointerLockSafely({ force = false } = {}) {
+    if (this.pauseMenu?.isPaused) return false;
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
+    if (!force && performance.now() < this._pointerRelockAfter) {
+      this._setPointerUnlockGrace(1200);
+      return false;
+    }
+    try {
+      this.canvas.focus?.({ preventScroll: true });
+    } catch {
+      // Ignore focus errors on unsupported canvas implementations.
     }
     try {
       const maybePromise = this.canvas.requestPointerLock();
@@ -394,16 +599,32 @@ export class Game {
           this._setPointerUnlockGrace(1200);
         });
       }
+      return true;
     } catch {
       this._pointerRelockAfter = performance.now() + 1100;
       this._setPointerUnlockGrace(1200);
+      return false;
     }
+  }
+
+  _reacquirePointerLockAfterPause() {
+    // Pause closes can race with async pointerlockchange; retry once on the
+    // next frame and once shortly after to recover without requiring a click.
+    this._requestPointerLockSafely({ force: true });
+    const raf = globalThis?.requestAnimationFrame;
+    const defer = typeof raf === 'function' ? raf : (cb) => setTimeout(cb, 0);
+    defer(() => {
+      this._requestPointerLockSafely({ force: true });
+      setTimeout(() => {
+        this._requestPointerLockSafely({ force: true });
+      }, 90);
+    });
   }
 
   _setPointerUnlockGrace(durationMs = 1400) {
     this._pointerUnlockGraceUntil = performance.now() + durationMs;
     if (!this.input?.isPointerLocked && this.input?.anyClickEver && !this.input?.isTouchDevice) {
-      this.hud?.showPointerLockHint?.('Click to continue flying');
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
     }
   }
 
@@ -416,8 +637,35 @@ export class Game {
     const showHint = !this.input?.isPointerLocked
       && this.input?.anyClickEver
       && performance.now() < this._pointerUnlockGraceUntil;
-    if (showHint) this.hud.showPointerLockHint?.('Click to continue flying');
+    if (showHint) this.hud.showPointerLockHint?.(this._getPointerLockHintMessage());
     else this.hud.hidePointerLockHint?.();
+  }
+
+  _loadMasterVolume() {
+    const storage = globalThis?.localStorage;
+    if (!storage?.getItem) return 1;
+    try {
+      const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
+      return clampFinite(stored, 0, 4, 1);
+    } catch {
+      return 1;
+    }
+  }
+
+  _persistMasterVolume(volume = this._masterVolume) {
+    const storage = globalThis?.localStorage;
+    if (!storage?.setItem) return;
+    try {
+      storage.setItem(MASTER_VOLUME_STORAGE_KEY, `${volume}`);
+    } catch {
+      // Ignore storage failures (private mode/quota).
+    }
+  }
+
+  _setMasterVolume(volume = this._masterVolume) {
+    this._masterVolume = clampFinite(volume, 0, 4, this._masterVolume ?? 1);
+    this.audio?.setMasterVolume?.(this._masterVolume);
+    this._persistMasterVolume(this._masterVolume);
   }
 
   _loadShootAudioStyle() {
@@ -451,7 +699,7 @@ export class Game {
   _playShootSound(owner, distanceToPlayer = 0) {
     const style = this._shootAudioStyle === 'flak' ? 'flak' : 'classic';
     if (owner === this.player) {
-      this.audio.playShootStyle?.(style, 0.78);
+      this.audio.playShootStyle?.(style, 1.0);
       return;
     }
     if (!this.player) return;
@@ -462,7 +710,7 @@ export class Game {
     const now = performance.now();
     this._lastBotShootSoundMs = this._lastBotShootSoundMs ?? 0;
     const elapsed = now - this._lastBotShootSoundMs;
-    const minSpacing = 38;
+    const minSpacing = 90;
     const delay = elapsed < minSpacing ? minSpacing - elapsed : 0;
     this._lastBotShootSoundMs = now + delay;
     if (delay > 0) {
@@ -749,7 +997,7 @@ export class Game {
 
   _getRoundIntroHeadline(roundNumber = this._getRoundNumber()) {
     const safeRound = Math.max(1, Math.round(roundNumber) || 1);
-    if (safeRound <= 1) return 'Push Enemies Into The Cloud';
+    if (safeRound <= 1) return 'Push Enemies Onto The Cloud';
     return `ROUND ${safeRound}`;
   }
 
@@ -886,23 +1134,34 @@ export class Game {
     state.time = Math.min(state.duration, state.time + dt);
     this.cloud?.setCelebrationMode?.(true, state.center);
 
-    let orbitIndex = 0;
+    // Collect active fairies once so phase is evenly distributed around the ring.
+    const active = [];
     for (const fairy of this.allFairies) {
-      if (!fairy || fairy.isDead || fairy.gameState !== 'active') continue;
-      const idPhase = (fairy.id ?? orbitIndex) * 0.57;
-      const angle = state.time * (0.9 + (orbitIndex % 4) * 0.12) + idPhase;
-      const radius = 4.6 + (orbitIndex % 5) * 0.45 + Math.sin(state.time * 1.4 + idPhase) * 0.8;
-      const chaosLift = Math.sin(state.time * 2.1 + idPhase * 1.7) * 1.3;
+      if (fairy && !fairy.isDead && fairy.gameState === 'active') active.push(fairy);
+    }
+    const total = Math.max(1, active.length);
+    const ORBIT_SPEED = 2.33; // rad/s → ~2.7 s per full orbit
+    const phaseStep = (Math.PI * 2) / total;
+
+    for (let i = 0; i < active.length; i++) {
+      const fairy = active[i];
+      const startPhase = phaseStep * i;
+      const angle = state.time * ORBIT_SPEED + startPhase;
+      const radius = 4.6 + (i % 3) * 0.5;
+      const bob = Math.sin(state.time * 0.9 + startPhase) * 0.22;
       fairy.position.set(
         state.center.x + Math.cos(angle) * radius,
-        state.center.y + chaosLift,
+        state.center.y + bob,
         state.center.z + Math.sin(angle) * radius,
       );
       fairy.velocity.set(0, 0, 0);
-      fairy.facingYaw = Math.atan2(state.center.x - fairy.position.x, state.center.z - fairy.position.z) + Math.sin(state.time + idPhase) * 0.22;
-      fairy.lookPitch = Math.sin(state.time * 1.8 + idPhase) * 0.16;
+      // Face toward cloud center smoothly — no wiggle.
+      fairy.facingYaw = Math.atan2(
+        state.center.x - fairy.position.x,
+        state.center.z - fairy.position.z,
+      );
+      fairy.lookPitch = 0;
       fairy.syncMesh?.();
-      orbitIndex += 1;
     }
   }
 
@@ -1834,12 +2093,8 @@ export class Game {
     this._updateRuntimePerformanceBudget(rawDt);
     this._updateMusicState();
 
-    // replay slowmo
-    let timeScale = 1;
-    if (this.replayCamera.isActive) {
-      timeScale = this.replayCamera.update(rawDt);
-    }
-    const dt = Math.max(0.0001, rawDt * timeScale);
+    // time scale
+    const dt = Math.max(0.0001, rawDt);
 
     this._updateFinalVictoryCelebration(dt);
     const celebrationActive = this._finalVictoryCelebration?.active === true;
@@ -1917,9 +2172,11 @@ export class Game {
     // update camera mode
     if (this._freeSpectatorState.active) {
       this.renderer.setCameraMode('spectator-free');
+    } else if (celebrationActive) {
+      this.renderer.setCameraMode('spectator');
     } else if (this.startFlow.shouldSpectate() || this.respawnFlow.isBlockingGameplay()) {
       this.renderer.setCameraMode('spectator');
-    } else if (!this.replayCamera.isActive) {
+    } else {
       this.renderer.setCameraMode('follow');
     }
 
@@ -1964,7 +2221,7 @@ export class Game {
     }
     this.perf.section('physics', performance.now() - t0);
 
-    const activeCameraTarget = this.player.isDead || this.respawnFlow.isBlockingGameplay() ? null : this.player;
+    const activeCameraTarget = (this.player.isDead || this.respawnFlow.isBlockingGameplay() || celebrationActive) ? null : this.player;
     this.renderer.updateCamera(rawDt, activeCameraTarget, this.allFairies);
     this._updateKnockbackTrails();
 
@@ -2094,8 +2351,9 @@ export class Game {
         f._spawnShimmerCooldown = Math.max(0, (f._spawnShimmerCooldown ?? 0) - dt);
 
         if (f.speed > 3 && f._wingTrailCooldown <= 0) {
-          this.particles.emit('wingTrail', f.position);
-          f._wingTrailCooldown = 0.065;
+          const isBotFairy = f.type === 'bot';
+          this.particles.emit('wingTrail', f.position, isBotFairy ? { count: 1 } : undefined);
+          f._wingTrailCooldown = isBotFairy ? 0.14 : 0.065;
         }
 
         if (f.chargeLevel > 0.5 && f._chargeGlowCooldown <= 0) {
@@ -2293,13 +2551,25 @@ export class Game {
         count: 5,
         scale: 0.8 + shot.power * 0.2,
       });
-      // Tracer rounds — one per shooter per ~80 ms to keep the pool lean.
+      // Tracer rounds — emit for all shooters (player + bots) with per-shooter
+      // throttling so total load stays bounded.
       const _now = performance.now();
       const _shooterId = shot.owner?.id ?? -1;
-      this._tracerLastEmit ??= {};
-      if (_now - (this._tracerLastEmit[_shooterId] ?? 0) >= 80) {
-        this._tracerLastEmit[_shooterId] = _now;
-        this.tracers?.add(shot.position, shot.direction, color);
+      this._tracerLastEmit ??= new Map();
+      const _cadenceMs = shot.owner === this.player ? 80 : 95;
+      const _lastEmit = this._tracerLastEmit.get(_shooterId) ?? -Infinity;
+      if (_now - _lastEmit >= _cadenceMs) {
+        this._tracerLastEmit.set(_shooterId, _now);
+        if (shot.owner === this.player) {
+          this.tracers?.add(shot.position, shot.direction, color, { thickness: 0.16, length: 3.8 });
+        } else {
+          this.tracers?.add(shot.position, shot.direction, color);
+        }
+      }
+      if (this._tracerLastEmit.size > 48) {
+        for (const [_id, _time] of this._tracerLastEmit) {
+          if (_now - _time > 1200) this._tracerLastEmit.delete(_id);
+        }
       }
       if (this._shootAudioStyle === 'flak') {
         _muzzleSide.copy(shot.direction).cross(new THREE.Vector3(0, 1, 0));
@@ -2407,9 +2677,6 @@ export class Game {
 
     for (const hit of results.hits) {
       this._registerKnockbackTrail(hit.entity, shot.endPoint);
-      if (hit.damage > 0) {
-        this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
-      }
       if (hit.entity === this.player) {
         const sourcePos = shot.owner?.position
           ?? _hitSourceFallback.copy(shot.endPoint).addScaledVector(shot.direction, -2.2);
@@ -2502,7 +2769,6 @@ export class Game {
       this._registerKnockbackTrail(hit.entity, pos);
       isBigHit = true;
       this.audio.play('hit', 0.6);
-      this.hud.showDamageNumber(hit.entity.position, hit.damage, 'direct', this.renderer.camera);
       if (rocket.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
@@ -2517,7 +2783,6 @@ export class Game {
     }
     for (const hit of results.splashHits) {
       this._registerKnockbackTrail(hit.entity, pos);
-      this.hud.showDamageNumber(hit.entity.position, hit.damage, 'splash', this.renderer.camera);
       if (rocket.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
@@ -2531,7 +2796,6 @@ export class Game {
       this._playLowHealthPain(hit.entity, hit.damage);
     }
     if (results.selfDamage > 0 && rocket.owner === this.player) {
-      this.hud.showDamageNumber(this.player.position, results.selfDamage, 'self', this.renderer.camera);
       this.screenEffects.triggerDamage(clamp(results.selfDamage / 24, 0.35, 0.9));
       this.renderer?.triggerChromaticPulse?.(clamp(results.selfDamage / 28, 0.3, 0.9));
     }
@@ -2577,15 +2841,6 @@ export class Game {
       this.juice.triggerMultiKill();
     }
 
-    // wow detector for replay
-    this.wowDetector.onKill(killer, victim, victim.position.clone());
-    if (killer === this.player) {
-      const wow = this.wowDetector.check(this.player);
-      if (wow && wow.type === 'multikill' && !this.replayCamera.isActive) {
-        // Replay screen disabled.
-      }
-    }
-
     // schedule respawn
     this._onFairyDeath(victim, killer);
 
@@ -2608,8 +2863,6 @@ export class Game {
       this.audio.playAtDistance('hit', 0.48, d);
     }
     this.juice.addScreenShake(0.18);
-    
-    this.hud.showDamageNumber(entity.position, actual, 'direct', this.renderer.camera);
     if (entity === this.player) this.juice.onPlayerHit(actual);
     this._playLowHealthPain(entity, actual);
     
@@ -2758,7 +3011,7 @@ export class Game {
     }
     this._respawnTimers?.clear?.();
     this._capturedBotCount = 0;
-    this._tracerLastEmit = {};
+    this._tracerLastEmit = new Map();
     this._roundTimeRemainingSec = this._roundDurationSec;
     this._overtimeTriggered = false;
     this.cloud?.reset?.(this.bots);
@@ -2775,8 +3028,6 @@ export class Game {
     } else {
       this.scoring?.resetRound?.(true);
     }
-    this.replayOverlay?.hideKillcam?.();
-    this.replayCamera?.stop?.();
     this.renderer?.stopInsetReplay?.();
     this._resetCloudCatchSummary();
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
@@ -3060,15 +3311,6 @@ export class Game {
     this._removeOverlayClickSkip();
     this._overlayQueue.length = 0;
     this._roundOverlay.style.opacity = '0';
-  }
-
-  _startReplay(wow) {
-    this.replayCamera.start(wow.position, wow.duration);
-    this.replayOverlay.show(wow.text);
-
-    setTimeout(() => {
-      this.replayOverlay.hide();
-    }, wow.duration);
   }
 
   _scaleBotDifficulty() {

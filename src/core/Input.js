@@ -172,6 +172,9 @@ export class Input {
 
   _onPointerLockChange() {
     this._pointerLocked = document.pointerLockElement === this._canvas;
+    if (this._pointerLocked) {
+      this.resetPointerState({ recenter: true, clearClicks: true });
+    }
     if (!this._pointerLocked) {
       this._pointerLockRetryAfter = Math.max(this._pointerLockRetryAfter, performance.now() + 900);
     }
@@ -222,6 +225,34 @@ export class Input {
     this._lookDeltaX = 0;
     this._lookDeltaY = 0;
     return delta;
+  }
+
+  resetPointerState({ recenter = false, clearClicks = false } = {}) {
+    this._lookDeltaX = 0;
+    this._lookDeltaY = 0;
+
+    if (recenter) {
+      let halfWidth = 0;
+      let halfHeight = 0;
+      try {
+        const rect = this._canvas?.getBoundingClientRect?.();
+        halfWidth = Math.max(0, (rect?.width ?? 0) * 0.5);
+        halfHeight = Math.max(0, (rect?.height ?? 0) * 0.5);
+      } catch {
+        halfWidth = 0;
+        halfHeight = 0;
+      }
+      this._mouseX = halfWidth;
+      this._mouseY = halfHeight;
+      this._ndcX = 0;
+      this._ndcY = 0;
+    }
+
+    if (clearClicks) {
+      this._pressed = false;
+      this._clicked = false;
+      this._released = false;
+    }
   }
 
   endFrame() {

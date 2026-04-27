@@ -1,9 +1,24 @@
 import * as THREE from 'three';
-import { COLOR_DAMAGE_SELF, COLOR_DAMAGE_SPLASH, COLOR_DAMAGE_DIRECT, COLOR_HEAL } from '../constants.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const TRAIL_RENDER_SEGMENTS = 6;
-const TRAIL_LAYERS_PER_SEGMENT = 1;
+// Pre-allocated scratch pool for trail projection — avoids per-frame heap allocations.
+const _trailProjected = Array.from({ length: 64 }, () => ({ x: 0, y: 0 }));
+// Pre-allocated scratch for color mixing — avoids per-frame {r,g,b} allocations.
+const _colorScratch = { r: 0, g: 0, b: 0 };
+const _colorScratchA = { r: 0, g: 0, b: 0 };
+const _colorScratchB = { r: 0, g: 0, b: 0 };
+// Reusable rgba string cache (avoids template literal allocations for common colors).
+const _rgbaCache = new Map();
+function _toRgba(r, g, b, a) {
+  const key = (r << 24 | g << 16 | b << 8 | Math.round(a * 255)) >>> 0;
+  let s = _rgbaCache.get(key);
+  if (!s) {
+    s = `rgba(${r},${g},${b},${a.toFixed(2)})`;
+    if (_rgbaCache.size > 128) _rgbaCache.clear();
+    _rgbaCache.set(key, s);
+  }
+  return s;
+}
 
 export class HUD {
   constructor(renderer) {
@@ -13,7 +28,6 @@ export class HUD {
     this._hud = document.getElementById('hud');
     this._crosshair = document.getElementById('crosshair');
     this._crosshairFireTimeout = null;
-    this._damageNumbers = [];
     this._alertQueue = [];
     this._activeAlert = null;
     this._hasCloudSummary = false;
@@ -27,7 +41,7 @@ export class HUD {
     this._createRoundProgress();
     this._teamDotSize = 16;
     this._onResize = () => {
-      this._syncKnockbackTrailViewport();
+      this._resizeTrailCanvas();
       this._applyResponsiveLayout();
     };
     window.addEventListener('resize', this._onResize, { passive: true });
@@ -147,10 +161,10 @@ export class HUD {
     this._cloudDangerGap = this._cloudDangerBadge.querySelector('[data-role="gap"]');
     this._hud.appendChild(this._cloudDangerBadge);
 
-    this._knockbackTrailOverlay = document.createElementNS(SVG_NS, 'svg');
-    this._knockbackTrailOverlay.setAttribute('viewBox', `0 0 ${window.innerWidth} ${window.innerHeight}`);
-    this._knockbackTrailOverlay.setAttribute('preserveAspectRatio', 'none');
-    this._knockbackTrailOverlay.style.cssText = [
+    // Canvas 2D overlay for knockback trails — far cheaper than SVG:
+    // single clearRect + lineTo/stroke per frame, zero DOM mutations.
+    this._trailCanvas = document.createElement('canvas');
+    this._trailCanvas.style.cssText = [
       'position:fixed',
       'inset:0',
       'width:100vw',
@@ -159,8 +173,10 @@ export class HUD {
       'z-index:133',
       'display:block',
     ].join(';');
-    this._knockbackTrailPaths = new Map();
-    this._hud.appendChild(this._knockbackTrailOverlay);
+    this._trailCtx = this._trailCanvas.getContext('2d');
+    this._trailDataMap = new Map(); // entityId → {pointsWorld, options}
+    this._hud.appendChild(this._trailCanvas);
+    this._resizeTrailCanvas();
   }
 
   _createAnnouncementLayer() {
@@ -489,12 +505,15 @@ export class HUD {
     this._ensureRoundSlots?.(total);
     if (!this._progressSlots?.length) return;
     this._syncCloudCounterHeight(total);
-    const currentIndex = Math.min(Math.max(0, completed), Math.max(0, total - 1));
+    const safeTotal = Math.max(1, Math.round(total) || 1);
+    const completedClamped = THREE.MathUtils.clamp(Math.round(completed) || 0, 0, safeTotal);
+    const hasCurrentRound = completedClamped < safeTotal;
+    const currentIndex = hasCurrentRound ? completedClamped : -1;
     let totalAttempts = 0;
     for (let index = 0; index < this._progressSlots.length; index++) {
       let count = Math.max(0, Math.round(clearCounts?.[index] ?? 0));
-      const active = (index < completed && index < total) || count > 0;
-      const current = index === currentIndex && index < total;
+      const active = index < completedClamped && index < safeTotal;
+      const current = index === currentIndex;
       totalAttempts += count;
       // active = completed round (golden filled); current = next round to play (bright border, empty)
       this._progressSlots[index].style.opacity = (active || current) ? '1' : '0.55';
@@ -531,8 +550,8 @@ export class HUD {
   update(player, camera, cloud, wind = null) {
     if (!player) return;
 
-    // update floating damage numbers
-    this._updateDamageNumbers(camera);
+    // Flush all queued trail data to the canvas in one pass (zero DOM mutations).
+    this._flushTrailCanvas(camera);
   }
 
   updateCloudDanger(level = 'SAFE', urgency = 0, gap = Infinity) {
@@ -600,53 +619,30 @@ export class HUD {
     // Legacy push vector visualization intentionally disabled.
   }
 
-  _syncKnockbackTrailViewport() {
-    if (!this._knockbackTrailOverlay) return;
-    const width = Math.max(1, window.innerWidth || 1);
-    const height = Math.max(1, window.innerHeight || 1);
-    this._knockbackTrailOverlay.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  _resizeTrailCanvas() {
+    if (!this._trailCanvas) return;
+    const w = Math.max(1, window.innerWidth || 1);
+    const h = Math.max(1, window.innerHeight || 1);
+    this._trailCanvas.width = w;
+    this._trailCanvas.height = h;
   }
 
-  _ensureKnockbackTrailPath(entityId) {
-    if (!this._knockbackTrailOverlay) return null;
-    const key = String(entityId);
-    let bundle = this._knockbackTrailPaths.get(key);
-    if (!bundle) {
-      const root = document.createElementNS(SVG_NS, 'g');
-      this._knockbackTrailOverlay.appendChild(root);
-      bundle = { root };
-      this._knockbackTrailPaths.set(key, bundle);
-    }
-    return bundle;
-  }
+  _ensureKnockbackTrailPath() { /* no-op — canvas needs no per-entity DOM */ }
 
-  _ensureTrailPathPool(bundle, count) {
-    bundle.paths = bundle.paths ?? [];
-    while (bundle.paths.length < count) {
-      const path = document.createElementNS(SVG_NS, 'path');
-      path.setAttribute('fill', 'none');
-      path.setAttribute('stroke-linecap', 'round');
-      path.setAttribute('stroke-linejoin', 'round');
-      bundle.root.appendChild(path);
-      bundle.paths.push(path);
-    }
-  }
-
-  _hexToRgb(color = '#ffffff') {
+  _hexToRgb(color = '#ffffff', out = _colorScratch) {
     const normalized = `${color}`.replace('#', '').trim();
     const full = normalized.length === 3
       ? normalized.split('').map((part) => `${part}${part}`).join('')
       : normalized.padStart(6, '0').slice(-6);
-    return {
-      r: Number.parseInt(full.slice(0, 2), 16),
-      g: Number.parseInt(full.slice(2, 4), 16),
-      b: Number.parseInt(full.slice(4, 6), 16),
-    };
+    out.r = Number.parseInt(full.slice(0, 2), 16);
+    out.g = Number.parseInt(full.slice(2, 4), 16);
+    out.b = Number.parseInt(full.slice(4, 6), 16);
+    return out;
   }
 
   _mixColor(colorA, colorB, t = 0.5, alpha = 1) {
-    const a = this._hexToRgb(colorA);
-    const b = this._hexToRgb(colorB);
+    const a = this._hexToRgb(colorA, _colorScratchA);
+    const b = this._hexToRgb(colorB, _colorScratchB);
     const clamped = THREE.MathUtils.clamp(t, 0, 1);
     const r = Math.round(a.r + (b.r - a.r) * clamped);
     const g = Math.round(a.g + (b.g - a.g) * clamped);
@@ -654,14 +650,7 @@ export class HUD {
     return `rgba(${r}, ${g}, ${blue}, ${alpha})`;
   }
 
-  _applyTrailSegment(path, start, end, stroke, strokeWidth, filter, opacity) {
-    path.setAttribute('d', `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`);
-    path.setAttribute('stroke', stroke);
-    path.setAttribute('stroke-width', `${strokeWidth}`);
-    path.style.filter = filter;
-    path.style.opacity = `${opacity}`;
-    path.style.display = 'block';
-  }
+  _applyTrailSegment() { /* no-op — canvas draws directly in _flushTrailCanvas */ }
 
   _compressTrailPoints(points = [], maxPoints = TRAIL_RENDER_SEGMENTS + 1) {
     if (!Array.isArray(points) || points.length <= maxPoints) return points;
@@ -675,14 +664,20 @@ export class HUD {
   }
 
   _projectTrailPoints(pointsWorld = [], camera) {
-    if (!Array.isArray(pointsWorld) || pointsWorld.length === 0) return [];
-    const points = [];
+    if (!Array.isArray(pointsWorld) || pointsWorld.length === 0) return _trailProjected.slice(0, 0);
+    if (!camera) return _trailProjected.slice(0, 0);
+    let count = 0;
     for (const worldPoint of pointsWorld) {
-      const projected = this._worldToScreen(worldPoint, camera);
-      if (!projected) continue;
-      points.push(projected);
+      const v = this._tmpProjectedPoint.copy(worldPoint).project(camera);
+      if (v.z > 1) continue; // behind camera
+      const slot = _trailProjected[count] ?? { x: 0, y: 0 };
+      slot.x = (v.x * 0.5 + 0.5) * window.innerWidth;
+      slot.y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+      _trailProjected[count] = slot;
+      count++;
+      if (count >= _trailProjected.length) break;
     }
-    return points;
+    return _trailProjected.slice(0, count);
   }
 
   _buildSmoothTrailPath(points = []) {
@@ -704,94 +699,93 @@ export class HUD {
   }
 
   upsertKnockbackTrail(entityId, pointsWorld = [], camera, options = {}) {
-    if (!this._knockbackTrailOverlay || !camera) return;
-    this._syncKnockbackTrailViewport();
-    const projected = this._compressTrailPoints(this._projectTrailPoints(pointsWorld, camera));
-    if (projected.length < 2) {
-      this.clearKnockbackTrail(entityId);
+    // Store trail data — canvas flush happens once per frame in update().
+    if (!this._trailDataMap || !camera) return;
+    if (!Array.isArray(pointsWorld) || pointsWorld.length < 2) {
+      this._trailDataMap.delete(String(entityId));
       return;
     }
-    const bundle = this._ensureKnockbackTrailPath(entityId);
-    if (!bundle) return;
+    this._trailDataMap.set(String(entityId), { pointsWorld, options });
+  }
 
-    const startColor = options.startColor ?? options.color ?? '#f4f6ff';
-    const midColor = options.midColor ?? options.color ?? '#f4f6ff';
-    const endColor = options.endColor ?? options.color ?? '#dff8ff';
-    const glow = options.glow ?? 'rgba(244,246,255,0.52)';
-    const strokeWidth = Number.isFinite(options.width) ? options.width : 3.5;
-    const burst = Number.isFinite(options.burst) ? options.burst : 1;
-    const opacity = THREE.MathUtils.clamp(options.opacity ?? 0.94, 0.05, 1);
+  /**
+   * Draw all active trails to the canvas in one pass. Called once per frame from update().
+   * This replaces the SVG per-entity DOM approach with a single clearRect + canvas strokes.
+   */
+  _flushTrailCanvas(camera) {
+    const ctx = this._trailCtx;
+    const hasTrails = this._trailDataMap?.size > 0;
 
-    const segments = Math.max(1, projected.length - 1);
-    const requiredPaths = segments * TRAIL_LAYERS_PER_SEGMENT;
-    this._ensureTrailPathPool(bundle, requiredPaths);
-    for (let index = 0; index < segments; index++) {
-      const start = projected[index];
-      const end = projected[index + 1];
-      const t = segments <= 1 ? 0 : index / (segments - 1);
-      const taper = Math.max(0.18, 0.7 + t * 2.0);
-      const segOpacity = opacity * Math.max(0.03, t * 0.90 + 0.08);
-      const color = t < 0.45
-        ? this._mixColor(startColor, midColor, t / 0.45, 1)
-        : this._mixColor(midColor, endColor, (t - 0.45) / 0.55, 1);
-      const baseIndex = index * TRAIL_LAYERS_PER_SEGMENT;
-      this._applyTrailSegment(
-        bundle.paths[baseIndex],
-        start,
-        end,
-        color,
-        strokeWidth * taper * burst * 1.5,
-        'none', /* Убрали все фильтры для радикальной оптимизации! */
-        segOpacity
-      );
+    if (!ctx || !camera || !hasTrails) {
+      if (ctx && this._trailCanvasDirty) {
+        ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
+        this._trailCanvasDirty = false;
+      }
+      return;
     }
 
-    for (let index = requiredPaths; index < (bundle.paths?.length ?? 0); index++) {
-      const path = bundle.paths[index];
-      path.style.display = 'none';
-    }
+    const cw = this._trailCanvas.width;
+    const ch = this._trailCanvas.height;
+    ctx.clearRect(0, 0, cw, ch);
+    this._trailCanvasDirty = true;
 
-    bundle.root.style.mixBlendMode = 'screen';
+    // ── Pass 1: knockback trails ──────────────────────────────────────────
+    if (hasTrails) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (const [, data] of this._trailDataMap) {
+        const { pointsWorld, options } = data;
+        const projected = this._compressTrailPoints(this._projectTrailPoints(pointsWorld, camera));
+        if (projected.length < 2) continue;
+
+        const startColor = options.startColor ?? options.color ?? '#f4f6ff';
+        const midColor   = options.midColor   ?? options.color ?? '#f4f6ff';
+        const endColor   = options.endColor   ?? options.color ?? '#dff8ff';
+        const baseWidth  = Number.isFinite(options.width) ? options.width : 3.5;
+        const burst      = Number.isFinite(options.burst) ? options.burst : 1;
+        const opacity    = THREE.MathUtils.clamp(options.opacity ?? 0.94, 0.05, 1);
+
+        const segments = projected.length - 1;
+        for (let i = 0; i < segments; i++) {
+          const t = segments <= 1 ? 0 : i / (segments - 1);
+          const taper      = Math.max(0.18, 0.7 + t * 2.0);
+          const segOpacity = opacity * Math.max(0.03, t * 0.90 + 0.08);
+
+          const ca = this._hexToRgb(t < 0.45 ? startColor : midColor, _colorScratchA);
+          const cb = this._hexToRgb(t < 0.45 ? midColor   : endColor, _colorScratchB);
+          const blend = t < 0.45 ? t / 0.45 : (t - 0.45) / 0.55;
+          const r = Math.round(ca.r + (cb.r - ca.r) * blend);
+          const g = Math.round(ca.g + (cb.g - ca.g) * blend);
+          const b = Math.round(ca.b + (cb.b - ca.b) * blend);
+
+          ctx.beginPath();
+          ctx.strokeStyle = _toRgba(r, g, b, segOpacity);
+          ctx.lineWidth   = baseWidth * taper * burst * 1.5;
+          ctx.moveTo(projected[i].x, projected[i].y);
+          ctx.lineTo(projected[i + 1].x, projected[i + 1].y);
+          ctx.stroke();
+        }
+      }
+
+      ctx.restore();
+    }
   }
 
   clearKnockbackTrail(entityId) {
-    if (!this._knockbackTrailPaths) return;
-    const key = String(entityId);
-    const bundle = this._knockbackTrailPaths.get(key);
-    if (!bundle) return;
-    bundle.root.remove();
-    this._knockbackTrailPaths.delete(key);
+    this._trailDataMap?.delete(String(entityId));
   }
 
   clearKnockbackTrails() {
-    if (!this._knockbackTrailPaths) return;
-    for (const bundle of this._knockbackTrailPaths.values()) {
-      bundle.root.remove();
-    }
-    this._knockbackTrailPaths.clear();
+    this._trailDataMap?.clear();
+    const ctx = this._trailCtx;
+    if (ctx) ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
+    this._trailCanvasDirty = false;
   }
 
-  showDamageNumber(worldPos, amount, type, camera) {
-    const screenPos = this._worldToScreen(worldPos, camera);
-    if (!screenPos) return;
-
-    const el = document.createElement('div');
-    el.className = 'damage-number';
-    el.textContent = type === 'heal' ? `+${Math.round(amount)}` : `-${Math.round(amount)}`;
-
-    const colors = { self: COLOR_DAMAGE_SELF, splash: COLOR_DAMAGE_SPLASH, direct: COLOR_DAMAGE_DIRECT, heal: COLOR_HEAL };
-    el.style.color = colors[type] || COLOR_DAMAGE_DIRECT;
-    el.style.left = screenPos.x + 'px';
-    el.style.top = screenPos.y + 'px';
-    el.style.fontSize = type === 'direct' ? '40px' : type === 'heal' ? '34px' : '32px';
-    el.style.fontWeight = '900';
-    el.style.letterSpacing = '0.4px';
-    el.style.textShadow = '0 2px 10px rgba(0,0,0,0.72), 0 0 18px currentColor';
-    el.style.transform = 'translate(-50%, -50%)';
-
-    this._hud.appendChild(el);
-    setTimeout(() => el.remove(), 1000);
-  }
+  showDamageNumber() { /* removed — damage numbers not used in this game mode */ }
 
   showScoreDelta() {}
 
@@ -846,7 +840,7 @@ export class HUD {
         letterSpacing: '0.5px',
         padding: '14px 22px',
         radius: '22px',
-        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.56), rgba(16, 26, 38, 0.52), rgba(74, 28, 26, 0.46))',
+        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.88), rgba(16, 26, 38, 0.84), rgba(74, 28, 26, 0.80))',
         border: '1px solid rgba(240,221,182,0.24)',
         shadow: `0 0 22px ${glowColor}, 0 12px 30px rgba(0,0,0,0.24)`,
         duration: 2400,
@@ -857,7 +851,7 @@ export class HUD {
         letterSpacing: '0.35px',
         padding: '12px 18px',
         radius: '18px',
-        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.5), rgba(16, 26, 38, 0.46), rgba(74, 28, 26, 0.42))',
+        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.84), rgba(16, 26, 38, 0.80), rgba(74, 28, 26, 0.76))',
         border: '1px solid rgba(240,221,182,0.22)',
         shadow: `0 0 18px ${glowColor}, 0 8px 24px rgba(0,0,0,0.22)`,
         duration: 2200,
@@ -868,7 +862,7 @@ export class HUD {
         letterSpacing: '1.1px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.68), rgba(18,26,38,0.56), rgba(74,32,24,0.48))',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.92), rgba(18,26,38,0.88), rgba(74,32,24,0.82))',
         border: '1px solid rgba(255,230,120,0.44)',
         shadow: '0 0 30px rgba(255,220,112,0.48), 0 16px 40px rgba(0,0,0,0.28)',
         duration: 2600,
@@ -879,7 +873,7 @@ export class HUD {
         letterSpacing: '0.8px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.64), rgba(18,26,38,0.56), rgba(74,32,24,0.44))',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.90), rgba(18,26,38,0.86), rgba(74,32,24,0.80))',
         border: '1px solid rgba(255,210,110,0.42)',
         shadow: '0 0 24px rgba(255,201,94,0.42), 0 14px 32px rgba(0,0,0,0.25)',
         duration: 2400,
@@ -890,7 +884,7 @@ export class HUD {
         letterSpacing: '0.7px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(145deg, rgba(54,38,24,0.62), rgba(18,26,38,0.56), rgba(90,34,34,0.48))',
+        background: 'linear-gradient(145deg, rgba(54,38,24,0.88), rgba(18,26,38,0.84), rgba(90,34,34,0.80))',
         border: '1px solid rgba(224,124,106,0.36)',
         shadow: '0 0 22px rgba(255,110,140,0.34), 0 12px 30px rgba(0,0,0,0.24)',
         duration: 2400,
@@ -901,7 +895,7 @@ export class HUD {
         letterSpacing: '0.95px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.76), rgba(18,26,38,0.6), rgba(74,32,24,0.52))',
+        background: 'linear-gradient(145deg, rgba(62,46,24,0.94), rgba(18,26,38,0.88), rgba(74,32,24,0.84))',
         border: '1px solid rgba(255,227,134,0.52)',
         shadow: '0 0 28px rgba(255,214,106,0.52), 0 16px 38px rgba(0,0,0,0.3)',
         duration: 3400,
@@ -920,7 +914,7 @@ export class HUD {
       `background:${style.background}`,
       `border:${style.border}`,
       `box-shadow:${style.shadow}`,
-      'backdrop-filter:blur(16px) saturate(118%)',
+      'will-change:transform,opacity',
       'animation:capturePop 2s ease-out forwards',
       'transform-origin:center',
     ].join(';');
@@ -1150,32 +1144,5 @@ export class HUD {
       x: (v.x * 0.5 + 0.5) * window.innerWidth,
       y: (-v.y * 0.5 + 0.5) * window.innerHeight,
     };
-  }
-
-  _updateDamageNumbers(camera) {
-    if (!camera || this._damageNumbers.length === 0) return;
-
-    const now = performance.now();
-    let writeIndex = 0;
-    for (let i = 0; i < this._damageNumbers.length; i++) {
-      const popup = this._damageNumbers[i];
-      if (!popup?.el || now >= popup.expiresAt || !popup.el.isConnected) {
-        popup?.el?.remove();
-        continue;
-      }
-
-      const anchorPos = popup.anchor?.position ?? popup.anchor;
-      const worldPos = popup.anchor?.position
-        ? this._tmpPopupWorldPos.copy(popup.anchor.position).setY(popup.anchor.position.y + (popup.worldOffsetY ?? 0))
-        : anchorPos;
-      const screenPos = this._worldToScreen(worldPos, camera);
-      if (screenPos) {
-        popup.el.style.left = screenPos.x + 'px';
-        popup.el.style.top = (screenPos.y - popup.offsetY) + 'px';
-      }
-
-      this._damageNumbers[writeIndex++] = popup;
-    }
-    this._damageNumbers.length = writeIndex;
   }
 }

@@ -10,7 +10,7 @@
   "ceilingTexture": "sky-panels",
   "ceilingNeonEnabled": true,
   "dividerNeonEnabled": true,
-  "glassTreeHeight": 24,
+  "glassTreeHeight": 20,
   "trailLengthMeters": 25,
   "roundCount": 5,
   "visualOffset": {

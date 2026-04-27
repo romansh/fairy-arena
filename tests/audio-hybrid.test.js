@@ -57,4 +57,5 @@ describe('Audio hybrid pipeline', () => {
     expect(audio.playLoop).toHaveBeenCalledWith('musicGameplay', 0.0001);
     expect(audio._musicState).toBe('gameplay');
   });
+
 });

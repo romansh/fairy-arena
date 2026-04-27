@@ -35,6 +35,33 @@ describe('Game shot feedback', () => {
     );
   });
 
+  it('emits tracer for bot shots too, with per-shooter throttling', () => {
+    const game = Object.create(Game.prototype);
+    game.combat = { applyRecoil: vi.fn() };
+    game.particles = { emit: vi.fn() };
+    game.tracers = { add: vi.fn() };
+    game.player = { id: 1, type: 'player', color: 0x66ccff };
+
+    const bot = { id: 2, type: 'bot', color: 0xff6677, mesh: null };
+    const direction = new THREE.Vector3(1, 0.1, 0).normalize();
+    const position = new THREE.Vector3(2, 3, 4);
+    const perfNow = vi.spyOn(performance, 'now');
+
+    // Player emits once, second shot throttled; bot shot still emits independently.
+    perfNow.mockReturnValueOnce(1000);
+    game._onPlasmaFired({ owner: game.player, direction, position, power: 1 });
+    perfNow.mockReturnValueOnce(1050);
+    game._onPlasmaFired({ owner: game.player, direction, position, power: 1 });
+    perfNow.mockReturnValueOnce(1060);
+    game._onPlasmaFired({ owner: bot, direction, position, power: 1 });
+
+    expect(game.tracers.add).toHaveBeenCalledTimes(2);
+    expect(game.tracers.add).toHaveBeenNthCalledWith(1, position, direction, 0x66ccff, { thickness: 0.16, length: 3.8 });
+    expect(game.tracers.add).toHaveBeenNthCalledWith(2, position, direction, 0xff6677);
+
+    perfNow.mockRestore();
+  });
+
   it('triggers chromatic pulse when the player gets hit by plasma', () => {
     const game = Object.create(Game.prototype);
     game.player = {
@@ -54,7 +81,7 @@ describe('Game shot feedback', () => {
     game.particles = { emit: vi.fn() };
     game.audio = { play: vi.fn(), playAtDistance: vi.fn() };
     game.juice = { addScreenShake: vi.fn(), onPlayerHit: vi.fn() };
-    game.hud = { showDamageNumber: vi.fn() };
+    game.hud = {};
     game.renderer = {
       camera: new THREE.PerspectiveCamera(75, 1, 0.1, 200),
       triggerChromaticPulse: vi.fn(),

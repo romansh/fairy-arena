@@ -413,7 +413,9 @@ export class Bot extends Fairy {
   _getVerticalBounds(gameState = null) {
     const arenaHeight = Number.isFinite(gameState?.arenaBounds?.height) ? gameState.arenaBounds.height : 18;
     const minY = 1.9;
-    const maxY = Math.max(minY + 2.8, arenaHeight - 1.2);
+    const roofLimit = Math.max(minY + 2.8, arenaHeight - 1.2);
+    const tacticalCap = minY + Math.max(6.8, arenaHeight * 0.72);
+    const maxY = Math.max(minY + 2.8, Math.min(roofLimit, tacticalCap));
     return { minY, maxY };
   }
 
@@ -425,10 +427,10 @@ export class Bot extends Fairy {
     const desiredAltitude = THREE.MathUtils.clamp(this._preferredAltitude, minY, maxY);
     const altitudeError = desiredAltitude - this.position.y;
     const drift = Math.sin(performance.now() * 0.0014 + this.id * 0.87) * 0.55 * this._verticalDirection;
-    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 2.2)) / 2.2, 0, 1);
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 1.8)) / 1.8, 0, 1);
     this.velocity.y += (-normalized * 0.6 + drift) * this._scaledThrust(0.2) * dt * gain;
     this.velocity.y += THREE.MathUtils.clamp(altitudeError * dt * 3.4, -this._scaledThrust(0.5) * dt, this._scaledThrust(0.5) * dt) * gain;
-    this.velocity.y -= this._scaledThrust(0.42) * dt * topPressure * gain;
+    this.velocity.y -= this._scaledThrust(0.66) * dt * topPressure * gain;
   }
 
   _executeCurrentState(dt, gameState) {
@@ -459,6 +461,12 @@ export class Bot extends Fairy {
     // always thrust to stay airborne
     if (this.position.y < 2 || this.speed < STALL_SPEED) {
       this._doThrust(dt, gameState);
+    }
+
+    const { maxY } = this._getVerticalBounds(gameState);
+    const roofPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 1.1)) / 1.1, 0, 1);
+    if (roofPressure > 0) {
+      this.velocity.y -= this._scaledThrust(0.95) * dt * roofPressure;
     }
   }
 
@@ -746,13 +754,13 @@ export class Bot extends Fairy {
     const { minY, maxY } = this._getVerticalBounds(gameState);
     const desiredAltitude = THREE.MathUtils.clamp(this._preferredAltitude, minY, maxY);
     const altitudeError = desiredAltitude - this.position.y;
-    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 2.0)) / 2.0, 0, 1);
+    const topPressure = THREE.MathUtils.clamp((this.position.y - (maxY - 1.4)) / 1.4, 0, 1);
     const floorAssist = THREE.MathUtils.clamp((minY + 1.2 - this.position.y) / 1.2, 0, 1);
 
     let verticalImpulse = this._scaledThrust(randRange(0.14, 0.3));
     verticalImpulse += THREE.MathUtils.clamp(altitudeError * 0.34, -this._scaledThrust(0.22), this._scaledThrust(0.28));
     verticalImpulse += this._scaledThrust(0.26) * floorAssist;
-    verticalImpulse -= this._scaledThrust(0.58) * topPressure;
+    verticalImpulse -= this._scaledThrust(0.9) * topPressure;
     this.velocity.y += verticalImpulse;
 
     this._thrustCooldown = 90 + randRange(20, 110);

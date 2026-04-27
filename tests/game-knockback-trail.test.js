@@ -11,7 +11,7 @@ function polylineLength(points = []) {
 }
 
 describe('Game knockback trails', () => {
-  it('tracks bot knockback path with pre-hit and post-hit points', () => {
+  it('tracks player knockback path with pre-hit and post-hit points', () => {
     const game = Object.create(Game.prototype);
     game.hud = {
       upsertKnockbackTrail: vi.fn(),
@@ -23,9 +23,10 @@ describe('Game knockback trails', () => {
     game._registerKnockbackTrail = Game.prototype._registerKnockbackTrail;
     game._updateKnockbackTrails = Game.prototype._updateKnockbackTrails;
 
-    const bot = {
+    // Player (non-bot) gets a trail; bots are skipped for performance.
+    const player = {
       id: 77,
-      type: 'bot',
+      type: 'player',
       color: 0xff88aa,
       isDead: false,
       gameState: 'active',
@@ -36,9 +37,9 @@ describe('Game knockback trails', () => {
       _lastStaticCollisionTime: 0,
     };
 
-    game._registerKnockbackTrail(bot, new THREE.Vector3(-1.1, 3, 0));
-    bot.position.set(0.7, 3.1, 0.15);
-    bot._lastStaticCollisionTime = performance.now();
+    game._registerKnockbackTrail(player, new THREE.Vector3(-1.1, 3, 0));
+    player.position.set(0.7, 3.1, 0.15);
+    player._lastStaticCollisionTime = performance.now();
 
     game._updateKnockbackTrails();
 
@@ -46,6 +47,35 @@ describe('Game knockback trails', () => {
     const [id, points] = game.hud.upsertKnockbackTrail.mock.calls[0];
     expect(id).toBe('77');
     expect(points.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('registers knockback trails for bots (canvas renderer is cheap enough)', () => {
+    const game = Object.create(Game.prototype);
+    game.hud = {
+      upsertKnockbackTrail: vi.fn(),
+      clearKnockbackTrail: vi.fn(),
+    };
+    game.renderer = { camera: new THREE.PerspectiveCamera(70, 1, 0.1, 500) };
+    game._knockbackTrails = new Map();
+    game._registerKnockbackTrail = Game.prototype._registerKnockbackTrail;
+    game._updateKnockbackTrails = Game.prototype._updateKnockbackTrails;
+
+    const bot = {
+      id: 88,
+      type: 'bot',
+      color: 0x00ffcc,
+      isDead: false,
+      gameState: 'active',
+      radius: 0.5,
+      position: new THREE.Vector3(1, 3, 0),
+      knockbackTimer: 1.0,
+      _lastStaticCollisionTime: 0,
+    };
+
+    game._registerKnockbackTrail(bot, new THREE.Vector3(0, 3, 0));
+
+    expect(game._knockbackTrails.size).toBe(1);
+    expect(game._knockbackTrails.get('88')).toBeDefined();
   });
 
   it('clears expired knockback trails', () => {

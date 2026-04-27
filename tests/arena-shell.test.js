@@ -12,6 +12,11 @@ function collectAccentMeshes(root, role, axis = null) {
   return result;
 }
 
+function countAccentEntries(root, role, axis = null) {
+  return collectAccentMeshes(root, role, axis)
+    .reduce((count, mesh) => count + (mesh.isInstancedMesh ? mesh.count : 1), 0);
+}
+
 describe('Arena shell stripe polish', () => {
   it('distributes rectangular ceiling stripes proportionally by side length', () => {
     const shell = buildArenaShell({
@@ -21,12 +26,12 @@ describe('Arena shell stripe polish', () => {
       height: 22,
     });
 
-    const stripesAlongWidth = collectAccentMeshes(shell, 'ceiling-stripe', 'x');
-    const stripesAlongDepth = collectAccentMeshes(shell, 'ceiling-stripe', 'z');
+    const stripesAlongWidth = countAccentEntries(shell, 'ceiling-stripe', 'x');
+    const stripesAlongDepth = countAccentEntries(shell, 'ceiling-stripe', 'z');
 
-    expect(stripesAlongWidth.length).toBeGreaterThan(0);
-    expect(stripesAlongDepth.length).toBeGreaterThan(0);
-    expect(stripesAlongWidth.length).toBeGreaterThan(stripesAlongDepth.length);
+    expect(stripesAlongWidth).toBeGreaterThan(0);
+    expect(stripesAlongDepth).toBeGreaterThan(0);
+    expect(stripesAlongWidth).toBeGreaterThan(stripesAlongDepth);
   });
 
   it('turns off glow independently for ceiling and divider stripes', () => {

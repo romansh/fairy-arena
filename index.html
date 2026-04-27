@@ -166,10 +166,11 @@
       backdrop-filter: none;
       box-shadow: none;
       opacity: 0; transition: opacity 0.5s;
+      will-change: transform, opacity;
     }
     #click-prompt.visible { opacity: 1; }
     #click-prompt.attract {
-      animation: clickPromptPulse 2.2s ease-in-out infinite;
+      /* static display — no animation to avoid jank */
     }
     #click-prompt .title { color:#fff0cd; font:950 62px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.9px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
     #click-prompt .text { color: rgba(222,237,246,0.98); font:900 28px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:1px; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
@@ -342,7 +343,7 @@
   </div>
   <div id="intro-overlay">
     <div id="click-prompt">
-      <div class="title" data-role="title">Push Enemies Into The Cloud</div>
+      <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
       <div class="text" data-role="text">Click to shoot</div>
       <div class="sub" data-role="sub">Your first shot starts the round</div>
     </div>

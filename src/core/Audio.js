@@ -9,6 +9,7 @@ export class Audio {
   constructor() {
     this._ctx = null;
     this._master = null;
+    this._masterVolume = 1.0;
     this._initialized = false;
     this._proceduralBuffers = {};
     this._assetBuffers = {};
@@ -26,7 +27,7 @@ export class Audio {
     if (!Ctx) return;
     this._ctx = new Ctx();
     this._master = this._ctx.createGain();
-    this._master.gain.value = 0.5;
+    this._master.gain.value = this._masterVolume;
     this._master.connect(this._ctx.destination);
     this._generateCoreSounds();
     this._scheduleDeferredSoundGeneration();
@@ -211,7 +212,7 @@ export class Audio {
       for (let i = 0; i < burstVolumes.length; i++) {
         const trigger = () => {
           this.play('shootFlak', burstVolumes[i] * vol);
-          this.play('shootSupport', 0.06 * vol);
+          this.play('shootSupport', 0.07 * vol);
         };
         if (delays[i] <= 0 || typeof setTimeout !== 'function') {
           trigger();
@@ -222,7 +223,7 @@ export class Audio {
       return;
     }
     this.play('shoot', 0.34 * vol);
-    this.play('shootSupport', 0.18 * vol);
+    this.play('shootSupport', 0.2 * vol);
   }
 
   playLoop(id, volume = 0.3) {
@@ -349,7 +350,11 @@ export class Audio {
   }
 
   setMasterVolume(v) {
-    if (this._master) this._master.gain.value = v;
+    const numeric = Number(v);
+    if (Number.isFinite(numeric)) {
+      this._masterVolume = Math.min(4, Math.max(0, numeric));
+    }
+    if (this._master) this._master.gain.value = this._masterVolume;
   }
 
   // --- Sound generators ---
@@ -386,9 +391,14 @@ export class Audio {
     return this._createBuffer(0.2, (d, sr, len) => {
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        const freq = 600 - 400 * t;
-        const noise = (Math.random() * 2 - 1) * 0.3 * (1 - t);
-        d[i] = (Math.sin(2 * Math.PI * freq * i / sr) * 0.4 + noise) * (1 - t);
+        const env = Math.exp(-t * 4.8);
+        const attack = t < 0.03 ? (t / 0.03) : 1;
+        const freq = 620 - 420 * t;
+        const brightBody = Math.sin(2 * Math.PI * freq * i / sr) * 0.34 * env;
+        const lowThunk = Math.sin(2 * Math.PI * (96 - 28 * t) * i / sr) * 0.3 * attack * Math.exp(-t * 10.2);
+        const noise = (Math.random() * 2 - 1) * 0.24 * Math.exp(-t * 7.4);
+        const sample = brightBody + lowThunk + noise;
+        d[i] = Math.max(-1, Math.min(1, sample));
       }
     });
   }
@@ -397,11 +407,13 @@ export class Audio {
     return this._createBuffer(0.14, (d, sr, len) => {
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        const freq = 110 - 44 * t;
-        const env = Math.exp(-t * 5.4);
-        const body = Math.sin(2 * Math.PI * freq * i / sr) * 0.45;
-        const sub = Math.sin(2 * Math.PI * freq * 0.5 * i / sr) * 0.22;
-        d[i] = (body + sub) * env;
+        const attack = t < 0.032 ? (t / 0.032) : 1;
+        const thunk = Math.sin(2 * Math.PI * (78 - 22 * t) * i / sr) * 0.56 * attack * Math.exp(-t * 8.9);
+        const body = Math.sin(2 * Math.PI * (112 - 38 * t) * i / sr) * 0.34 * Math.exp(-t * 5.3);
+        const sub = Math.sin(2 * Math.PI * (55 - 17 * t) * i / sr) * 0.26 * Math.exp(-t * 6.4);
+        const click = Math.sin(2 * Math.PI * (640 - 120 * t) * i / sr) * 0.05 * Math.exp(-t * 14);
+        const sample = thunk + body + sub + click;
+        d[i] = Math.max(-1, Math.min(1, sample));
       }
     });
   }

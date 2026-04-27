@@ -218,6 +218,58 @@ describe('Game pause on pointer unlock', () => {
     expect(options.onResetCurrentRound).toBeUndefined();
   });
 
+  it('resets pointer state when pause resume is finalized', () => {
+    const game = Object.create(Game.prototype);
+    game._pauseResumePending = true;
+    game.input = { resetPointerState: vi.fn() };
+    game.pauseMenu = { close: vi.fn() };
+    game.hud = { setPauseMode: vi.fn() };
+    game._freeSpectatorState = { active: false };
+    game._setPointerUnlockGrace = vi.fn();
+
+    game._finalizePauseResume();
+
+    expect(game.input.resetPointerState).toHaveBeenCalledWith({ recenter: true, clearClicks: true });
+    expect(game.pauseMenu.close).toHaveBeenCalledWith({ invokeResume: false });
+    expect(game.hud.setPauseMode).toHaveBeenCalledWith(false);
+    expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
+  });
+
+  it('uses the fallback relock path immediately for paused escape resume', () => {
+    const game = Object.create(Game.prototype);
+    game.pauseMenu = { isPaused: true };
+    game._requestPauseResume = vi.fn();
+
+    const downEvent = { key: 'Escape', code: 'Escape', repeat: false, preventDefault: vi.fn() };
+
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(game._requestPauseResume).toHaveBeenCalledWith({ allowPointerLockFallback: true });
+  });
+
+  it('shows an escape click hint and skips auto-relock on fallback resume', () => {
+    const game = Object.create(Game.prototype);
+    game.pauseMenu = { isPaused: true, close: vi.fn() };
+    game.input = {
+      isTouchDevice: false,
+      isPointerLocked: false,
+      resetPointerState: vi.fn(),
+      anyClickEver: true,
+    };
+    game.hud = { setPauseMode: vi.fn(), showPointerLockHint: vi.fn() };
+    game._freeSpectatorState = { active: false };
+    game._setPointerUnlockGrace = vi.fn();
+    game._reacquirePointerLockAfterPause = vi.fn();
+
+    Game.prototype._requestPauseResume.call(game, { allowPointerLockFallback: true });
+
+    expect(game.pauseMenu.close).toHaveBeenCalledWith({ invokeResume: false });
+    expect(game.hud.setPauseMode).toHaveBeenCalledWith(false);
+    expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
+    expect(game.hud.showPointerLockHint).toHaveBeenCalledWith('Escape released cursor. Click to continue');
+    expect(game._reacquirePointerLockAfterPause).not.toHaveBeenCalled();
+  });
+
   it('resets the arena state before handing the player back in on rejoin', () => {
     const game = Object.create(Game.prototype);
     game._resetCombatLoop = vi.fn();
@@ -244,14 +296,12 @@ describe('Game pause on pointer unlock', () => {
     game.audio = { play: vi.fn() };
     game.juice = { addScreenShake: vi.fn() };
     game.renderer = { startDeathBeat: vi.fn(), startInsetReplay: vi.fn() };
-    game.replayOverlay = { showKillcam: vi.fn() };
     game.respawnFlow = { beginDeathBeat: vi.fn() };
 
     game._onFairyDeath(player, killer);
 
     expect(game.renderer.startDeathBeat).toHaveBeenCalledTimes(1);
     expect(game.renderer.startInsetReplay).not.toHaveBeenCalled();
-    expect(game.replayOverlay.showKillcam).not.toHaveBeenCalled();
     expect(game.respawnFlow.beginDeathBeat).toHaveBeenCalledTimes(1);
   });
 
@@ -290,8 +340,6 @@ describe('Game pause on pointer unlock', () => {
     const game = Object.create(Game.prototype);
     game.weapon = { cleanup: vi.fn() };
     game.renderer = { scene: {}, setCameraMode: vi.fn(), resetCameraState: vi.fn(), stopInsetReplay: vi.fn() };
-    game.replayOverlay = { hideKillcam: vi.fn() };
-    game.replayCamera = { stop: vi.fn() };
     game.combat = { recentExplosions: [] };
     game._respawnTimers = new Map();
     game.cloud = { reset: vi.fn() };
@@ -322,7 +370,6 @@ describe('Game pause on pointer unlock', () => {
     expect(game._freeSpectatorState.active).toBe(false);
     expect(game._freeSpectatorState.savedPlayerState).toBe(null);
     expect(game._currentTeamSize).toBe(3);
-    expect(game.replayCamera.stop).toHaveBeenCalled();
     expect(game.renderer.setCameraMode).toHaveBeenCalledWith('spectator');
     expect(game.renderer.resetCameraState).toHaveBeenCalledWith({ mode: 'spectator', allEntities: game.allFairies });
   });

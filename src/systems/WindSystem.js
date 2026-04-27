@@ -51,6 +51,12 @@ export class WindSystem {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+    this._fanRibbonColors = [0xff70c8, 0x72f6ff, 0xc1ff76];
+    this._fanRibbonGeometry = [
+      new THREE.TorusGeometry(2.18, 0.03, 8, 40),
+      new THREE.TorusGeometry(2.23, 0.03, 8, 40),
+      new THREE.TorusGeometry(2.28, 0.03, 8, 40),
+    ];
 
     const streamGeo = new THREE.IcosahedronGeometry(0.22, 0);
     const streamMat = new THREE.MeshStandardMaterial({
@@ -252,13 +258,12 @@ export class WindSystem {
     if (directionY < 0) group.rotation.x = Math.PI;
 
     const ribbons = [];
-    const ribbonColors = [0xff70c8, 0x72f6ff, 0xc1ff76];
     const ribbonBaseY = directionY > 0 ? 0.24 : -0.24;
-    for (let index = 0; index < ribbonColors.length; index++) {
+    for (let index = 0; index < this._fanRibbonColors.length; index++) {
       const ribbon = new THREE.Mesh(
-        new THREE.TorusGeometry(2.18 + index * 0.05, 0.03, 8, 40),
+        this._fanRibbonGeometry[index],
         new THREE.MeshBasicMaterial({
-          color: ribbonColors[index],
+          color: this._fanRibbonColors[index],
           transparent: true,
           opacity: 0.42,
           blending: THREE.AdditiveBlending,
