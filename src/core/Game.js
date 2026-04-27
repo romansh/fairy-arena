@@ -1932,7 +1932,7 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true },
       null,
-      { overlayOptions: { minShowMs: 140 } },
+      { overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );
   }
 
@@ -3024,7 +3024,7 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true },
       null,
-      { overlayOptions: { minShowMs: 140 } },
+      { overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );
 
     if (this.player.mesh) this.player.mesh.visible = false;
@@ -3269,15 +3269,24 @@ export class Game {
 
     const clickHint = '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:16px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9)">CLICK TO CONTINUE</div>';
 
-    this._roundOverlay.innerHTML = [
+    const parts = [
       '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
       `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
       masteryBadge,
-      subtitleMarkup,
-      scoreCard,
-      clickHint,
-      '</div>',
-    ].join('');
+    ];
+
+    if (overlayOptions?.clickHintFirst) {
+      parts.push(clickHint);
+      if (subtitleMarkup) parts.push(subtitleMarkup);
+      parts.push(scoreCard);
+    } else {
+      if (subtitleMarkup) parts.push(subtitleMarkup);
+      parts.push(scoreCard);
+      parts.push(clickHint);
+    }
+
+    parts.push('</div>');
+    this._roundOverlay.innerHTML = parts.join('');
 
     this._overlayShownAt = performance.now();
 
