@@ -792,6 +792,57 @@ function createStripeMaterial(color, neonEnabled, options = {}) {
   });
 }
 
+function createNeonInstancedMaterial(color, neonEnabled, options = {}) {
+  if (!neonEnabled) {
+    return createStripeMaterial(color, false, options);
+  }
+
+  return new THREE.MeshBasicMaterial({
+    color,
+    transparent: options.transparent ?? true,
+    opacity: options.opacity ?? 0.9,
+    depthWrite: options.depthWrite ?? false,
+    depthTest: options.depthTest ?? true,
+    blending: options.blending ?? THREE.AdditiveBlending,
+    side: options.side ?? THREE.DoubleSide,
+  });
+}
+
+function addInstancedCeilingStripeMeshes(root, instances, buildGeometry, neonEnabled, axis = 'none', options = {}) {
+  if (!Array.isArray(instances) || instances.length === 0) return;
+
+  const buckets = new Map();
+  for (const instance of instances) {
+    const color = options.color ?? instance.color ?? ARENA_ROLE_COLORS.accentSoft;
+    const key = options.bucketByColor === false ? `uniform:${axis}` : String(color);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({ ...instance, color });
+  }
+
+  for (const bucket of buckets.values()) {
+    const material = createNeonInstancedMaterial(bucket[0].color, neonEnabled, options);
+    const mesh = tagAccentMesh(
+      new THREE.InstancedMesh(buildGeometry(bucket[0]), material, bucket.length),
+      'ceiling-stripe',
+      neonEnabled,
+      axis,
+    );
+    const dummy = new THREE.Object3D();
+    for (let index = 0; index < bucket.length; index++) {
+      const instance = bucket[index];
+      dummy.position.copy(instance.position);
+      dummy.rotation.set(instance.rotationX ?? 0, instance.rotationY ?? 0, instance.rotationZ ?? 0);
+      dummy.scale.set(instance.scaleX ?? 1, instance.scaleY ?? 1, instance.scaleZ ?? 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(index, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 0;
+    root.add(mesh);
+  }
+}
+
 function tagAccentMesh(mesh, role, neonEnabled, axis = 'none') {
   mesh.userData = {
     ...(mesh.userData ?? {}),
@@ -850,6 +901,8 @@ function addAudienceSeats(root, config) {
 
 function addCylindricalAccents(root, config) {
   const radius = Math.max(4, Math.min(config.width, config.depth) * 0.5 - 0.65);
+  const dividerNeonEnabled = config.dividerNeonEnabled !== false;
+  const ceilingNeonEnabled = config.ceilingNeonEnabled !== false;
   const bottomRing = new THREE.Mesh(
     new THREE.TorusGeometry(radius - 0.15, 0.1, 8, 72),
     createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x1c4054, emissiveIntensity: 0.12, roughness: 0.28 }),
@@ -859,8 +912,6 @@ function addCylindricalAccents(root, config) {
   root.add(bottomRing);
 
   const ribMat = createStructuralMaterial(ARENA_ROLE_COLORS.shellDark, { emissive: 0x20455d, emissiveIntensity: 0.1, roughness: 0.3 });
-  const dividerNeonEnabled = config.dividerNeonEnabled !== false;
-  const ceilingNeonEnabled = config.ceilingNeonEnabled !== false;
   const ribCount = 14;
   const ribGeometry = new THREE.BoxGeometry(0.24, config.height - 1.4, 0.22);
   const ribInstances = new THREE.InstancedMesh(ribGeometry, ribMat, ribCount);
@@ -874,6 +925,24 @@ function addCylindricalAccents(root, config) {
   }
   ribInstances.instanceMatrix.needsUpdate = true;
   root.add(ribInstances);
+
+  const cylindricalCeilingInstances = [];
+  for (let index = 0; index < ribCount; index++) {
+    cylindricalCeilingInstances.push({
+      color: getLedColor(index),
+      position: new THREE.Vector3(0, config.height - 0.22, 0),
+      rotationX: Math.PI * 0.5,
+      rotationZ: (index / ribCount) * Math.PI * 2,
+    });
+  }
+  addInstancedCeilingStripeMeshes(
+    root,
+    cylindricalCeilingInstances,
+    () => new THREE.TorusGeometry(radius - 0.04, 0.05, 8, 20, (Math.PI * 2) / ribCount * 1.08),
+    ceilingNeonEnabled,
+    'radial',
+    { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
+  );
 
   for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);
@@ -890,23 +959,6 @@ function addCylindricalAccents(root, config) {
     light.position.set(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
     light.lookAt(0, light.position.y, 0);
     root.add(light);
-  }
-
-  for (let index = 0; index < ribCount; index++) {
-    const ledColor = getLedColor(index);
-    const arc = tagAccentMesh(
-      new THREE.Mesh(
-        new THREE.TorusGeometry(radius - 0.04, 0.035, 8, 16, (Math.PI * 2) / ribCount * 0.82),
-        createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.52, opacity: 0.86, transparent: true, depthWrite: false }),
-      ),
-      'ceiling-stripe',
-      ceilingNeonEnabled,
-      'radial',
-    );
-    arc.rotation.x = Math.PI * 0.5;
-    arc.rotation.z = (index / ribCount) * Math.PI * 2;
-    arc.position.y = config.height - 0.22;
-    root.add(arc);
   }
 }
 
@@ -944,32 +996,44 @@ function addRectangularAccents(root, config) {
     root.add(strip);
   }
 
-  const topXLength = Math.max(0.65, widthLayout.spacing - 0.18);
-  const topZLength = Math.max(0.65, depthLayout.spacing - 0.18);
-  const topXGeometry = new THREE.BoxGeometry(topXLength, 0.18, 0.12);
-  const topZGeometry = new THREE.BoxGeometry(0.12, 0.18, topZLength);
-
+  // Slight overlap avoids subpixel seams that shimmer at distance.
+  const topXLength = Math.max(0.65, widthLayout.spacing + 0.15);
+  const topZLength = Math.max(0.65, depthLayout.spacing + 0.15);
+  const topXInstances = [];
   for (let index = 0; index < widthLayout.centers.length; index++) {
     const ledColor = getLedColor(index);
-    const ledMat = createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.46, opacity: 0.84, transparent: true, depthWrite: false });
     const x = widthLayout.centers[index];
-    const north = tagAccentMesh(new THREE.Mesh(topXGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'x');
-    north.position.set(x, config.height - 0.35, -halfDepth + 0.22);
-    const south = tagAccentMesh(new THREE.Mesh(topXGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'x');
-    south.position.set(x, config.height - 0.35, halfDepth - 0.22);
-    root.add(north, south);
+    topXInstances.push(
+      { color: ledColor, position: new THREE.Vector3(x, config.height - 0.35, -halfDepth + 0.22) },
+      { color: ledColor, position: new THREE.Vector3(x, config.height - 0.35, halfDepth - 0.22) },
+    );
   }
+  addInstancedCeilingStripeMeshes(
+    root,
+    topXInstances,
+    () => new THREE.BoxGeometry(topXLength, 0.18, 0.24),
+    ceilingNeonEnabled,
+    'x',
+    { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
+  );
 
+  const topZInstances = [];
   for (let index = 0; index < depthLayout.centers.length; index++) {
     const ledColor = getLedColor(index + widthLayout.centers.length);
-    const ledMat = createStripeMaterial(ledColor, ceilingNeonEnabled, { emissiveIntensity: 0.46, opacity: 0.84, transparent: true, depthWrite: false });
     const z = depthLayout.centers[index];
-    const west = tagAccentMesh(new THREE.Mesh(topZGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'z');
-    west.position.set(-halfWidth + 0.22, config.height - 0.35, z);
-    const east = tagAccentMesh(new THREE.Mesh(topZGeometry, ledMat), 'ceiling-stripe', ceilingNeonEnabled, 'z');
-    east.position.set(halfWidth - 0.22, config.height - 0.35, z);
-    root.add(west, east);
+    topZInstances.push(
+      { color: ledColor, position: new THREE.Vector3(-halfWidth + 0.22, config.height - 0.35, z) },
+      { color: ledColor, position: new THREE.Vector3(halfWidth - 0.22, config.height - 0.35, z) },
+    );
   }
+  addInstancedCeilingStripeMeshes(
+    root,
+    topZInstances,
+    () => new THREE.BoxGeometry(0.24, 0.18, topZLength),
+    ceilingNeonEnabled,
+    'z',
+    { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
+  );
 
   const dividerHeight = Math.max(2.2, config.height - 1.6);
   const dividerY = dividerHeight * 0.5 + 0.4;
@@ -1065,7 +1129,7 @@ function addTechPanels(root, config) {
 function addGlassColumns(root, config) {
   const columns = [];
   const obstacleDefs = [];
-  const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: false, roughness: 0.08, metalness: 0.22 });
+  const glassMat = createAccentMaterial(0xd9f8ff, { emissive: 0x48d6ff, emissiveIntensity: 0.16, transparent: true, opacity: 0.18, depthWrite: true, roughness: 0.08, metalness: 0.22 });
   const ringMat = createAccentMaterial(0x90efff, { emissiveIntensity: 0.42, transparent: true, opacity: 0.76, depthWrite: false });
   const footprint = Math.sqrt(Math.max(1, config.width * config.depth));
   const columnCount = THREE.MathUtils.clamp(Math.round(4 + footprint / 28), 4, 8);
@@ -1079,6 +1143,7 @@ function addGlassColumns(root, config) {
     const maxHeight = Math.max(2.2, config.height - columnBaseY - 1.25);
     const height = Math.min(config.height * (columnHeightFifths / 5), maxHeight);
     const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.56, height, 14, 1, true), glassMat);
+    shell.userData.glassColumn = true;
     shell.position.y = height * 0.5;
     const ringTop = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 8, 20), ringMat);
     ringTop.rotation.x = Math.PI * 0.5;
