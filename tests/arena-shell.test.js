@@ -17,7 +17,35 @@ function countAccentEntries(root, role, axis = null) {
     .reduce((count, mesh) => count + (mesh.isInstancedMesh ? mesh.count : 1), 0);
 }
 
+function getLayoutSpacing(length, edgeInset = 0.64, targetSpacing = 4.8, minCount = 3) {
+  const usable = Math.max(1, length - edgeInset * 2);
+  const count = Math.max(minCount, Math.round(usable / Math.max(0.001, targetSpacing)));
+  return usable / Math.max(1, count);
+}
+
 describe('Arena shell stripe polish', () => {
+  it('renders rectangular ceiling bands through instanced stripe batches', () => {
+    const shell = buildArenaShell({
+      shape: 'rectangular',
+      width: 50,
+      depth: 38,
+      height: 20,
+    });
+
+    const ceilingStripes = collectAccentMeshes(shell, 'ceiling-stripe');
+    const instancedXBands = ceilingStripes.filter((mesh) => mesh.userData?.stripeAxis === 'x' && mesh.isInstancedMesh);
+    const instancedZBands = ceilingStripes.filter((mesh) => mesh.userData?.stripeAxis === 'z' && mesh.isInstancedMesh);
+
+    expect(instancedXBands.length).toBe(1);
+    expect(instancedZBands.length).toBe(1);
+    expect(instancedXBands.every((mesh) => mesh.userData?.neonEnabled === true)).toBe(true);
+    expect(instancedZBands.every((mesh) => mesh.userData?.neonEnabled === true)).toBe(true);
+    expect(instancedXBands.every((mesh) => mesh.frustumCulled === false)).toBe(true);
+    expect(instancedZBands.every((mesh) => mesh.frustumCulled === false)).toBe(true);
+    expect(instancedXBands.every((mesh) => (mesh.geometry?.parameters?.width ?? 0) >= getLayoutSpacing(50))).toBe(true);
+    expect(instancedZBands.every((mesh) => (mesh.geometry?.parameters?.depth ?? 0) >= getLayoutSpacing(38))).toBe(true);
+  });
+
   it('distributes rectangular ceiling stripes proportionally by side length', () => {
     const shell = buildArenaShell({
       shape: 'rectangular',
