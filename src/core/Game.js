@@ -31,7 +31,7 @@ import {
   STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize } from './RuntimeTuning.js';
-import { loadArenaConfigFromStorage, normalizeArenaConfig } from './ArenaConfig.js';
+import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
@@ -61,7 +61,7 @@ const _tracerPos = new THREE.Vector3();
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
-const ROUND_SPEED_STEP = 0.15;
+const ROUND_SPEED_STEP = 0.10;
 const ROUND_RESET_DELAY_MS = 2800;
 const FINAL_CYCLE_DELAY_MS = 7600;
 const FINAL_CYCLE_MESSAGE_SWAP_MS = 3600;
@@ -181,6 +181,15 @@ export class Game {
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
     this.pauseMenu = new PauseMenu();
+    this.pauseMenu?.setSoundCallbacks?.({
+      onOpen: () => this.audio?.play?.('uiWhoosh', 0.22),
+      onClose: () => this.audio?.play?.('uiWhoosh', 0.18),
+      onNavigate: () => this.audio?.play?.('uiWhoosh', 0.1),
+      onConfirm: () => this.audio?.play?.('uiClick', 0.18),
+      onVolumePreview: (_volume, commit = false) => {
+        this.audio?.play?.('uiPop', commit ? 0.22 : 0.14);
+      },
+    });
     this.perf = new PerfMonitor();
     this.tuningPanel = new TuningPanel(
       this.runtimeTuning,
@@ -265,6 +274,7 @@ export class Game {
     this._overlayCurrentMinShowMs = 420; // per-overlay minimum (can be lowered for urgent messages)
     this._overlayClickHandlerBound = null; // current click-skip handler
     this._pendingResetCallback = null; // reset callback for click-skip to invoke
+    this._roundResetClickOnly = false;
     this._freeSpectatorState = {
       active: false,
       savedPlayerState: null,
@@ -280,6 +290,7 @@ export class Game {
     this._syncAudioPreferencesToRuntimeTuning();
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
+    this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
 
     this.input.onFirstInteraction(() => {
       this.audio.init();
@@ -330,6 +341,8 @@ export class Game {
   }
 
   _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main' } = {}) {
+    this.hud?.show?.();
+    this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     this._setPointerLockHintMessage();
     const wasFreeSpectator = this._freeSpectatorState?.active === true;
     if (releasePointerLock && globalThis?.document?.pointerLockElement) {
@@ -386,7 +399,7 @@ export class Game {
       return;
     }
 
-    const isPauseKey = e.key === 'Escape' || e.code === 'Space' || e.code === 'Tab';
+    const isPauseKey = e.key === 'Escape' || e.code === 'Space';
     if (!isPauseKey) return;
 
     e.preventDefault();
@@ -433,6 +446,7 @@ export class Game {
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this.pauseMenu?.close?.({ invokeResume: false });
     this.hud?.setPauseMode?.(false);
+    this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     if (this._freeSpectatorState.active) {
       this._restorePlayerFromFreeSpectator();
     }
@@ -455,7 +469,7 @@ export class Game {
   _applyPauseSettings(nextSettings = {}) {
     if (!nextSettings || typeof nextSettings !== 'object') return;
 
-    const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 4, this._masterVolume ?? 1);
+    const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 2, this._masterVolume ?? 1);
     if (Math.abs(desiredVolume - this._masterVolume) > 0.0001) {
       this._setMasterVolume(desiredVolume);
     }
@@ -467,6 +481,7 @@ export class Game {
         ...this.runtimeTuning,
         initialTeamSize: desiredTeamSize,
       });
+      this._scheduleRuntimeTuningSave({ initialTeamSize: desiredTeamSize });
     }
 
     const currentHeight = Number(this.arenaConfig?.height ?? 25);
@@ -552,6 +567,17 @@ export class Game {
       return this._pointerLockHintMessage;
     }
     return 'Click to continue flying';
+  }
+
+  _releasePointerLockForOverlayClick() {
+    const doc = globalThis?.document;
+    if (!doc?.pointerLockElement || typeof doc.exitPointerLock !== 'function') return;
+    this._intentionalPointerUnlockUntil = performance.now() + 900;
+    try {
+      doc.exitPointerLock();
+    } catch {
+      // Ignore pointer lock release failures; overlay click can still proceed.
+    }
   }
 
   _requestPointerLockFromUserGesture() {
@@ -645,12 +671,12 @@ export class Game {
   }
 
   _loadMasterVolume() {
-    const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 4, 1);
+    const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
     const storage = globalThis?.localStorage;
     if (!storage?.getItem) return fallback;
     try {
       const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
-      return clampFinite(stored, 0, 4, fallback);
+      return clampFinite(stored, 0, 2, fallback);
     } catch {
       return fallback;
     }
@@ -667,7 +693,7 @@ export class Game {
   }
 
   _setMasterVolume(volume = this._masterVolume) {
-    this._masterVolume = clampFinite(volume, 0, 4, this._masterVolume ?? 1);
+    this._masterVolume = clampFinite(volume, 0, 2, this._masterVolume ?? 1);
     this.audio?.setMasterVolume?.(this._masterVolume);
     this._persistMasterVolume(this._masterVolume);
     this._scheduleRuntimeTuningSave({ masterVolume: this._masterVolume });
@@ -704,7 +730,7 @@ export class Game {
   }
 
   _syncAudioPreferencesToRuntimeTuning() {
-    const runtimeVolume = clampFinite(this.runtimeTuning?.masterVolume, 0, 4, 1);
+    const runtimeVolume = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
     const runtimeShootAudioStyle = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
     if (Math.abs(runtimeVolume - this._masterVolume) <= 0.0001 && runtimeShootAudioStyle === this._shootAudioStyle) {
       return;
@@ -762,6 +788,7 @@ export class Game {
     const previousRoundLimit = this._getRoundLimit();
     const previousTeamSize = this._getCurrentTeamSize();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
+    saveArenaConfigToStorage(this.arenaConfig);
     this.environmentBuilder.rebuild(this.arenaConfig);
     this.arenaEditor?.setValue(this.arenaConfig);
 
@@ -1894,12 +1921,12 @@ export class Game {
           'All rounds completed!',
           'Your team wins!',
           FINAL_CYCLE_DELAY_MS,
-          { rebuildBots: true, resetScore: false, resetTeamSize: true },
+          { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: true },
           () => {
             this._resetRoundProgress();
             this.startFlow?.setRoundIntro?.(1);
           },
-          { overlayOptions: { transparentBackdrop: true, disableBlur: true } },
+          { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
         );
         this._cycleMessageTimer = setTimeout(() => {
           if (!this._roundResetPending) return;
@@ -1907,7 +1934,7 @@ export class Game {
             'New Cycle Begins',
             '',
             null,
-            { transparentBackdrop: true, disableBlur: true },
+            { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false },
           );
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
@@ -1916,11 +1943,12 @@ export class Game {
         `ROUND ${nextRound}`,
         this._buildRoundAdvanceSubtitle(nextRound),
         ROUND_RESET_DELAY_MS,
-        { rebuildBots: true, resetScore: false, resetTeamSize: false },
+        { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
         () => {
           this._advanceRoundProgress();
           this.startFlow?.setRoundIntro?.(this._getRoundNumber());
         },
+        { overlayOptions: { showClickHint: false, allowClickSkip: false } },
       );
       return;
     }
@@ -1932,7 +1960,7 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true },
       null,
-      { overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );
   }
 
@@ -2454,11 +2482,13 @@ export class Game {
 
     const infoPanelFocusMode = this.respawnFlow.isBlockingGameplay();
     this.hud.setInfoPanelFocusMode?.(infoPanelFocusMode);
+    this.hud.setIntroHintsVisible?.(this.startFlow.shouldSpectate());
 
-    if (this.startFlow.isGameplayActive() && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
+    if ((this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate()) && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
       this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
-      this._refreshPointerLockHint();
+      if (this.startFlow.isGameplayActive()) this._refreshPointerLockHint();
+      else this.hud.hidePointerLockHint?.();
     } else {
       this.hud.hidePointerLockHint?.();
       this.hud.hide();
@@ -3024,7 +3054,7 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true },
       null,
-      { overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );
 
     if (this.player.mesh) this.player.mesh.visible = false;
@@ -3038,7 +3068,13 @@ export class Game {
   }
 
   _resetCombatLoop(options = {}) {
-    const { rebuildBots = false, toSpectator = false, resetScore = false, resetTeamSize = false } = options;
+    const {
+      rebuildBots = false,
+      toSpectator = false,
+      resetScore = false,
+      resetTeamSize = false,
+      autoStartRound = false,
+    } = options;
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
       this._roundResetTimer = null;
@@ -3050,6 +3086,7 @@ export class Game {
     this._stopFinalVictoryCelebration();
     this._roundResetPending = false;
     this._pendingResetCallback = null;
+    this._roundResetClickOnly = false;
     this._hideRoundOverlay();
     this.audio?.setMusicState?.('none', { fadeTime: 0.1 });
     this._activeMusicState = 'none';
@@ -3080,7 +3117,11 @@ export class Game {
     this.renderer?.stopInsetReplay?.();
     this._resetCloudCatchSummary();
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
-    this.startFlow?.resetToAttract?.();
+    if (autoStartRound) {
+      this.startFlow?.beginHandoff?.({ duration: 0.52, queueShot: false });
+    } else {
+      this.startFlow?.resetToAttract?.();
+    }
     this.respawnFlow?.reset?.();
     this._freeSpectatorState ??= { active: false, savedPlayerState: null };
     this._freeSpectatorState.active = false;
@@ -3155,6 +3196,7 @@ export class Game {
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
     }
+    this._roundResetClickOnly = false;
     if (this._cycleMessageTimer) {
       clearTimeout(this._cycleMessageTimer);
       this._cycleMessageTimer = null;
@@ -3177,12 +3219,23 @@ export class Game {
         ...(isRoundAdvance ? { disableBlur: true } : {}),
         ...(options.overlayOptions ?? {}),
       };
+      const overlayAcceptsClick = overlayOptions.showClickHint !== false && overlayOptions.allowClickSkip !== false;
+      if (options.requireClickToContinue === true || overlayAcceptsClick) {
+        this._releasePointerLockForOverlayClick();
+      }
       this._showRoundOverlay(title, subtitle, null, overlayOptions);
     }
     else this._hideRoundOverlay();
 
+    if (options.requireClickToContinue === true) {
+      this._roundResetTimer = null;
+      this._roundResetClickOnly = true;
+      return;
+    }
+
     this._roundResetTimer = setTimeout(() => {
       this._roundResetTimer = null;
+      this._roundResetClickOnly = false;
       doReset();
     }, delayMs);
   }
@@ -3267,7 +3320,10 @@ export class Game {
       ? `<div style="margin-top:12px;color:#d9e6ef;font-size:16px;max-width:760px;line-height:1.34;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">${subtitle}</div>`
       : '';
 
-    const clickHint = '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:28px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9);text-align:center;">CLICK TO CONTINUE</div>';
+    const showClickHint = overlayOptions?.showClickHint !== false;
+    const clickHint = showClickHint
+      ? '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:28px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9);text-align:center;">CLICK TO CONTINUE</div>'
+      : '';
 
     const parts = [
       '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
@@ -3276,13 +3332,13 @@ export class Game {
     ];
 
     if (overlayOptions?.clickHintFirst) {
-      parts.push(clickHint);
+      if (clickHint) parts.push(clickHint);
       if (subtitleMarkup) parts.push(subtitleMarkup);
       parts.push(scoreCard);
     } else {
       if (subtitleMarkup) parts.push(subtitleMarkup);
       parts.push(scoreCard);
-      parts.push(clickHint);
+      if (clickHint) parts.push(clickHint);
     }
 
     parts.push('</div>');
@@ -3295,7 +3351,11 @@ export class Game {
     });
 
     // Install click-skip after min display window
-    this._installOverlayClickSkip();
+    if (overlayOptions?.allowClickSkip === false || !showClickHint) {
+      this._removeOverlayClickSkip();
+    } else {
+      this._installOverlayClickSkip();
+    }
   }
 
   /** Install a click handler on the overlay that triggers after _overlayMinShowMs.
@@ -3323,10 +3383,13 @@ export class Game {
       this._overlayClickHandlerBound = null;
       this._roundOverlay.style.pointerEvents = 'none';
       // Fire the pending reset timer immediately
-      if (this._roundResetTimer) {
-        clearTimeout(this._roundResetTimer);
-        this._roundResetTimer = null;
+      if (this._roundResetTimer || this._roundResetClickOnly) {
+        if (this._roundResetTimer) {
+          clearTimeout(this._roundResetTimer);
+          this._roundResetTimer = null;
+        }
         this._roundResetPending = false;
+        this._roundResetClickOnly = false;
         if (this._pendingResetCallback) {
           const cb = this._pendingResetCallback;
           this._pendingResetCallback = null;
