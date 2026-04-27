@@ -67,7 +67,7 @@ export function normalizeRuntimeTuning(value = {}) {
       10,
       DEFAULT_RUNTIME_TUNING.capturedBotsForRespawn,
     ),
-    masterVolume: clampValue(value.masterVolume, 0, 4, DEFAULT_RUNTIME_TUNING.masterVolume),
+    masterVolume: clampValue(value.masterVolume, 0, 2, DEFAULT_RUNTIME_TUNING.masterVolume),
     shootAudioStyle,
   };
 }

@@ -100,6 +100,9 @@ export class Audio {
     this._proceduralBuffers.cloudDrone = this._makeCloudDrone();
     this._proceduralBuffers.cloudBreath = this._makeCloudBreath();
     this._proceduralBuffers.capture = this._makeCaptureSound();
+    this._proceduralBuffers.uiWhoosh = this._makeUiWhoosh();
+    this._proceduralBuffers.uiClick = this._makeUiClick();
+    this._proceduralBuffers.uiPop = this._makeUiPop();
     this._proceduralBuffers.music = null;
     this._proceduralBuffers.musicGameplay = null;
     this._proceduralBuffers.musicPause = null;
@@ -406,7 +409,7 @@ export class Audio {
   setMasterVolume(v) {
     const numeric = Number(v);
     if (Number.isFinite(numeric)) {
-      this._masterVolume = Math.min(4, Math.max(0, numeric));
+      this._masterVolume = Math.min(2, Math.max(0, numeric));
     }
     if (this._master) this._master.gain.value = this._masterVolume;
   }
@@ -821,6 +824,43 @@ export class Audio {
           const vibrato = Math.sin(moanT * 22) * 8;
           d[i] += Math.sin(2 * Math.PI * (180 + vibrato) * i / sr) * moanEnv;
         }
+      }
+    });
+  }
+
+  _makeUiWhoosh() {
+    return this._createBuffer(0.12, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.exp(-t * 7.8);
+        const noise = (Math.random() * 2 - 1) * 0.24 * env;
+        const body = Math.sin(2 * Math.PI * (620 + t * 120) * i / sr) * 0.06 * env;
+        d[i] = Math.max(-1, Math.min(1, noise + body));
+      }
+    });
+  }
+
+  _makeUiClick() {
+    return this._createBuffer(0.1, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const attack = t < 0.02 ? t / 0.02 : 1;
+        const env = attack * Math.exp(-t * 12);
+        const click = Math.sin(2 * Math.PI * (1400 - t * 520) * i / sr) * 0.2 * env;
+        const low = Math.sin(2 * Math.PI * (180 - t * 40) * i / sr) * 0.12 * env;
+        d[i] = Math.max(-1, Math.min(1, click + low));
+      }
+    });
+  }
+
+  _makeUiPop() {
+    return this._createBuffer(0.11, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const env = Math.exp(-t * 9.5);
+        const thump = Math.sin(2 * Math.PI * (190 - t * 55) * i / sr) * 0.26 * env;
+        const pop = Math.sin(2 * Math.PI * (820 - t * 260) * i / sr) * 0.08 * env;
+        d[i] = Math.max(-1, Math.min(1, thump + pop));
       }
     });
   }
