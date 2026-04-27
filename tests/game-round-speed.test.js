@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Game } from '../src/core/Game.js';
 
 describe('Game round speed scaling', () => {
@@ -35,5 +35,23 @@ describe('Game round speed scaling', () => {
     game.applyRuntimeTuning({ initialTeamSize: 3, capturedBotsForRespawn: 3 });
 
     expect(game._currentTeamSize).toBe(11);
+  });
+
+  it('rebuilds the roster when arena reconfiguration lowers the progress max team size', () => {
+    const game = Object.create(Game.prototype);
+    game.arenaConfig = { width: 48, depth: 48, height: 25, roundCount: 8, shape: 'spherical' };
+    game.runtimeTuning = { initialTeamSize: 3 };
+    game._currentTeamSize = 8;
+    game.environmentBuilder = { rebuild: vi.fn() };
+    game.arenaEditor = { setValue: vi.fn() };
+    game._ensureRoundClearCountsLength = vi.fn();
+    game._persistRoundProgress = vi.fn();
+    game._resetCombatLoop = vi.fn();
+    game._running = true;
+
+    game.applyArenaConfig({ ...game.arenaConfig, roundCount: 4 });
+
+    expect(game._currentTeamSize).toBe(6);
+    expect(game._resetCombatLoop).toHaveBeenCalledWith({ rebuildBots: true });
   });
 });
