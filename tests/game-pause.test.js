@@ -408,7 +408,7 @@ describe('Game pause on pointer unlock', () => {
     expect(game.startFlow.beginHandoff).toHaveBeenCalledWith({ duration: 0.52, queueShot: true });
   });
 
-  it('does not start replay screen or killcam when the player dies', () => {
+  it('starts death beat and respawn flow when the player dies', () => {
     const game = Object.create(Game.prototype);
     const player = {
       id: 1,
@@ -422,13 +422,12 @@ describe('Game pause on pointer unlock', () => {
     game.particles = { emit: vi.fn() };
     game.audio = { play: vi.fn() };
     game.juice = { addScreenShake: vi.fn() };
-    game.renderer = { startDeathBeat: vi.fn(), startInsetReplay: vi.fn() };
+    game.renderer = { startDeathBeat: vi.fn() };
     game.respawnFlow = { beginDeathBeat: vi.fn() };
 
     game._onFairyDeath(player, killer);
 
     expect(game.renderer.startDeathBeat).toHaveBeenCalledTimes(1);
-    expect(game.renderer.startInsetReplay).not.toHaveBeenCalled();
     expect(game.respawnFlow.beginDeathBeat).toHaveBeenCalledTimes(1);
   });
 
@@ -467,7 +466,7 @@ describe('Game pause on pointer unlock', () => {
   it('clears free spectator state and resets renderer camera state on restart', () => {
     const game = Object.create(Game.prototype);
     game.weapon = { cleanup: vi.fn() };
-    game.renderer = { scene: {}, setCameraMode: vi.fn(), resetCameraState: vi.fn(), stopInsetReplay: vi.fn() };
+    game.renderer = { scene: {}, setCameraMode: vi.fn(), resetCameraState: vi.fn() };
     game.combat = { recentExplosions: [] };
     game._respawnTimers = new Map();
     game.cloud = { reset: vi.fn() };
@@ -560,7 +559,7 @@ describe('Game pause on pointer unlock', () => {
   it('reapplies team colors when rebuildBots only reseats surviving bots', () => {
     const game = Object.create(Game.prototype);
     game.weapon = { cleanup: vi.fn() };
-    game.renderer = { scene: {}, remove: vi.fn(), setCameraMode: vi.fn(), resetCameraState: vi.fn(), stopInsetReplay: vi.fn() };
+    game.renderer = { scene: {}, remove: vi.fn(), setCameraMode: vi.fn(), resetCameraState: vi.fn() };
     game.combat = { recentExplosions: [] };
     game._respawnTimers = new Map();
     game.cloud = { reset: vi.fn() };

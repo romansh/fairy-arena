@@ -77,20 +77,6 @@ export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   return { desiredPos, lookAt };
 }
 
-export function getViewportFromPanelRect(panelRect, canvasRect, bufferWidth, bufferHeight) {
-  const rawWidth = Math.round(panelRect.width * (bufferWidth / Math.max(1, canvasRect.width)));
-  const rawHeight = Math.round(panelRect.height * (bufferHeight / Math.max(1, canvasRect.height)));
-  const rawX = Math.round((panelRect.left - canvasRect.left) * (bufferWidth / Math.max(1, canvasRect.width)));
-  const rawY = Math.round((canvasRect.bottom - panelRect.bottom) * (bufferHeight / Math.max(1, canvasRect.height)));
-
-  const x = Math.max(0, Math.min(rawX, bufferWidth - 1));
-  const y = Math.max(0, Math.min(rawY, bufferHeight - 1));
-  const width = Math.max(1, Math.min(rawWidth, bufferWidth - x));
-  const height = Math.max(1, Math.min(rawHeight, bufferHeight - y));
-
-  return { x, y, width, height };
-}
-
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -102,7 +88,6 @@ export class Renderer {
     this.camera.position.set(0, 12, 20);
     this.camera.lookAt(0, 5, 0);
     this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
-    this._insetCamera = new THREE.PerspectiveCamera(62, 1, 0.1, 200);
     this._initialCameraPositioned = false;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -241,18 +226,6 @@ export class Renderer {
       source: new THREE.Vector3(),
       side: new THREE.Vector3(1, 0, 0),
     };
-    this._insetReplay = {
-      active: false,
-      focus: new THREE.Vector3(),
-      source: new THREE.Vector3(),
-      side: new THREE.Vector3(1, 0, 0),
-      angle: 0,
-      time: 0,
-    };
-    this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
-    this._drawingBufferSize = new THREE.Vector2();
-    this._savedViewport = new THREE.Vector4();
-    this._savedScissor = new THREE.Vector4();
     this._arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
     this._contextLost = false;
     this._resizeSyncRaf = 0;
@@ -541,114 +514,6 @@ export class Renderer {
     this._deathBeat.side.normalize();
   }
 
-  startInsetReplay(position, sourcePosition) {
-    if (!this._killcamPanel || !this._killcamPanel.isConnected) {
-      this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
-    }
-
-    this._insetReplay.active = true;
-    this._killcamPanel?.classList?.add('active');
-    this._insetReplay.focus.copy(position ?? this._cameraTarget);
-    this._insetReplay.source.copy(sourcePosition ?? position ?? this._cameraTarget);
-    this._insetReplay.angle = Math.atan2(
-      this._insetReplay.focus.x - this._insetReplay.source.x,
-      this._insetReplay.focus.z - this._insetReplay.source.z,
-    );
-    this._insetReplay.time = 0;
-    this._tmpForward.subVectors(this._insetReplay.focus, this._insetReplay.source);
-    if (this._tmpForward.lengthSq() < 0.0001) this._tmpForward.set(0, 0, 1);
-    this._tmpForward.normalize();
-    this._insetReplay.side.crossVectors(this._tmpUp, this._tmpForward);
-    if (this._insetReplay.side.lengthSq() < 0.0001) this._insetReplay.side.set(1, 0, 0);
-    this._insetReplay.side.normalize();
-  }
-
-  stopInsetReplay() {
-    this._insetReplay.active = false;
-    this._killcamPanel?.classList?.remove('active');
-  }
-
-  _renderInsetReplay() {
-    if (!this._insetReplay.active) return;
-
-    if (!this._killcamPanel || !this._killcamPanel.isConnected) {
-      this._killcamPanel = typeof document !== 'undefined' ? document.getElementById('killcam-panel') : null;
-    }
-
-    const panelRect = this._killcamPanel?.getBoundingClientRect?.();
-    const canvasRect = this.canvas.getBoundingClientRect();
-    this.renderer.getDrawingBufferSize(this._drawingBufferSize);
-    const fallbackWidth = this.canvas.clientWidth || window.innerWidth;
-    const fallbackHeight = this.canvas.clientHeight || window.innerHeight;
-    const fallbackPanelRect = panelRect?.width > 0 && panelRect?.height > 0
-      ? panelRect
-      : {
-        left: canvasRect.left + fallbackWidth - Math.round(Math.min(fallbackWidth * 0.32, 420)) - 26,
-        top: canvasRect.top + Math.round(fallbackHeight * 0.5 - (Math.round(Math.min(fallbackWidth * 0.32, 420) / 1.22) * 0.4)),
-        width: Math.round(Math.min(fallbackWidth * 0.32, 420)),
-        height: Math.round(Math.min(fallbackWidth * 0.32, 420) / 1.22),
-        bottom: 0,
-      };
-    if (!fallbackPanelRect.bottom) {
-      fallbackPanelRect.bottom = fallbackPanelRect.top + fallbackPanelRect.height;
-    }
-    let viewport = getViewportFromPanelRect(
-      fallbackPanelRect,
-      canvasRect,
-      this._drawingBufferSize.x,
-      this._drawingBufferSize.y,
-    );
-
-    if (viewport.width < 24 || viewport.height < 18) {
-      const fallbackWidthPx = Math.max(
-        1,
-        Math.round(
-          Math.min(
-            this._drawingBufferSize.x * 0.32,
-            420 * (this._drawingBufferSize.x / Math.max(1, canvasRect.width)),
-          ),
-        ),
-      );
-      const fallbackHeightPx = Math.max(1, Math.round(fallbackWidthPx / 1.22));
-      const safeWidth = Math.min(fallbackWidthPx, this._drawingBufferSize.x);
-      const safeHeight = Math.min(fallbackHeightPx, this._drawingBufferSize.y);
-      viewport = {
-        x: Math.max(0, this._drawingBufferSize.x - safeWidth - 24),
-        y: Math.max(0, Math.round((this._drawingBufferSize.y - safeHeight) * 0.42)),
-        width: safeWidth,
-        height: safeHeight,
-      };
-    }
-
-    this._insetCamera.aspect = viewport.width / viewport.height;
-    this._insetCamera.updateProjectionMatrix();
-
-    this._insetReplay.time += 1 / 60;
-    this._insetReplay.angle += 0.028;
-    const radius = 4.4 + Math.sin(this._insetReplay.time * 1.5) * 0.55;
-    const orbitLift = 1.5 + Math.sin(this._insetReplay.time * 1.1) * 0.45;
-    this._tmpDesired.copy(this._insetReplay.focus)
-      .addScaledVector(this._insetReplay.side, Math.cos(this._insetReplay.angle) * radius)
-      .addScaledVector(this._tmpForward, Math.sin(this._insetReplay.angle) * radius * 0.56 - 2.2)
-      .addScaledVector(this._tmpUp, orbitLift);
-    this._insetCamera.position.copy(this._tmpDesired);
-    this._tmpLookAt.copy(this._insetReplay.focus).addScaledVector(this._tmpUp, 0.45);
-    this._insetCamera.lookAt(this._tmpLookAt);
-
-    const prevScissorTest = this.renderer.getScissorTest?.() ?? false;
-    this.renderer.getViewport?.(this._savedViewport);
-    this.renderer.getScissor?.(this._savedScissor);
-
-    this.renderer.clearDepth();
-    this.renderer.setScissorTest(true);
-    this.renderer.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
-    this.renderer.setScissor(viewport.x, viewport.y, viewport.width, viewport.height);
-    this.renderer.render(this.scene, this._insetCamera);
-    this.renderer.setViewport(this._savedViewport.x, this._savedViewport.y, this._savedViewport.z, this._savedViewport.w);
-    this.renderer.setScissor(this._savedScissor.x, this._savedScissor.y, this._savedScissor.z, this._savedScissor.w);
-    this.renderer.setScissorTest(prevScissorTest);
-  }
-
   _getFollowPose(target) {
     return buildFollowCameraPose(target, this._cameraOffset, {
       forward: this._tmpForward,
@@ -743,7 +608,6 @@ export class Renderer {
     this._deathBeat.active = false;
     this._deathBeat.timer = 0;
     this._deathBeat.duration = 0;
-    this.stopInsetReplay();
     this._shakeOffset.set(0, 0, 0);
     this._spectatorAngle = 0;
     this._cameraMode = mode;
@@ -844,8 +708,6 @@ export class Renderer {
         this._cameraTarget.lerp(pose.lookAt, dt * 18);
       }
       this.camera.lookAt(this._cameraTarget);
-    } else if (this._cameraMode === 'replay' && target) {
-      // handled by ReplayCamera
     }
 
     // apply shake
@@ -857,11 +719,9 @@ export class Renderer {
     if (this._contextLost || this.renderer.getContext()?.isContextLost?.()) return;
     if (this._composer) {
       this._composer.render();
-      this._renderInsetReplay();
       return;
     }
     this.renderer.render(this.scene, this.camera);
-    this._renderInsetReplay();
   }
 
   add(obj) { this.scene.add(obj); }

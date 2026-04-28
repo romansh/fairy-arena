@@ -75,13 +75,6 @@ export const ASSISTED_PHASE_1_DURATION = 2000;
 export const ASSISTED_PHASE_2_DURATION = 5000;
 export const AIM_ASSIST_FADE_DURATION = 5000;
 
-// === REPLAY ===
-export const REPLAY_KILL_DURATION = 2500;
-export const REPLAY_MULTIKILL_DURATION = 3500;
-export const REPLAY_SLOWMO_FACTOR = 0.3;
-export const MULTIKILL_WINDOW = 3000;
-export const REPLAY_COOLDOWN = 5000;
-
 // === VISUAL / JUICE ===
 export const MAX_PARTICLES = 700;
 export const SCREEN_SHAKE_DECAY = 0.9;

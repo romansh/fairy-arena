@@ -3140,7 +3140,6 @@ export class Game {
     } else {
       this.scoring?.resetRound?.(true);
     }
-    this.renderer?.stopInsetReplay?.();
     this._resetCloudCatchSummary();
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     if (autoStartRound) {

@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Renderer, buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint, getViewportFromPanelRect } from '../src/core/Renderer.js';
+import { Renderer, buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
 
 describe('Renderer follow camera', () => {
   it('uses an over-the-shoulder follow pose instead of a centered chase pose', () => {
@@ -103,73 +103,6 @@ describe('Renderer follow camera', () => {
     expect(renderer._cameraTarget.distanceTo(new THREE.Vector3(0, 0.69, 0))).toBeLessThan(0.001);
     expect(renderer._cameraTarget.x).toBeCloseTo(0, 6);
     expect(renderer._cameraTarget.z).toBeCloseTo(0, 6);
-  });
-
-  it('matches the inset replay viewport to the killcam panel rect', () => {
-    const viewport = getViewportFromPanelRect(
-      { left: 994, top: 260, width: 420, height: 344, bottom: 604 },
-      { left: 0, top: 0, width: 1440, height: 900, bottom: 900 },
-      1800,
-      1125,
-    );
-
-    expect(viewport.x).toBe(1243);
-    expect(viewport.y).toBe(370);
-    expect(viewport.width).toBe(525);
-    expect(viewport.height).toBe(430);
-  });
-
-  it('restores the previous renderer viewport and scissor after inset replay', () => {
-    const renderer = Object.create(Renderer.prototype);
-    renderer._killcamPanel = {
-      isConnected: true,
-      getBoundingClientRect() {
-        return { left: 994, top: 260, width: 420, height: 344, bottom: 604 };
-      },
-    };
-    renderer.canvas = {
-      clientWidth: 1440,
-      clientHeight: 900,
-      getBoundingClientRect() {
-        return { left: 0, top: 0, width: 1440, height: 900, bottom: 900 };
-      },
-    };
-    renderer._drawingBufferSize = new THREE.Vector2();
-    renderer._savedViewport = new THREE.Vector4();
-    renderer._savedScissor = new THREE.Vector4();
-    renderer._insetReplay = {
-      active: true,
-      focus: new THREE.Vector3(0, 2, 0),
-      source: new THREE.Vector3(0, 2, -3),
-      side: new THREE.Vector3(1, 0, 0),
-      angle: 0,
-      time: 0,
-    };
-    renderer._insetCamera = new THREE.PerspectiveCamera(62, 1, 0.1, 200);
-    renderer._tmpDesired = new THREE.Vector3();
-    renderer._tmpForward = new THREE.Vector3(0, 0, 1);
-    renderer._tmpLookAt = new THREE.Vector3();
-    renderer._tmpUp = new THREE.Vector3(0, 1, 0);
-    renderer.scene = {};
-    renderer.renderer = {
-      getDrawingBufferSize(target) {
-        target.set(1800, 1125);
-      },
-      getScissorTest: vi.fn(() => false),
-      getViewport: vi.fn((target) => target.set(7, 8, 900, 500)),
-      getScissor: vi.fn((target) => target.set(9, 10, 700, 300)),
-      clearDepth: vi.fn(),
-      setScissorTest: vi.fn(),
-      setViewport: vi.fn(),
-      setScissor: vi.fn(),
-      render: vi.fn(),
-    };
-
-    renderer._renderInsetReplay();
-
-    expect(renderer.renderer.setViewport).toHaveBeenLastCalledWith(7, 8, 900, 500);
-    expect(renderer.renderer.setScissor).toHaveBeenLastCalledWith(9, 10, 700, 300);
-    expect(renderer.renderer.setScissorTest).toHaveBeenLastCalledWith(false);
   });
 
   it('applies and decays chromatic pulse intensity for hit feedback', () => {

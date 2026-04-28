@@ -183,77 +183,6 @@
       0%, 100% { transform: scale(1); opacity: 1; }
       50% { transform: scale(1.02); opacity: 0.94; }
     }
-    #replay-overlay {
-      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-      display: none; align-items: center; justify-content: center;
-      z-index: 25; pointer-events: none;
-    }
-    #replay-overlay.active { display: flex; }
-    #replay-text {
-      color: #ffd991; font: 900 48px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing: 4px;
-      text-shadow: 0 0 20px rgba(255,100,100,0.8), 0 2px 8px rgba(0,0,0,0.9);
-      animation: replayPop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
-    }
-    #killcam-panel {
-      position: fixed;
-      right: 26px;
-      top: 50%;
-      width: min(32vw, 420px);
-      max-width: calc(80vh * 1.22);
-      max-height: 80vh;
-      aspect-ratio: 1.22;
-      transform: translateY(-40%);
-      display: none;
-      z-index: 24;
-      pointer-events: none;
-      border-radius: 18px;
-      border: 1px solid rgba(172, 232, 255, 0.28);
-      box-shadow: 0 18px 60px rgba(0,0,0,0.34), inset 0 0 0 1px rgba(255,255,255,0.04);
-      overflow: hidden;
-      background: linear-gradient(180deg, rgba(4,12,20,0.04), rgba(3,8,14,0.08));
-    }
-    #killcam-panel.active { display: block; }
-    #killcam-panel::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      background: linear-gradient(180deg, rgba(150,225,255,0.1), rgba(255,255,255,0.02) 22%, rgba(255,255,255,0) 40%);
-    }
-    #killcam-panel .chrome {
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      border: 1px solid rgba(255,255,255,0.05);
-    }
-    #killcam-panel .label {
-      position: absolute;
-      left: 14px;
-      top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      padding: 8px 11px;
-      border-radius: 12px;
-      background: rgba(3, 11, 18, 0.54);
-      color: #ffe9b5;
-      text-shadow: 0 1px 4px rgba(0,0,0,0.45);
-    }
-    #killcam-panel .eyebrow {
-      font: 800 10px/1 'Rajdhani','Segoe UI',sans-serif;
-      letter-spacing: 1.4px;
-      text-transform: uppercase;
-      color: rgba(150, 226, 255, 0.9);
-    }
-    #killcam-panel .title {
-      font: 900 20px/1 'Orbitron','Rajdhani',sans-serif;
-      letter-spacing: 0.4px;
-    }
-    #killcam-panel .sub {
-      font: 700 12px/1.25 'Rajdhani','Segoe UI',sans-serif;
-      color: rgba(171, 255, 228, 0.88);
-    }
-    @keyframes replayPop { from { transform: scale(2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
 
@@ -350,17 +279,6 @@
       <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
       <div class="text" data-role="text">Click to shoot</div>
       <div class="sub" data-role="sub">Your first shot starts the round</div>
-    </div>
-  </div>
-  <div id="replay-overlay">
-    <div id="replay-text"></div>
-  </div>
-  <div id="killcam-panel">
-    <div class="chrome"></div>
-    <div class="label">
-      <div class="eyebrow">Last moments</div>
-      <div class="title" data-role="killcam-title">Close replay</div>
-      <div class="sub" data-role="killcam-sub">The last push stays in view while you rejoin.</div>
     </div>
   </div>
   <script type="module" src="/src/main.js"></script>
