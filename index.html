@@ -3,12 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Fairy Rocket Arena</title>
+  <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'" />
+  <title>Fairy Rocket</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="prefetch" href="/game-tuning.json" as="fetch" crossorigin />
   <link rel="prefetch" href="/arena-config.json" as="fetch" crossorigin />
   <link rel="preload" href="/models/fairy.glb" as="fetch" crossorigin />
   <link rel="preload" href="/models/rocket.glb" as="fetch" crossorigin />
+  <script>
+    // Prevent running inside third-party frames; redirect to top-level context.
+    try {
+      if (window.top !== window.self) {
+        window.top.location = window.self.location.href;
+      }
+    } catch {
+      window.location.href = window.self.location.href;
+    }
+  </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
@@ -37,7 +48,7 @@
       padding: 10px 14px;
       border-radius: 16px;
       border: 1px solid rgba(236, 215, 175, 0.26);
-      background: linear-gradient(135deg, rgba(52, 38, 24, 0.56), rgba(16, 26, 38, 0.54), rgba(76, 28, 26, 0.48));
+      background: rgba(8, 14, 24, 0.10);
       color: #f4ead6;
       font: 800 14px/1 'Rajdhani', 'Segoe UI', sans-serif;
       letter-spacing: 0.35px;
@@ -90,6 +101,7 @@
       transform: translate(-50%, -50%);
       pointer-events: none;
       z-index: 20;
+      display: none;
       transition: all 0.12s ease-out;
     }
     #crosshair.targeting {
@@ -156,14 +168,29 @@
       box-shadow: var(--crosshair-glow);
       transition: all 0.12s ease-out;
     }
+    #menu-hint {
+      position: fixed;
+      left: 12px;
+      bottom: 10px;
+      z-index: 121;
+      pointer-events: none;
+      user-select: none;
+      color: rgba(233, 242, 252, 0.97);
+      font: 900 14px/1.1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.3px;
+      text-transform: uppercase;
+      text-shadow: 0 2px 5px rgba(0,0,0,0.95), 0 0 12px rgba(0,0,0,0.86), 1px 1px 0 rgba(0,0,0,0.8);
+    }
     #intro-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       display: flex; align-items: center; justify-content: center;
       z-index: 20; pointer-events: none;
     }
     #click-prompt {
-      display: flex; flex-direction: column; align-items: center; gap: 8px;
-      padding: 0;
+      position: relative;
+      isolation: isolate;
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      padding: 34px 56px;
       border-radius: 0;
       border: none;
       background: transparent;
@@ -172,13 +199,35 @@
       opacity: 0; transition: opacity 0.5s;
       will-change: transform, opacity;
     }
+    #click-prompt::before,
+    #click-prompt::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      border-radius: 20px;
+      inset: 0;
+      z-index: -2;
+    }
+    #click-prompt::before {
+      display: none;
+    }
+    #click-prompt::after {
+      display: none;
+    }
     #click-prompt.visible { opacity: 1; }
     #click-prompt.attract {
       /* static display — no animation to avoid jank */
     }
-    #click-prompt .title { color:#fff0cd; font:950 62px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.9px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
-    #click-prompt .text { color: rgba(222,237,246,0.98); font:900 28px/1.1 'Rajdhani','Segoe UI',sans-serif; letter-spacing:1px; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
-    #click-prompt .sub { color: rgba(240,222,192,0.96); font:800 20px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84); }
+    #click-prompt .text,
+    #click-prompt .title,
+    #click-prompt .sub {
+      position: relative;
+      z-index: 2;
+    }
+    #click-prompt .title { color:#fff0cd; font:950 58px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.7px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
+    #click-prompt .text { color: rgba(222,237,246,0.98); font:860 24px/1.2 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.9px; text-align:center; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
+    #click-prompt .sub { color: rgba(240,222,192,0.96); font:840 24px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84); }
+    
     @keyframes clickPromptPulse {
       0%, 100% { transform: scale(1); opacity: 1; }
       50% { transform: scale(1.02); opacity: 0.94; }
@@ -200,19 +249,26 @@
       }
 
       #click-prompt .title {
-        font-size: 48px;
+        font-size: 44px;
       }
 
       #click-prompt .text {
-        font-size: 23px;
+        font-size: 20px;
       }
 
       #click-prompt .sub {
-        font-size: 17px;
+        font-size: 20px;
       }
+
     }
 
     @media (max-width: 760px) {
+      #menu-hint {
+        left: 8px;
+        bottom: 8px;
+        font-size: 12px;
+      }
+
       #crosshair {
         width: 36px;
         height: 36px;
@@ -237,21 +293,24 @@
 
       #click-prompt {
         width: min(94vw, 480px);
-        padding: 0;
+        padding: 20px 20px;
         border-radius: 0;
+      }
+      #click-prompt::after {
+        inset: -8px;
       }
 
       #click-prompt .title {
-        font-size: 34px;
+        font-size: 32px;
         letter-spacing: 0.9px;
       }
 
       #click-prompt .text {
-        font-size: 19px;
+        font-size: 16px;
       }
 
       #click-prompt .sub {
-        font-size: 15px;
+        font-size: 16px;
       }
 
       #replay-text {
@@ -265,6 +324,7 @@
   <canvas id="game-canvas"></canvas>
   <div id="hud">
     <div id="kill-feed"></div>
+    <div id="menu-hint">Menu: Right Click / Tab</div>
     <div id="crosshair" aria-hidden="true">
       <div class="ring"></div>
       <div class="tick top"></div>
@@ -276,9 +336,9 @@
   </div>
   <div id="intro-overlay">
     <div id="click-prompt">
+      <div class="text" data-role="text">Mouse/touchpad: fly, aim & shoot. Menu: right click / tab.</div>
       <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
-      <div class="text" data-role="text">Click to shoot</div>
-      <div class="sub" data-role="sub">Your first shot starts the round</div>
+      <div class="sub" data-role="sub">Click to shoot. Start the round.</div>
     </div>
   </div>
   <script type="module" src="/src/main.js"></script>

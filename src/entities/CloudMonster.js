@@ -104,6 +104,8 @@ export class CloudMonster {
       this.mesh.getObjectByName('cloudEyeR'),
     ].filter(Boolean);
     this._faceSmile = this.mesh.getObjectByName('cloudSmile');
+    this._facePivotBasePosition = this._facePivot?.position?.clone?.() ?? new THREE.Vector3(0, 0.2, 1.2);
+    this._faceSmileBasePosition = this._faceSmile?.position?.clone?.() ?? new THREE.Vector3(0, -0.2, 0.05);
     this._blinkTimer = 0.45 + Math.random() * 1.8;
     this._blinkPhase = 0;
     this._blinkDuration = 0.12;
@@ -117,6 +119,12 @@ export class CloudMonster {
       pupil.userData.basePosition = pupil.position.clone();
       pupil.userData.targetOffsetX = 0;
       pupil.userData.targetOffsetY = 0;
+    }
+    for (const node of [...this._faceEyes, ...this._facePupils, this._faceSmile]) {
+      if (!node?.material) continue;
+      node.material.depthWrite = false;
+      node.material.depthTest = false;
+      node.renderOrder = Math.max(node.renderOrder ?? 0, 14);
     }
 
     this.tail = [];
@@ -702,6 +710,29 @@ export class CloudMonster {
     }
   }
 
+  _ensureFaceAnchored() {
+    if (!this._facePivot) return;
+
+    if (this._facePivot.parent !== this.mesh) {
+      this.mesh.add(this._facePivot);
+    }
+
+    this._facePivot.position.copy(this._facePivotBasePosition);
+
+    for (const eye of this._faceEyes) {
+      if (!eye) continue;
+      if (eye.parent !== this._facePivot) this._facePivot.add(eye);
+    }
+    for (const pupil of this._facePupils) {
+      if (!pupil) continue;
+      if (pupil.parent !== this._facePivot) this._facePivot.add(pupil);
+    }
+    if (this._faceSmile) {
+      if (this._faceSmile.parent !== this._facePivot) this._facePivot.add(this._faceSmile);
+      this._faceSmile.position.copy(this._faceSmileBasePosition);
+    }
+  }
+
   reset(bots = []) {
     for (const node of this.tail) {
       this.scene.remove(node.segmentMesh);
@@ -946,6 +977,7 @@ export class CloudMonster {
       lightning.scale.set(this.radius * 0.72, this.radius * (0.42 + flash * 0.25), this.radius * 0.72);
     }
 
+    this._ensureFaceAnchored();
     this.mesh.position.copy(this.position);
     // Orient mesh in movement direction
     if (this.velocity.lengthSq() > 1) {

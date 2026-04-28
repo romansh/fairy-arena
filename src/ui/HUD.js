@@ -219,7 +219,7 @@ export class HUD {
     this._captureAlertContainer = document.createElement('div');
     this._captureAlertContainer.style.cssText = [
       'position:fixed',
-      'bottom:88px',
+      'bottom:100px',
       'left:50%',
       'transform:translateX(-50%)',
       'display:flex',
@@ -443,7 +443,7 @@ export class HUD {
     this._cloudDangerBadge.style.padding = mobile ? '6px 9px' : '7px 11px';
 
     if (this._captureAlertContainer) {
-      this._captureAlertContainer.style.bottom = `${mobile ? 68 : compact ? 76 : 88}px`;
+      this._captureAlertContainer.style.bottom = `${mobile ? 78 : compact ? 86 : 100}px`;
       this._captureAlertContainer.style.maxWidth = `${Math.max(220, width - (mobile ? 18 : 24))}px`;
     }
 
@@ -684,8 +684,9 @@ export class HUD {
 
   _resizeTrailCanvas() {
     if (!this._trailCanvas) return;
-    const w = Math.max(1, window.innerWidth || 1);
-    const h = Math.max(1, window.innerHeight || 1);
+    const viewport = window.visualViewport;
+    const w = Math.max(1, Math.round(viewport?.width ?? window.innerWidth ?? 1));
+    const h = Math.max(1, Math.round(viewport?.height ?? window.innerHeight ?? 1));
     this._trailCanvas.width = w;
     this._trailCanvas.height = h;
   }
@@ -730,12 +731,14 @@ export class HUD {
     if (!Array.isArray(pointsWorld) || pointsWorld.length === 0) return _trailProjected.slice(0, 0);
     if (!camera) return _trailProjected.slice(0, 0);
     let count = 0;
+    const screenW = this._trailCanvas?.width ?? window.innerWidth;
+    const screenH = this._trailCanvas?.height ?? window.innerHeight;
     for (const worldPoint of pointsWorld) {
       const v = this._tmpProjectedPoint.copy(worldPoint).project(camera);
       if (v.z > 1) continue; // behind camera
       const slot = _trailProjected[count] ?? { x: 0, y: 0 };
-      slot.x = (v.x * 0.5 + 0.5) * window.innerWidth;
-      slot.y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+      slot.x = (v.x * 0.5 + 0.5) * screenW;
+      slot.y = (-v.y * 0.5 + 0.5) * screenH;
       _trailProjected[count] = slot;
       count++;
       if (count >= _trailProjected.length) break;
@@ -826,7 +829,8 @@ export class HUD {
 
           ctx.beginPath();
           ctx.strokeStyle = _toRgba(r, g, b, segOpacity);
-          ctx.lineWidth   = baseWidth * taper * burst * 1.5;
+          const startThinFactor = THREE.MathUtils.lerp(0.8, 1, t);
+          ctx.lineWidth   = baseWidth * taper * burst * 1.5 * startThinFactor;
           ctx.moveTo(projected[i].x, projected[i].y);
           ctx.lineTo(projected[i + 1].x, projected[i + 1].y);
           ctx.stroke();
@@ -896,6 +900,8 @@ export class HUD {
     const { message, color, variant } = this._alertQueue.shift();
     const el = document.createElement('div');
     const glowColor = `${color}55`;
+    const capturePopupBackground = 'rgba(8, 14, 24, 0.10)';
+    const capturePopupBorder = '1px solid rgba(189, 220, 244, 0.18)';
     const presets = {
       capture: {
         fontSize: '30px',
@@ -903,8 +909,8 @@ export class HUD {
         letterSpacing: '0.5px',
         padding: '14px 22px',
         radius: '22px',
-        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.88), rgba(16, 26, 38, 0.84), rgba(74, 28, 26, 0.80))',
-        border: '1px solid rgba(240,221,182,0.24)',
+        background: capturePopupBackground,
+        border: capturePopupBorder,
         shadow: `0 0 22px ${glowColor}, 0 12px 30px rgba(0,0,0,0.24)`,
         duration: 2400,
       },
@@ -914,8 +920,8 @@ export class HUD {
         letterSpacing: '0.35px',
         padding: '12px 18px',
         radius: '18px',
-        background: 'linear-gradient(145deg, rgba(54, 40, 26, 0.84), rgba(16, 26, 38, 0.80), rgba(74, 28, 26, 0.76))',
-        border: '1px solid rgba(240,221,182,0.22)',
+        background: 'transparent',
+        border: 'none',
         shadow: `0 0 18px ${glowColor}, 0 8px 24px rgba(0,0,0,0.22)`,
         duration: 2200,
       },
@@ -925,8 +931,8 @@ export class HUD {
         letterSpacing: '1.1px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.92), rgba(18,26,38,0.88), rgba(74,32,24,0.82))',
-        border: '1px solid rgba(255,230,120,0.44)',
+        background: 'transparent',
+        border: 'none',
         shadow: '0 0 30px rgba(255,220,112,0.48), 0 16px 40px rgba(0,0,0,0.28)',
         duration: 2600,
       },
@@ -936,8 +942,8 @@ export class HUD {
         letterSpacing: '0.8px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.90), rgba(18,26,38,0.86), rgba(74,32,24,0.80))',
-        border: '1px solid rgba(255,210,110,0.42)',
+        background: 'transparent',
+        border: 'none',
         shadow: '0 0 24px rgba(255,201,94,0.42), 0 14px 32px rgba(0,0,0,0.25)',
         duration: 2400,
       },
@@ -947,8 +953,8 @@ export class HUD {
         letterSpacing: '0.7px',
         padding: '14px 20px',
         radius: '20px',
-        background: 'linear-gradient(145deg, rgba(54,38,24,0.88), rgba(18,26,38,0.84), rgba(90,34,34,0.80))',
-        border: '1px solid rgba(224,124,106,0.36)',
+        background: 'transparent',
+        border: 'none',
         shadow: '0 0 22px rgba(255,110,140,0.34), 0 12px 30px rgba(0,0,0,0.24)',
         duration: 2400,
       },
@@ -958,8 +964,8 @@ export class HUD {
         letterSpacing: '0.95px',
         padding: '16px 24px',
         radius: '24px',
-        background: 'linear-gradient(145deg, rgba(62,46,24,0.94), rgba(18,26,38,0.88), rgba(74,32,24,0.84))',
-        border: '1px solid rgba(255,227,134,0.52)',
+        background: 'transparent',
+        border: 'none',
         shadow: '0 0 28px rgba(255,214,106,0.52), 0 16px 38px rgba(0,0,0,0.3)',
         duration: 3400,
       },
@@ -1140,6 +1146,15 @@ export class HUD {
     this._crosshair.classList.toggle('targeting', active === true);
   }
 
+  setCrosshairVisible(active = true) {
+    if (!this._crosshair?.style) return;
+    const visible = active === true;
+    this._crosshair.style.display = visible ? 'block' : 'none';
+    if (!visible && this._crosshair?.classList) {
+      this._crosshair.classList.remove('targeting', 'firing');
+    }
+  }
+
   pulseCrosshairFire(durationMs = 120) {
     if (!this._crosshair?.classList) return;
     this._crosshair.classList.add('firing');
@@ -1161,6 +1176,12 @@ export class HUD {
     const next = active === true;
     if (this._pauseModeActive === next) return;
     this._pauseModeActive = next;
+    if (this._captureAlertContainer) {
+      this._captureAlertContainer.style.display = this._pauseModeActive ? 'none' : 'flex';
+    }
+    if (this._masteryOverlay) {
+      this._masteryOverlay.style.visibility = this._pauseModeActive ? 'hidden' : 'visible';
+    }
     this._refreshInfoPanelLayers();
     if (this._pauseModeActive) {
       this.hidePointerLockHint();
@@ -1182,7 +1203,13 @@ export class HUD {
     this._roundProgress.style.opacity = '1';
     this._teamScoreBadge.style.opacity = '1';
 
-    if (this._pauseModeActive || this._infoPanelFocusMode) {
+    if (this._pauseModeActive) {
+      this._roundProgress.style.opacity = '0';
+      this._teamScoreBadge.style.opacity = '0';
+      return;
+    }
+
+    if (this._infoPanelFocusMode) {
       this._roundProgress.style.zIndex = '10011';
       this._teamScoreBadge.style.zIndex = '10012';
       if (this._introHintsLayer) this._introHintsLayer.style.zIndex = '10010';
@@ -1195,10 +1222,9 @@ export class HUD {
   }
 
   setIntroHintsVisible(active = false) {
-    this._introHintsVisible = active === true;
+    this._introHintsVisible = false;
     if (!this._introHintsLayer) return;
-    this._introHintsLayer.style.display = this._introHintsVisible ? 'flex' : 'none';
-    if (this._introHintsVisible) this._applyResponsiveLayout();
+    this._introHintsLayer.style.display = 'none';
   }
 
   hide() {

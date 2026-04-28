@@ -1,6 +1,7 @@
 export class StartFlowController {
   constructor() {
     this.state = 'attract';
+    this._overlaySuppressed = false;
     this._clickPrompt = document.getElementById('click-prompt');
     this._titleEl = this._clickPrompt?.querySelector?.('[data-role="title"]') ?? null;
     this._textEl = this._clickPrompt?.querySelector?.('[data-role="text"]') ?? null;
@@ -9,16 +10,27 @@ export class StartFlowController {
     this._firstShotQueued = false;
     this._attractCopy = {
       title: 'Push Enemies Onto The Cloud',
-      text: 'Click to shoot',
-      sub: 'Your first shot starts the round',
+      text: 'Mouse/touchpad: fly, aim & shoot. Menu: right click / tab.',
+      sub: 'Click to shoot. Start the round.',
     };
     this._applyState();
   }
 
+  setOverlaySuppressed(active = false) {
+    const next = active === true;
+    if (this._overlaySuppressed === next) return;
+    this._overlaySuppressed = next;
+    this._applyState();
+  }
+
+  isHandoff() {
+    return this.state === 'handoff';
+  }
+
   setRoundIntro(roundNumber = 1) {
-    const safeRound = Math.max(1, Math.round(roundNumber) || 1);
     this._attractCopy.title = 'Push Enemies Onto The Cloud';
-    this._attractCopy.sub = safeRound <= 1 ? 'Your first shot starts the round' : `Your first shot starts round ${safeRound}`;
+    this._attractCopy.text = 'Mouse/touchpad: fly, aim & shoot. Menu: right click / tab.';
+    this._attractCopy.sub = 'Click to shoot. Start the round.';
     if (this.state === 'attract') this._applyState();
   }
 
@@ -72,18 +84,19 @@ export class StartFlowController {
   }
 
   _applyState() {
+    const showAttract = this.state === 'attract' && !this._overlaySuppressed;
     if (this._clickPrompt) {
-      this._clickPrompt.classList.toggle('visible', this.state === 'attract');
-      this._clickPrompt.classList.toggle('attract', this.state === 'attract');
+      this._clickPrompt.classList.toggle('visible', showAttract);
+      this._clickPrompt.classList.toggle('attract', showAttract);
     }
     if (this._titleEl) {
-      this._titleEl.textContent = this.state === 'attract' ? this._attractCopy.title : '';
+      this._titleEl.textContent = showAttract ? this._attractCopy.title : '';
     }
     if (this._textEl) {
-      this._textEl.textContent = this.state === 'attract' ? this._attractCopy.text : '';
+      this._textEl.textContent = showAttract ? this._attractCopy.text : '';
     }
     if (this._subEl) {
-      this._subEl.textContent = this.state === 'attract' ? this._attractCopy.sub : '';
+      this._subEl.textContent = showAttract ? this._attractCopy.sub : '';
     }
   }
 }

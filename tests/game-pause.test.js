@@ -119,20 +119,21 @@ describe('Game pause on pointer unlock', () => {
     expect(game._requestPauseResume).not.toHaveBeenCalled();
   });
 
-  it('opens pause menu when pointer lock is lost during active play', () => {
+  it('shows relock hint when pointer lock is lost during active play', () => {
     const game = Object.create(Game.prototype);
     game.input = { anyClickEver: true, isTouchDevice: false };
     game.pauseMenu = { isPaused: false, pause: vi.fn() };
     game.tuningPanel = { _isOpen: false };
     game.scoring = { clearRecords: vi.fn(), score: 0, getBestScore: () => 0 };
-    game.hud = { updateObjectiveScore: vi.fn(), showKillFeed: vi.fn() };
+    game.hud = { updateObjectiveScore: vi.fn(), showKillFeed: vi.fn(), showPointerLockHint: vi.fn() };
     game._running = true;
     game._roundResetPending = false;
     game._resetRound = vi.fn();
 
     game._handlePointerLockChange(false);
 
-    expect(game.pauseMenu.pause).toHaveBeenCalledTimes(1);
+    expect(game.pauseMenu.pause).not.toHaveBeenCalled();
+    expect(game.hud.showPointerLockHint).toHaveBeenCalled();
   });
 
   it('does not auto-pause when unlock was caused by opening the tuning panel', () => {
@@ -297,6 +298,27 @@ describe('Game pause on pointer unlock', () => {
     expect(game.hud.setIntroHintsVisible).toHaveBeenCalledWith(false);
   });
 
+  it('suppresses intro prompt while pause menu is open and restores it on dismiss', () => {
+    const game = Object.create(Game.prototype);
+    game._freeSpectatorState = { active: false };
+    game.startFlow = { shouldSpectate: () => true, setOverlaySuppressed: vi.fn() };
+    game.pauseMenu = { pause: vi.fn(), close: vi.fn() };
+    game.hud = { show: vi.fn(), setIntroHintsVisible: vi.fn(), setPauseMode: vi.fn() };
+    game._resetRound = vi.fn();
+    game._getRoundNumber = () => 1;
+    game._getCurrentTeamSize = () => 3;
+    game._enterFreeSpectatorMode = vi.fn();
+
+    game._openPauseMenu();
+
+    expect(game.startFlow.setOverlaySuppressed).toHaveBeenCalledWith(true);
+
+    const pauseOptions = game.pauseMenu.pause.mock.calls[0][3];
+    pauseOptions.onDismiss();
+
+    expect(game.startFlow.setOverlaySuppressed).toHaveBeenLastCalledWith(false);
+  });
+
   it('resets pointer state when pause resume is finalized', () => {
     const game = Object.create(Game.prototype);
     game._pauseResumePending = true;
@@ -314,25 +336,38 @@ describe('Game pause on pointer unlock', () => {
     expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
   });
 
-  it('uses the fallback relock path immediately for paused escape resume', () => {
+  it('resumes on Tab when pause menu is open', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: true };
     game._requestPauseResume = vi.fn();
 
-    const downEvent = { key: 'Escape', code: 'Escape', repeat: false, preventDefault: vi.fn() };
+    const downEvent = { key: 'Tab', code: 'Tab', repeat: false, preventDefault: vi.fn() };
 
     Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
 
-    expect(game._requestPauseResume).toHaveBeenCalledWith({ allowPointerLockFallback: true });
+    expect(game._requestPauseResume).toHaveBeenCalledWith();
   });
 
-  it('ignores Tab as a pause toggle key', () => {
+  it('toggles pause with right mouse button', () => {
+    const game = Object.create(Game.prototype);
+    game._photoPauseActive = false;
+    game.pauseMenu = { isPaused: false };
+    game._openPauseMenu = vi.fn();
+
+    const event = { button: 2, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleMouseDown.call(game, event);
+
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+  });
+
+  it('ignores Space as a pause toggle key', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: false };
     game._requestPauseResume = vi.fn();
     game._openPauseMenu = vi.fn();
 
-    const downEvent = { key: 'Tab', code: 'Tab', repeat: false, preventDefault: vi.fn() };
+    const downEvent = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
 
     Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
 
@@ -341,7 +376,7 @@ describe('Game pause on pointer unlock', () => {
     expect(game._requestPauseResume).not.toHaveBeenCalled();
   });
 
-  it('shows an escape click hint and skips auto-relock on fallback resume', () => {
+  it('shows a generic click hint and skips auto-relock on fallback resume', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: true, close: vi.fn() };
     game.input = {
@@ -360,7 +395,7 @@ describe('Game pause on pointer unlock', () => {
     expect(game.pauseMenu.close).toHaveBeenCalledWith({ invokeResume: false });
     expect(game.hud.setPauseMode).toHaveBeenCalledWith(false);
     expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
-    expect(game.hud.showPointerLockHint).toHaveBeenCalledWith('Escape released cursor. Click to continue');
+    expect(game.hud.showPointerLockHint).toHaveBeenCalledWith('Pointer unlocked. Click to continue');
     expect(game._reacquirePointerLockAfterPause).not.toHaveBeenCalled();
   });
 

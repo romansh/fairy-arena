@@ -84,10 +84,10 @@ export class Renderer {
     this.scene.fog = new THREE.FogExp2(0xf6eaff, 0.0074);
     this.scene.background = new THREE.Color(0xf6eaff);
 
-    this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
+    this.camera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.08, 200);
     this.camera.position.set(0, 12, 20);
     this.camera.lookAt(0, 5, 0);
-    this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.1, 200);
+    this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.08, 200);
     this._initialCameraPositioned = false;
 
     this.renderer = new THREE.WebGLRenderer({
@@ -203,6 +203,7 @@ export class Renderer {
     this._tmpCenter = new THREE.Vector3();
     this._tmpThreatLightPos = new THREE.Vector3();
     this._tmpThreatHaloPos = new THREE.Vector3();
+    this._tmpCloudToCamera = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
     this._freeSpectator = {
@@ -229,12 +230,15 @@ export class Renderer {
     this._arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
     this._contextLost = false;
     this._resizeSyncRaf = 0;
+    this._lastViewportWidth = 0;
+    this._lastViewportHeight = 0;
 
     this._onResize = this._onResize.bind(this);
     this._onVisibilityChange = this._onVisibilityChange.bind(this);
     this._onFocus = this._onFocus.bind(this);
     this._onPageShow = this._onPageShow.bind(this);
     this._onFullscreenChange = this._onFullscreenChange.bind(this);
+    this._onVisualViewportResize = this._onVisualViewportResize.bind(this);
     this._onContextLost = this._onContextLost.bind(this);
     this._onContextRestored = this._onContextRestored.bind(this);
     window.addEventListener('resize', this._onResize);
@@ -242,6 +246,8 @@ export class Renderer {
     window.addEventListener('pageshow', this._onPageShow);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
     document.addEventListener('fullscreenchange', this._onFullscreenChange);
+    window.visualViewport?.addEventListener?.('resize', this._onVisualViewportResize, { passive: true });
+    window.visualViewport?.addEventListener?.('scroll', this._onVisualViewportResize, { passive: true });
     this.canvas.addEventListener('webglcontextlost', this._onContextLost, false);
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
     this._applyViewportTuning(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
@@ -255,10 +261,18 @@ export class Renderer {
 
   _syncViewportFromCanvas() {
     const { w, h } = this._getViewportSize();
+    this._lastViewportWidth = w;
+    this._lastViewportHeight = h;
     this._applyViewportTuning(w, h);
     this.renderer.setSize(w, h, false);
     this._composer?.setSize(w, h);
     this._bloomPass?.setSize(w, h);
+  }
+
+  _ensureViewportSync() {
+    const { w, h } = this._getViewportSize();
+    if (w === this._lastViewportWidth && h === this._lastViewportHeight) return;
+    this._syncViewportFromCanvas();
   }
 
   _scheduleResizeSync(frames = 1) {
@@ -301,6 +315,10 @@ export class Renderer {
 
   _onFullscreenChange() {
     this._scheduleResizeSync(4);
+  }
+
+  _onVisualViewportResize() {
+    this._scheduleResizeSync(2);
   }
 
   _onContextLost(event) {
@@ -637,7 +655,24 @@ export class Renderer {
     this._aimCamera.updateMatrixWorld(true);
   }
 
-  updateCamera(dt, target, allEntities) {
+  _avoidCloudCameraClipping(cloud) {
+    if (!cloud?.position || !this.camera?.position) return;
+
+    const cloudRadius = Math.max(1.4, Number(cloud.radius) || 1.8);
+    const safeDistance = cloudRadius + 1.45;
+    this._tmpCloudToCamera.subVectors(this.camera.position, cloud.position);
+    const distSq = this._tmpCloudToCamera.lengthSq();
+    if (distSq >= safeDistance * safeDistance) return;
+
+    if (distSq < 0.0001) {
+      this._tmpCloudToCamera.set(0, 0.18, 1);
+    }
+    this._tmpCloudToCamera.normalize();
+    this.camera.position.copy(cloud.position).addScaledVector(this._tmpCloudToCamera, safeDistance);
+    this.camera.position.y += 0.16;
+  }
+
+  updateCamera(dt, target, allEntities, cloud = null) {
     if (this._deathBeat.active) {
       this._deathBeat.timer = Math.max(0, this._deathBeat.timer - dt);
       const progress = 1 - (this._deathBeat.timer / Math.max(0.0001, this._deathBeat.duration));
@@ -712,11 +747,13 @@ export class Renderer {
 
     // apply shake
     this.camera.position.add(this._shakeOffset);
+    this._avoidCloudCameraClipping(cloud);
     this._constrainCameraToArena();
   }
 
   render() {
     if (this._contextLost || this.renderer.getContext()?.isContextLost?.()) return;
+    this._ensureViewportSync();
     if (this._composer) {
       this._composer.render();
       return;
@@ -733,6 +770,8 @@ export class Renderer {
     window.removeEventListener('pageshow', this._onPageShow);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
     document.removeEventListener('fullscreenchange', this._onFullscreenChange);
+    window.visualViewport?.removeEventListener?.('resize', this._onVisualViewportResize);
+    window.visualViewport?.removeEventListener?.('scroll', this._onVisualViewportResize);
     this.canvas.removeEventListener('webglcontextlost', this._onContextLost, false);
     this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored, false);
     if (this._resizeSyncRaf) {

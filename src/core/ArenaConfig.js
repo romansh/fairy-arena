@@ -34,6 +34,10 @@ export const DEFAULT_ARENA_CONFIG = Object.freeze({
   staticObjects: Object.freeze([]),
 });
 
+export function getFileArenaConfigDefaults() {
+  return normalizeArenaConfig(cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG);
+}
+
 function clampValue(value, min, max, fallback) {
   if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, value));

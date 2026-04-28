@@ -36,17 +36,14 @@ export function ensureInternalUiTheme() {
   align-items: center;
   justify-content: center;
   z-index: 10050;
-  background: radial-gradient(120% 96% at 50% 6%, rgba(112, 180, 215, 0.06), transparent 52%), radial-gradient(90% 76% at 50% 100%, rgba(205, 96, 78, 0.06), transparent 48%), rgba(8, 10, 16, 0.12);
+  background: transparent;
   font-family: var(--fa-ui-font-body);
   text-align: center;
-  backdrop-filter: blur(8px) saturate(112%);
+  backdrop-filter: none;
 }
 
 .fa-ui-modal-overlay--pause {
-  background:
-    radial-gradient(110% 88% at 50% 8%, rgba(170, 221, 255, 0.08), transparent 50%),
-    radial-gradient(90% 72% at 50% 96%, rgba(220, 110, 80, 0.06), transparent 48%),
-    rgba(12, 14, 20, 0.16);
+  background: transparent;
 }
 
 .fa-ui-modal-card {
@@ -157,10 +154,10 @@ export function ensureInternalUiTheme() {
   gap: 8px;
   padding: 18px 24px;
   border-radius: 24px;
-  background: linear-gradient(145deg, rgba(58, 42, 26, 0.54), rgba(18, 26, 38, 0.5), rgba(72, 28, 26, 0.48));
-  border: 1px solid rgba(246, 223, 176, 0.3);
-  box-shadow: 0 16px 42px rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(18px) saturate(118%);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
 .fa-ui-respawn-title {
@@ -256,7 +253,7 @@ export function ensureInternalUiTheme() {
   width: 100%;
   border-radius: 10px;
   border: 1px solid rgba(216, 193, 150, 0.24);
-  background: rgba(26, 24, 28, 0.72);
+  background: transparent;
   color: #f3ead8;
   padding: 9px;
   font: 700 13px/1 var(--fa-ui-font-body);
@@ -299,11 +296,11 @@ export function ensureInternalUiTheme() {
   border: 1px solid var(--fa-ui-border);
   border-radius: 18px;
   overflow: hidden;
-  background: rgba(24, 20, 22, 0.78);
+  background: transparent;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46);
   z-index: 10024;
   pointer-events: auto;
-  backdrop-filter: blur(18px) saturate(118%);
+  backdrop-filter: none;
 }
 
 .fa-ui-preview-label {
@@ -312,7 +309,7 @@ export function ensureInternalUiTheme() {
   top: 10px;
   padding: 6px 9px;
   border-radius: 999px;
-  background: rgba(38, 30, 24, 0.64);
+  background: transparent;
   border: 1px solid rgba(232, 212, 178, 0.22);
   color: #f0e2ca;
   font: 700 12px / 1.2 var(--fa-ui-font-body);

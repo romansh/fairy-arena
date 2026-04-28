@@ -101,6 +101,7 @@ export class Audio {
     this._proceduralBuffers.shoot = this._makeShoot();
     this._proceduralBuffers.shootSupport = this._makeShootSupport();
     this._proceduralBuffers.shootFlak = this._makeShootFlak();
+    this._proceduralBuffers.shootFlakTail = this._makeShootFlakTail();
     this._proceduralBuffers.glassRing = this._makeGlassRing();
     this._proceduralBuffers.explosion = this._makeExplosion();
     this._proceduralBuffers.hit = this._makeImpact(0.1, 800);
@@ -263,19 +264,23 @@ export class Audio {
 
   playShootStyle(style = 'classic', volumeScale = 1) {
     const vol = Math.max(0.05, Math.min(2.5, Number.isFinite(volumeScale) ? volumeScale : 1));
-    const leadBuffer = style === 'flak' ? 'shootFlak' : 'shoot';
-    const tailBuffer = style === 'flak' ? 'shoot' : 'shootSupport';
-    const burstVolumes = [0.3, 0.2, 0.18, 0.16];
-    const supportVolumes = [0.03, 0.06, 0.05, 0.04];
-    const delays = [0, 0.05, 0.105, 0.16];
-    for (let i = 0; i < burstVolumes.length; i++) {
+    const isFlak = style === 'flak';
+    const burstBuffers = isFlak
+      ? ['shootFlak', 'shootFlakTail', 'shootFlakTail', 'shootFlakTail']
+      : ['shoot', 'shootSupport', 'shootSupport', 'shootSupport'];
+    const burstVolumes = isFlak
+      ? [0.46, 0.44, 0.44, 0.42]
+      : [0.3, 0.2, 0.18, 0.16];
+    const supportVolumes = isFlak
+      ? [0.03, 0.02, 0.02, 0.02]
+      : [0.03, 0.06, 0.05, 0.04];
+    const delays = isFlak
+      ? [0, 0.14, 0.28, 0.42]
+      : [0, 0.05, 0.105, 0.16];
+
+    for (let i = 0; i < burstBuffers.length; i++) {
       const trigger = () => {
-        if (i === 0) {
-          this.play(leadBuffer, burstVolumes[i] * vol);
-          this.play('shootSupport', supportVolumes[i] * vol);
-          return;
-        }
-        this.play(tailBuffer, burstVolumes[i] * vol);
+        this.play(burstBuffers[i], burstVolumes[i] * vol);
         this.play('shootSupport', supportVolumes[i] * vol);
       };
       if (delays[i] <= 0 || typeof setTimeout !== 'function') {
@@ -493,20 +498,37 @@ export class Audio {
     return this._createBuffer(0.16, (d, sr, len) => {
       for (let i = 0; i < len; i++) {
         const t = i / len;
-        const attack = t < 0.028 ? (t / 0.028) : 1;
-        const env = Math.exp(-t * 6.9);
-        const transient = (Math.random() * 2 - 1) * 0.22 * attack * Math.exp(-t * 16);
-        const sub = Math.sin(2 * Math.PI * (92 - t * 16) * i / sr) * 0.22 * Math.exp(-t * 5.8);
-        const lowThunk = Math.sin(2 * Math.PI * (118 - t * 28) * i / sr) * 0.44 * env;
-        const lowBody = Math.sin(2 * Math.PI * (176 - t * 42) * i / sr) * 0.32 * env;
-        const clangA = Math.sin(2 * Math.PI * (316 - t * 28) * i / sr) * 0.18 * Math.exp(-t * 5.9);
-        const clangB = Math.sin(2 * Math.PI * (476 - t * 52) * i / sr) * 0.15 * Math.exp(-t * 6.1);
-        const metalRingA = Math.sin(2 * Math.PI * (682 - t * 80) * i / sr) * 0.11 * Math.exp(-t * 7.8);
-        const metalRingB = Math.sin(2 * Math.PI * (1040 - t * 170) * i / sr) * 0.08 * Math.exp(-t * 8.8);
-        const clickA = Math.sin(2 * Math.PI * (2740 - t * 420) * i / sr) * 0.04 * Math.exp(-t * 19);
-        const clickB = Math.sin(2 * Math.PI * (3960 - t * 620) * i / sr) * 0.028 * Math.exp(-t * 22);
-        const tailNoise = (Math.random() * 2 - 1) * 0.04 * Math.exp(-t * 3.4);
+        const attack = t < 0.014 ? (t / 0.014) : 1;
+        const env = Math.exp(-t * 7.2);
+        const transient = (Math.random() * 2 - 1) * 0.22 * attack * Math.exp(-t * 21);
+        const sub = Math.sin(2 * Math.PI * (94 - t * 14) * i / sr) * 0.16 * Math.exp(-t * 6.2);
+        const lowThunk = Math.sin(2 * Math.PI * (124 - t * 24) * i / sr) * 0.34 * env;
+        const lowBody = Math.sin(2 * Math.PI * (188 - t * 36) * i / sr) * 0.24 * env;
+        const clangA = Math.sin(2 * Math.PI * (360 - t * 34) * i / sr) * 0.28 * Math.exp(-t * 5.8);
+        const clangB = Math.sin(2 * Math.PI * (560 - t * 62) * i / sr) * 0.24 * Math.exp(-t * 6.1);
+        const metalRingA = Math.sin(2 * Math.PI * (920 - t * 120) * i / sr) * 0.2 * Math.exp(-t * 7.9);
+        const metalRingB = Math.sin(2 * Math.PI * (1460 - t * 210) * i / sr) * 0.16 * Math.exp(-t * 8.8);
+        const clickA = Math.sin(2 * Math.PI * (3180 - t * 520) * i / sr) * 0.06 * Math.exp(-t * 22);
+        const clickB = Math.sin(2 * Math.PI * (4720 - t * 760) * i / sr) * 0.048 * Math.exp(-t * 25);
+        const tailNoise = (Math.random() * 2 - 1) * 0.026 * Math.exp(-t * 4.2);
         const sample = transient + sub + lowThunk + lowBody + clangA + clangB + metalRingA + metalRingB + clickA + clickB + tailNoise;
+        d[i] = Math.max(-1, Math.min(1, sample));
+      }
+    });
+  }
+
+  _makeShootFlakTail() {
+    return this._createBuffer(0.18, (d, sr, len) => {
+      for (let i = 0; i < len; i++) {
+        const t = i / len;
+        const attack = t < 0.012 ? (t / 0.012) : 1;
+        const env = Math.exp(-t * 9.5);
+        const lowThunk = Math.sin(2 * Math.PI * (90 - t * 16) * i / sr) * 0.68 * attack * env;
+        const lowBody = Math.sin(2 * Math.PI * (124 - t * 24) * i / sr) * 0.32 * env;
+        const chest = Math.sin(2 * Math.PI * (64 - t * 12) * i / sr) * 0.22 * Math.exp(-t * 6.5);
+        const dryClick = Math.sin(2 * Math.PI * (480 - t * 60) * i / sr) * 0.04 * Math.exp(-t * 16);
+        const grit = (Math.random() * 2 - 1) * 0.024 * Math.exp(-t * 12.0);
+        const sample = lowThunk + lowBody + chest + dryClick + grit;
         d[i] = Math.max(-1, Math.min(1, sample));
       }
     });

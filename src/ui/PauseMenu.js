@@ -16,6 +16,7 @@ export class PauseMenu {
     this._onExit = null;
     this._onDismiss = null;
     this._onResumeRequest = null;
+    this._onResetDefaults = null;
     this._onSettingsChange = null;
     this._soundCallbacks = {
       onOpen: null,
@@ -42,6 +43,10 @@ export class PauseMenu {
     const overlay = document.createElement('div');
     overlay.className = 'fa-ui-modal-overlay fa-ui-modal-overlay--pause';
     overlay.style.display = 'none';
+    overlay.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
 
     overlay.innerHTML = [
       '<div class="fa-ui-modal-card fa-ui-modal-card--pause">',
@@ -76,6 +81,7 @@ export class PauseMenu {
       '<div class="fa-ui-control-row"><span>Master Volume</span><span data-setting-out="masterVolume" class="fa-ui-control-value"></span></div>',
       '<input data-setting="masterVolume" class="fa-ui-range" type="range" min="0" max="2" step="0.01" />',
       '</label>',
+      '<button id="pause-settings-reset-defaults" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:12px auto 0;display:block">RESET TO DEFAULTS</button>',
       '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">',
       '<button id="pause-settings-main" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:0">MAIN MENU</button>',
       '<button id="pause-settings-resume" class="fa-ui-action fa-ui-action--pause-resume" style="width:auto;padding:8px 12px;font-size:15px;margin:0">RESUME</button>',
@@ -144,6 +150,15 @@ export class PauseMenu {
       e.stopPropagation();
       if (this._onExit) this._onExit();
       this.close({ invokeResume: false });
+    });
+    overlay.querySelector('#pause-settings-reset-defaults').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof this._onResetDefaults !== 'function') return;
+      const nextSettings = this._onResetDefaults();
+      if (!nextSettings || typeof nextSettings !== 'object') return;
+      this._settings = this._normalizeSettings(nextSettings);
+      this._syncSettingsUi();
+      this._emitSettingsChange();
     });
 
     for (const button of overlay.querySelectorAll('button')) {
@@ -260,6 +275,7 @@ export class PauseMenu {
     if (this._overlay?.style) this._overlay.style.display = 'none';
     this._onDismiss = null;
     this._onResumeRequest = null;
+    this._onResetDefaults = null;
     this._setView('main');
     this._emitUiSound('onClose');
     if (invokeResume && this._onResume) this._onResume();
@@ -278,6 +294,7 @@ export class PauseMenu {
     this._paused = true;
     this._onResume = onResume;
     this._onResumeRequest = typeof options.onResumeRequest === 'function' ? options.onResumeRequest : null;
+    this._onResetDefaults = typeof options.onResetDefaults === 'function' ? options.onResetDefaults : null;
     this._onRestart = onRestart;
     this._onExit = onExit;
     this._onDismiss = typeof options.onDismiss === 'function' ? options.onDismiss : null;

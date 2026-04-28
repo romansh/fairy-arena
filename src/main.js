@@ -4,8 +4,22 @@ import { loadArenaConfig } from './core/ArenaConfig.js';
 import { preloadModelLibrary } from './assets/ModelLibrary.js';
 
 const canvas = document.getElementById('game-canvas');
-canvas.width = window.innerWidth;
-canvas.height = window.innerHeight;
+
+function syncCanvasViewport() {
+  const viewport = window.visualViewport;
+  const width = Math.max(1, Math.round(viewport?.width ?? window.innerWidth ?? 1));
+  const height = Math.max(1, Math.round(viewport?.height ?? window.innerHeight ?? 1));
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+}
+
+syncCanvasViewport();
+window.addEventListener('resize', syncCanvasViewport, { passive: true });
+window.addEventListener('orientationchange', syncCanvasViewport, { passive: true });
+window.visualViewport?.addEventListener?.('resize', syncCanvasViewport, { passive: true });
+window.visualViewport?.addEventListener?.('scroll', syncCanvasViewport, { passive: true });
 
 let game;
 

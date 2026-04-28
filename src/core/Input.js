@@ -3,6 +3,7 @@ export class Input {
     this._canvas = canvas;
     this._pressed = false;
     this._clicked = false;
+    this._rightClicked = false;
     this._released = false;
     this._pressTime = 0;
     this._clickTimes = [];
@@ -60,6 +61,11 @@ export class Input {
 
   _onDown(e) {
     e.preventDefault();
+    if (e.button === 2) {
+      this._rightClicked = true;
+      this._triggerFirstInteraction();
+      return;
+    }
     if (!this._pointerLocked && this._canvas.requestPointerLock) {
       const now = performance.now();
       if (now >= this._pointerLockRetryAfter) {
@@ -185,6 +191,7 @@ export class Input {
 
   get isPressed() { return this._pressed; }
   get wasClicked() { return this._clicked; }
+  get wasRightClicked() { return this._rightClicked; }
   get wasReleased() { return this._released; }
   get anyClickEver() { return this._anyClickEver; }
   get isPointerLocked() { return this._pointerLocked; }
@@ -251,12 +258,14 @@ export class Input {
     if (clearClicks) {
       this._pressed = false;
       this._clicked = false;
+      this._rightClicked = false;
       this._released = false;
     }
   }
 
   endFrame() {
     this._clicked = false;
+    this._rightClicked = false;
     this._released = false;
   }
 

@@ -24,6 +24,10 @@ export const DEFAULT_RUNTIME_TUNING = Object.freeze({
   shootAudioStyle: 'classic',
 });
 
+export function getFileRuntimeTuningDefaults() {
+  return normalizeRuntimeTuning(cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING);
+}
+
 export function getBotCountForTeamSize(teamSize) {
   return Math.max(1, Math.round(teamSize) * FIXED_TEAM_COUNT - 1);
 }
