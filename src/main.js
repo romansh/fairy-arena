@@ -1,8 +1,3 @@
-import { Game } from './core/Game.js';
-import { loadRuntimeTuning } from './core/RuntimeTuning.js';
-import { loadArenaConfig } from './core/ArenaConfig.js';
-import { preloadModelLibrary } from './assets/ModelLibrary.js';
-
 const canvas = document.getElementById('game-canvas');
 const bootScreen = document.getElementById('boot-screen');
 const GAME_SINGLETON_KEY = '__fairyArenaGameActive__';
@@ -36,11 +31,30 @@ function hideBootScreen() {
 async function bootstrap() {
   if (globalThis[GAME_SINGLETON_KEY]) return;
   globalThis[GAME_SINGLETON_KEY] = true;
-  await preloadModelLibrary();
-  const [runtimeTuning, arenaConfig] = await Promise.all([
-    loadRuntimeTuning({ preferFile: true }),
-    loadArenaConfig({ preferFile: true }),
+  const gameModulePromise = import('./core/Game.js');
+  const runtimeModulePromise = import('./core/RuntimeTuning.js');
+  const arenaConfigModulePromise = import('./core/ArenaConfig.js');
+  const modelLibraryPromise = import('./assets/ModelLibrary.js');
+
+  const modelPreloadPromise = modelLibraryPromise.then(({ preloadModelLibrary }) => preloadModelLibrary());
+  const runtimeTuningPromise = runtimeModulePromise.then(({ loadRuntimeTuning }) => loadRuntimeTuning({ preferFile: true }));
+  const arenaConfigPromise = arenaConfigModulePromise.then(({ loadArenaConfig }) => loadArenaConfig({ preferFile: true }));
+
+  const [
+    { Game },
+    runtimeTuning,
+    arenaConfig,
+  ] = await Promise.all([
+    gameModulePromise,
+    runtimeTuningPromise,
+    arenaConfigPromise,
+    modelPreloadPromise,
+  ]).then(([gameModule, loadedRuntimeTuning, loadedArenaConfig]) => [
+    gameModule,
+    loadedRuntimeTuning,
+    loadedArenaConfig,
   ]);
+
   game = new Game(canvas, { runtimeTuning, arenaConfig });
   game.start();
   hideBootScreen();
