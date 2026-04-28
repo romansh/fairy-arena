@@ -55,6 +55,20 @@ export class Audio {
     return false;
   }
 
+  async suspend() {
+    if (!this._ctx) return false;
+
+    try {
+      if (this._ctx.state !== 'suspended' && typeof this._ctx.suspend === 'function') {
+        await this._ctx.suspend();
+      }
+    } catch {
+      return false;
+    }
+
+    return this._ctx.state === 'suspended';
+  }
+
   get isReady() {
     return !!this._ctx && this._ctx.state === 'running';
   }

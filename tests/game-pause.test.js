@@ -57,6 +57,68 @@ describe('Game pause on pointer unlock', () => {
     globalThis.requestAnimationFrame = prevRaf;
   });
 
+  it('clears transient input state while photo pause is active', () => {
+    const game = Object.create(Game.prototype);
+    game._running = true;
+    game._photoPauseActive = true;
+    game._update = Game.prototype._update.bind(game);
+    game.pauseMenu = { isPaused: false };
+    game.input = {
+      consumeLookDelta: vi.fn(() => ({ x: 6, y: -3 })),
+      endFrame: vi.fn(),
+    };
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = vi.fn(() => 0);
+
+    game._update();
+
+    expect(game.input.consumeLookDelta).toHaveBeenCalledTimes(1);
+    expect(game.input.endFrame).toHaveBeenCalledTimes(1);
+    globalThis.requestAnimationFrame = prevRaf;
+  });
+
+  it('toggles photo pause and suspends/resumes audio', () => {
+    const game = Object.create(Game.prototype);
+    game._photoPauseActive = false;
+    game.audio = { suspend: vi.fn(), resume: vi.fn() };
+
+    Game.prototype._togglePhotoPause.call(game);
+
+    expect(game._photoPauseActive).toBe(true);
+    expect(game.audio.suspend).toHaveBeenCalledTimes(1);
+
+    Game.prototype._togglePhotoPause.call(game);
+
+    expect(game._photoPauseActive).toBe(false);
+    expect(game.audio.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles F4 as photo pause toggle key', () => {
+    const game = Object.create(Game.prototype);
+    game._togglePhotoPause = vi.fn();
+
+    const downEvent = { key: 'F4', code: 'F4', repeat: false, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(game._togglePhotoPause).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open pause menu while photo pause is active', () => {
+    const game = Object.create(Game.prototype);
+    game._photoPauseActive = true;
+    game.pauseMenu = { isPaused: false };
+    game._openPauseMenu = vi.fn();
+    game._requestPauseResume = vi.fn();
+
+    const downEvent = { key: 'Escape', code: 'Escape', repeat: false, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(game._openPauseMenu).not.toHaveBeenCalled();
+    expect(game._requestPauseResume).not.toHaveBeenCalled();
+  });
+
   it('opens pause menu when pointer lock is lost during active play', () => {
     const game = Object.create(Game.prototype);
     game.input = { anyClickEver: true, isTouchDevice: false };

@@ -253,6 +253,7 @@ export class Game {
     this._pointerUnlockGraceUntil = 0;
     this._pointerRelockAfter = 0;
     this._pauseResumePending = false;
+    this._photoPauseActive = false;
     this._pointerLockHintMessage = 'Click to continue flying';
     this._intentionalPointerUnlockUntil = 0;
     this._roundDurationSec = 180;
@@ -341,6 +342,7 @@ export class Game {
   }
 
   _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main' } = {}) {
+    if (this._photoPauseActive) return;
     this.hud?.show?.();
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     this._setPointerLockHintMessage();
@@ -393,11 +395,18 @@ export class Game {
 
   _handlePauseToggleKeyDown(e) {
     if (e.repeat) return;
+    if (e.code === 'F4' || e.key === 'F4') {
+      e.preventDefault();
+      this._togglePhotoPause();
+      return;
+    }
     if (e.code === 'F8') {
       e.preventDefault();
       this._toggleShootAudioStyle();
       return;
     }
+
+    if (this._photoPauseActive) return;
 
     const isPauseKey = e.key === 'Escape' || e.code === 'Space';
     if (!isPauseKey) return;
@@ -439,6 +448,21 @@ export class Game {
       this._pauseResumePending = false;
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
     }
+  }
+
+  _isGamePaused() {
+    return this.pauseMenu?.isPaused || this._photoPauseActive;
+  }
+
+  _togglePhotoPause() {
+    this._photoPauseActive = !this._photoPauseActive;
+    if (this._photoPauseActive) {
+      this.audio?.suspend?.();
+      return;
+    }
+
+    this._lastTime = performance.now();
+    this.audio?.resume?.();
   }
 
   _finalizePauseResume() {
@@ -540,6 +564,8 @@ export class Game {
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
       return;
     }
+
+    if (this._photoPauseActive) return;
 
     this._pointerRelockAfter = performance.now() + 1100;
     if (!this.input?.anyClickEver || this.input?.isTouchDevice) return;
@@ -659,7 +685,7 @@ export class Game {
 
   _refreshPointerLockHint() {
     if (!this.hud) return;
-    if (this.pauseMenu?.isPaused || this.input?.isTouchDevice || this._freeSpectatorState.active || !this._running) {
+    if (this._isGamePaused() || this.input?.isTouchDevice || this._freeSpectatorState.active || !this._running) {
       this.hud.hidePointerLockHint?.();
       return;
     }
@@ -2145,7 +2171,7 @@ export class Game {
     requestAnimationFrame(this._update);
 
     // Skip game logic when paused
-    if (this.pauseMenu.isPaused) {
+    if (this._isGamePaused()) {
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
