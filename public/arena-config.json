@@ -13,6 +13,7 @@
   "glassTreeHeight": 20,
   "trailLengthMeters": 25,
   "roundCount": 5,
+  "glassColumnHeightFifths": 3,
   "visualOffset": {
     "x": 0,
     "y": 0,

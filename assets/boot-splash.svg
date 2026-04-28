@@ -1,0 +1,114 @@
+<svg width="1200" height="800" viewBox="0 0 1200 800" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bgGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(610 375) rotate(90) scale(320 470)">
+      <stop stop-color="#F7F0FF"/>
+      <stop offset="0.58" stop-color="#D8C5FF"/>
+      <stop offset="1" stop-color="#B89AE7"/>
+    </radialGradient>
+    <linearGradient id="portalFill" x1="114" y1="513" x2="252" y2="620" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2F3A55"/>
+      <stop offset="1" stop-color="#121C31"/>
+    </linearGradient>
+    <linearGradient id="portalRim" x1="64" y1="553" x2="305" y2="593" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6AA8FF"/>
+      <stop offset="0.45" stop-color="#D3C7FF"/>
+      <stop offset="1" stop-color="#95FFF4"/>
+    </linearGradient>
+    <radialGradient id="orbGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(638 538) rotate(90) scale(56)">
+      <stop stop-color="#EBF6FF"/>
+      <stop offset="0.5" stop-color="#A0C9FF"/>
+      <stop offset="1" stop-color="#5979D9"/>
+    </radialGradient>
+    <filter id="softShadow" x="0" y="0" width="1200" height="800" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#553388" flood-opacity="0.22"/>
+    </filter>
+    <filter id="logoShadow" x="250" y="110" width="690" height="360" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="0" flood-color="#5C1FB1" flood-opacity="1"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#8A5BE0" flood-opacity="0.7"/>
+    </filter>
+    <filter id="sparkleGlow" x="0" y="0" width="1200" height="800" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#FFF7FF" flood-opacity="0.9"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#softShadow)">
+    <path d="M85 552C136 471 258 409 366 401C483 393 577 332 658 312C783 281 949 343 1062 456C1131 525 1154 615 1099 653C1046 690 910 691 798 691C694 691 612 726 504 726C364 726 256 708 164 666C99 636 62 588 85 552Z" fill="url(#bgGlow)"/>
+  </g>
+
+  <g opacity="0.98">
+    <circle cx="192" cy="266" r="56" fill="#D58AFF"/>
+    <circle cx="248" cy="230" r="49" fill="#F89BE6"/>
+    <circle cx="306" cy="250" r="58" fill="#A26CFF"/>
+    <circle cx="360" cy="287" r="56" fill="#8B74FF"/>
+    <circle cx="248" cy="313" r="54" fill="#FFAF9E"/>
+    <circle cx="146" cy="334" r="62" fill="#FFF59D"/>
+    <circle cx="201" cy="374" r="65" fill="#B690FF"/>
+    <circle cx="315" cy="367" r="74" fill="#B38CFF"/>
+    <circle cx="412" cy="345" r="71" fill="#B89BFF"/>
+    <circle cx="260" cy="398" r="60" fill="#8BF0FF"/>
+    <circle cx="111" cy="419" r="58" fill="#E7FF8B"/>
+  </g>
+
+  <g opacity="0.98">
+    <circle cx="1015" cy="332" r="68" fill="#B8FFD4"/>
+    <circle cx="1088" cy="364" r="73" fill="#B0FFA0"/>
+    <circle cx="1121" cy="442" r="68" fill="#8F73FF"/>
+    <circle cx="1035" cy="454" r="74" fill="#B0FF7D"/>
+    <circle cx="948" cy="414" r="63" fill="#99F5C9"/>
+    <circle cx="996" cy="505" r="62" fill="#A3FF74"/>
+    <circle cx="1080" cy="525" r="69" fill="#A177FF"/>
+    <circle cx="1145" cy="398" r="59" fill="#8ADFFF"/>
+  </g>
+
+  <g>
+    <ellipse cx="186" cy="570" rx="142" ry="70" transform="rotate(-12 186 570)" fill="url(#portalFill)"/>
+    <ellipse cx="186" cy="570" rx="148" ry="76" transform="rotate(-12 186 570)" stroke="url(#portalRim)" stroke-width="8"/>
+    <ellipse cx="175" cy="606" rx="112" ry="23" fill="#84D6FF" opacity="0.3"/>
+  </g>
+
+  <g>
+    <ellipse cx="638" cy="538" rx="44" ry="27" fill="#354972"/>
+    <ellipse cx="638" cy="538" rx="30" ry="18" fill="url(#orbGlow)"/>
+    <ellipse cx="638" cy="538" rx="58" ry="36" fill="#A6DEFF" opacity="0.18"/>
+  </g>
+
+  <g opacity="0.92">
+    <path d="M742 615C742 571 778 535 821 535C851 535 878 553 892 580C898 578 905 577 913 577C942 577 966 601 966 630C966 632 966 634 965 636H760C748 631 742 624 742 615Z" fill="#D8DBF7"/>
+    <path d="M711 650C711 615 739 587 774 587C798 587 819 600 830 620C837 616 846 614 855 614C885 614 910 638 910 668H731C718 664 711 658 711 650Z" fill="#CCD3F0"/>
+    <path d="M844 654C844 624 868 600 898 600C924 600 945 618 951 643C958 640 966 639 975 639C1004 639 1028 662 1028 691H867C853 683 844 670 844 654Z" fill="#D6DBF9"/>
+    <circle cx="928" cy="650" r="8" fill="#6671C1"/>
+    <circle cx="963" cy="655" r="8" fill="#6671C1"/>
+    <path d="M935 684C943 694 957 696 967 687" stroke="#6671C1" stroke-width="6" stroke-linecap="round"/>
+  </g>
+
+  <g opacity="0.95">
+    <ellipse cx="278" cy="604" rx="19" ry="10" transform="rotate(-14 278 604)" stroke="#FFA0D9" stroke-width="4"/>
+    <ellipse cx="344" cy="630" rx="31" ry="16" transform="rotate(-9 344 630)" stroke="#FF9ADB" stroke-width="4"/>
+    <ellipse cx="433" cy="573" rx="20" ry="10" transform="rotate(8 433 573)" stroke="#F6E18E" stroke-width="4"/>
+    <ellipse cx="470" cy="620" rx="17" ry="9" transform="rotate(-6 470 620)" stroke="#D9FF98" stroke-width="4"/>
+    <path d="M312 649C418 587 489 566 601 558" stroke="#7AC5FF" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+  </g>
+
+  <g filter="url(#sparkleGlow)" fill="#FFF7FF" opacity="0.96">
+    <path d="M536 287L542 304L559 310L542 316L536 333L530 316L513 310L530 304L536 287Z"/>
+    <path d="M825 250L829 262L841 266L829 270L825 282L821 270L809 266L821 262L825 250Z"/>
+    <path d="M463 450L467 460L477 464L467 468L463 478L459 468L449 464L459 460L463 450Z"/>
+    <path d="M887 415L891 425L901 429L891 433L887 443L883 433L873 429L883 425L887 415Z"/>
+    <path d="M636 420L641 433L654 438L641 443L636 456L631 443L618 438L631 433L636 420Z"/>
+    <path d="M735 356L739 364L747 368L739 372L735 380L731 372L723 368L731 364L735 356Z"/>
+  </g>
+
+  <g fill="#FF7A45">
+    <circle cx="242" cy="248" r="25"/>
+    <path d="M240 274L258 306L222 306L240 274Z"/>
+    <rect x="258" y="240" width="22" height="15" rx="7.5" fill="#2B2F4D"/>
+    <circle cx="935" cy="290" r="25"/>
+    <path d="M933 316L951 348L915 348L933 316Z"/>
+    <rect x="951" y="282" width="22" height="15" rx="7.5" fill="#2B2F4D"/>
+  </g>
+
+  <g filter="url(#logoShadow)">
+    <text x="420" y="300" text-anchor="middle" fill="#FFF9D5" font-size="128" font-weight="900" font-family="Trebuchet MS, Verdana, sans-serif" stroke="#8E4BE4" stroke-width="20" paint-order="stroke fill">Fairy</text>
+    <text x="545" y="450" text-anchor="middle" fill="#FFF9D5" font-size="136" font-weight="900" font-family="Trebuchet MS, Verdana, sans-serif" stroke="#8E4BE4" stroke-width="20" paint-order="stroke fill">Arena</text>
+  </g>
+</svg>

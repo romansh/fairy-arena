@@ -424,6 +424,8 @@ export class Game {
   _handlePauseToggleKeyDown(e) {
     if (e.repeat) return;
     if (e.code === 'F4' || e.key === 'F4') {
+      // Photo / debug pause (F4) should be available only in dev mode.
+      if (!import.meta.env.DEV) return;
       e.preventDefault();
       this._togglePhotoPause();
       return;
