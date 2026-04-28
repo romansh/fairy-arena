@@ -4,6 +4,8 @@ import { loadArenaConfig } from './core/ArenaConfig.js';
 import { preloadModelLibrary } from './assets/ModelLibrary.js';
 
 const canvas = document.getElementById('game-canvas');
+const bootScreen = document.getElementById('boot-screen');
+const GAME_SINGLETON_KEY = '__fairyArenaGameActive__';
 
 function syncCanvasViewport() {
   const viewport = window.visualViewport;
@@ -23,7 +25,17 @@ window.visualViewport?.addEventListener?.('scroll', syncCanvasViewport, { passiv
 
 let game;
 
+function hideBootScreen() {
+  if (!bootScreen) return;
+  bootScreen.classList.add('hidden');
+  setTimeout(() => {
+    bootScreen.remove();
+  }, 320);
+}
+
 async function bootstrap() {
+  if (globalThis[GAME_SINGLETON_KEY]) return;
+  globalThis[GAME_SINGLETON_KEY] = true;
   await preloadModelLibrary();
   const [runtimeTuning, arenaConfig] = await Promise.all([
     loadRuntimeTuning({ preferFile: true }),
@@ -31,6 +43,17 @@ async function bootstrap() {
   ]);
   game = new Game(canvas, { runtimeTuning, arenaConfig });
   game.start();
+  hideBootScreen();
 }
 
-bootstrap();
+bootstrap().catch((error) => {
+  globalThis[GAME_SINGLETON_KEY] = false;
+  if (bootScreen) {
+    bootScreen.textContent = 'The Fairy Arena failed to prepare for battle';
+  }
+  console.error(error);
+});
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+}

@@ -3,13 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'" />
-  <title>Fairy Rocket</title>
+  <title>Fairy Arena</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="prefetch" href="/game-tuning.json" as="fetch" crossorigin />
   <link rel="prefetch" href="/arena-config.json" as="fetch" crossorigin />
-  <link rel="preload" href="/models/fairy.glb" as="fetch" crossorigin />
-  <link rel="preload" href="/models/rocket.glb" as="fetch" crossorigin />
   <script>
     // Prevent running inside third-party frames; redirect to top-level context.
     try {
@@ -22,8 +19,29 @@
   </script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
-    #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #f6eaff; }
+    #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; background: radial-gradient(circle at 50% 38%, #f8eefe 0%, #ebdcfb 48%, #d9cdf2 100%); }
+    #boot-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #fbf3ff 0%, #efe3ff 42%, #d8caef 100%);
+      color: #2e1d46;
+      font: 900 22px/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      text-shadow: 0 1px 0 rgba(255,255,255,0.45);
+      opacity: 1;
+      transition: opacity 280ms ease;
+      pointer-events: none;
+      user-select: none;
+    }
+    #boot-screen.hidden {
+      opacity: 0;
+    }
     #hud {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       pointer-events: none; z-index: 10; font-family: 'Rajdhani', 'Segoe UI', sans-serif;
@@ -321,10 +339,11 @@
   </style>
 </head>
 <body>
+  <div id="boot-screen">The Fairy Arena is preparing for battle...</div>
   <canvas id="game-canvas"></canvas>
   <div id="hud">
     <div id="kill-feed"></div>
-    <div id="menu-hint">Menu: Right Click / Tab</div>
+    <div id="menu-hint">Menu: Right Click / Space</div>
     <div id="crosshair" aria-hidden="true">
       <div class="ring"></div>
       <div class="tick top"></div>
@@ -336,11 +355,12 @@
   </div>
   <div id="intro-overlay">
     <div id="click-prompt">
-      <div class="text" data-role="text">Mouse/touchpad: fly, aim & shoot. Menu: right click / tab.</div>
+      <div class="text" data-role="text">Mouse/touchpad: fly, aim & shoot. Menu: right click / space.</div>
       <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
       <div class="sub" data-role="sub">Click to shoot. Start the round.</div>
     </div>
   </div>
+  <script async src="https://vibej.am/2026/widget.js"></script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

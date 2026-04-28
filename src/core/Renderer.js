@@ -404,6 +404,29 @@ export class Renderer {
     this._freeSpectator.pitch = Math.asin(THREE.MathUtils.clamp(this._tmpForward.y, -0.98, 0.98));
   }
 
+  prepareFreeSpectatorStart() {
+    getArenaCenterPoint(this._arenaConfig, this._tmpCenter);
+    const halfWidth = Math.max(2, this._arenaConfig.width * 0.5);
+    const halfDepth = Math.max(2, this._arenaConfig.depth * 0.5);
+    const openRadius = Math.min(8, halfWidth * 0.3, halfDepth * 0.3);
+    const safeY = THREE.MathUtils.clamp(
+      (this._arenaConfig.visualOffset.y ?? 0) + this._arenaConfig.height * 0.62,
+      (this._arenaConfig.visualOffset.y ?? 0) + 4,
+      (this._arenaConfig.visualOffset.y ?? 0) + this._arenaConfig.height - 2.2,
+    );
+
+    this._freeSpectator.position.set(
+      this._tmpCenter.x,
+      safeY,
+      this._tmpCenter.z + openRadius,
+    );
+    this._freeSpectator.yaw = Math.PI;
+    this._freeSpectator.pitch = -0.16;
+    if (this._cameraMode === 'spectator-free') {
+      this._applyFreeSpectatorPose();
+    }
+  }
+
   updateFreeSpectator(dt, controls = {}) {
     if (this._cameraMode !== 'spectator-free') return;
 
@@ -748,7 +771,9 @@ export class Renderer {
     // apply shake
     this.camera.position.add(this._shakeOffset);
     this._avoidCloudCameraClipping(cloud);
-    this._constrainCameraToArena();
+    if (this._cameraMode !== 'spectator-free') {
+      this._constrainCameraToArena();
+    }
   }
 
   render() {

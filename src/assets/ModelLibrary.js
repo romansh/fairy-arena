@@ -1,15 +1,9 @@
 import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
 
 const loader = new GLTFLoader();
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/draco/');
-loader.setDRACOLoader(dracoLoader);
-loader.setMeshoptDecoder(MeshoptDecoder);
 
 const MODEL_URLS = {
   fairy: '/models/fairy.glb',
@@ -20,13 +14,23 @@ const MODEL_URLS = {
   'flower-daisy': '/models/flower-daisy.glb',
   'flower-lavender': '/models/flower-lavender.glb',
   'flower-poppy': '/models/flower-poppy.glb',
-  dome: '/models/dome.glb',
-  ground: '/models/ground.glb',
   water: '/models/water.glb',
   dew: '/models/dew.glb',
   mushroom: '/models/mushroom.glb',
-  grass: '/models/grass.glb',
 };
+
+const DEFAULT_PRELOAD_KEYS = [
+  'fairy',
+  'cloud-head',
+  'cloud-segment',
+  'fan',
+  'flower-daisy',
+  'flower-lavender',
+  'flower-poppy',
+  'water',
+  'dew',
+  'mushroom',
+];
 
 // In production, __MODEL_BUILD_HASH__ is replaced by Vite's `define` with an
 // 8-character hex string unique to each build, so that deployed model files are
@@ -161,10 +165,12 @@ function attachRuntimeHandles(key, root) {
   return root;
 }
 
-export async function preloadModelLibrary() {
+export async function preloadModelLibrary(keys = DEFAULT_PRELOAD_KEYS) {
   if (preloadPromise) return preloadPromise;
 
-  preloadPromise = Promise.all(Object.entries(MODEL_URLS).map(async ([key, url]) => {
+  const requestedKeys = Array.isArray(keys) ? keys.filter((key) => MODEL_URLS[key]) : DEFAULT_PRELOAD_KEYS;
+  preloadPromise = Promise.all(requestedKeys.map(async (key) => {
+    const url = MODEL_URLS[key];
     try {
       const gltf = await loader.loadAsync(withCacheTag(url));
       const template = gltf.scene;

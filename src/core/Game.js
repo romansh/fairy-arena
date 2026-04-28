@@ -950,6 +950,7 @@ export class Game {
     this.player.velocity.set(0, 0, 0);
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer.setCameraMode('spectator-free');
+    this.renderer.prepareFreeSpectatorStart?.();
   }
 
   _restorePlayerFromFreeSpectator() {
@@ -2298,8 +2299,14 @@ export class Game {
       && !this.respawnFlow.isBlockingGameplay()
       && !this._roundResetPending
       && !celebrationActive;
+    const freeSpectatorBattle = this._freeSpectatorState.active
+      && !this.respawnFlow.isBlockingGameplay()
+      && !this._roundResetPending
+      && !celebrationActive
+      && (this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate());
+    const battleActive = roundInteractive || attractBattle || freeSpectatorBattle;
 
-    if (roundInteractive && !this._roundResetPending) {
+    if ((roundInteractive || freeSpectatorBattle) && !this._roundResetPending) {
       this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
       if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) {
         this._overtimeTriggered = true;
@@ -2386,7 +2393,7 @@ export class Game {
       spatialGrid: this._spatialGrid,
     };
     for (const bot of this.bots) {
-      if ((roundInteractive || attractBattle) && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
+      if (battleActive && !bot.isDead && bot.gameState === 'active' && !bot.isFrozen) {
         bot.updateAI(dt, gameState);
       }
     }
@@ -2417,7 +2424,7 @@ export class Game {
       this.player.intentToFire = false;
     }
     const shotCamera = this.renderer.camera;
-    const newShots = (roundInteractive || attractBattle)
+    const newShots = battleActive
       ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera, this._spatialGrid)
       : [];
     for (const shot of newShots) {
@@ -2434,7 +2441,7 @@ export class Game {
       }
     }
 
-    const hitTargets = (roundInteractive || attractBattle) && this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
+    const hitTargets = battleActive && this.weapon.collectHitscanShots ? this.weapon.collectHitscanShots() : [];
     for (const shot of hitTargets) {
       if (shot) this._onPlasmaImpact(shot);
     }
@@ -2447,7 +2454,7 @@ export class Game {
     }
 
     // check rocket hits (direct entity collisions)
-    if (roundInteractive || attractBattle) {
+    if (battleActive) {
       this.weapon.checkHits(this.allFairies, this.cloud);
     }
 
@@ -2503,7 +2510,7 @@ export class Game {
     }
 
     // cloud monster logic
-    const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, (roundInteractive || attractBattle) ? this.bots : [], this.arena);
+    const cloudState = this.cloud.update(dt, roundInteractive ? this.player : null, battleActive ? this.bots : [], this.arena);
     this.renderer.updateThreatLighting(rawDt, this.cloud);
     this._updateCloudWarning(dt);
     this._updateCloudAudio(dt);

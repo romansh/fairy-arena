@@ -8,14 +8,11 @@ import {
   createFanMesh,
   createRocketMesh,
   createFlowerMesh,
-  createDomeMesh,
-  createGroundMesh,
   createWaterMesh,
   createDewMesh,
   createMushroomMesh,
-  createGrassPatch,
 } from '../src/utils/ProceduralModels.js';
-import { ARENA_RADIUS, DOME_SEGMENTS } from '../src/constants.js';
+import { ARENA_RADIUS } from '../src/constants.js';
 
 class NodeFileReader {
   constructor() {
@@ -59,12 +56,9 @@ const models = [
   ['flower-daisy', () => createFlowerMesh('daisy', 10)],
   ['flower-lavender', () => createFlowerMesh('lavender', 9)],
   ['flower-poppy', () => createFlowerMesh('poppy', 10.5)],
-  ['dome', () => createDomeMesh(ARENA_RADIUS, DOME_SEGMENTS)],
-  ['ground', () => createGroundMesh(ARENA_RADIUS + 2)],
   ['water', () => createWaterMesh(3.2)],
   ['dew', () => createDewMesh()],
   ['mushroom', () => createMushroomMesh()],
-  ['grass', () => createGrassPatch()],
 ];
 
 await mkdir(outputDir, { recursive: true });

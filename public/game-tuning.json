@@ -14,5 +14,5 @@
   "initialTeamSize": 4,
   "capturedBotsForRespawn": 3,
   "masterVolume": 1,
-  "shootAudioStyle": "classic"
+  "shootAudioStyle": "flak"
 }

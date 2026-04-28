@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "generate-models": "node scripts/generate-models.mjs && node scripts/compress-models.mjs",
+    "generate-models": "node scripts/generate-models.mjs",
     "compress-models": "node scripts/compress-models.mjs",
     "regen-models": "npm run generate-models",
     "build": "vite build",

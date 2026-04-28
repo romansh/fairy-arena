@@ -153,6 +153,11 @@ export async function saveRuntimeTuning(value) {
   const normalized = normalizeRuntimeTuning(value);
   writeStoredRuntimeTuning(normalized);
 
+  const isDev = typeof import.meta !== 'undefined' && import.meta?.env?.DEV === true;
+  if (!isDev) {
+    return normalized;
+  }
+
   try {
     await fetch(SAVE_URL, {
       method: 'POST',
