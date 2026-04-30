@@ -23,6 +23,22 @@ describe('Audio hybrid pipeline', () => {
     await expect(audio.loadAssetManifest('/audio/manifest.json')).resolves.toEqual({ loaded: 0, failed: 0 });
   });
 
+  it('resolves relative manifest asset URLs against manifest path', () => {
+    const audio = new Audio();
+
+    const resolved = audio._resolveAssetUrl('./shots/plasma.mp3', '/audio/manifest.json');
+
+    expect(resolved).toBe('/audio/shots/plasma.mp3');
+  });
+
+  it('normalizes localhost absolute URLs to root-relative paths', () => {
+    const audio = new Audio();
+
+    const resolved = audio._resolveAssetUrl('http://localhost:3000/audio/hit.mp3?v=2', '/audio/manifest.json');
+
+    expect(resolved).toBe('/audio/hit.mp3?v=2');
+  });
+
   it('maps music states to dedicated loop ids', () => {
     const audio = new Audio();
 

@@ -2,6 +2,7 @@ const STORAGE_KEY = 'fairy-arena-editor-map';
 const FILE_URL = '/arena-config.json';
 const SAVE_URL = '/__arena-config';
 const STORAGE_SCHEMA_VERSION = 2;
+const EMBEDDED_ARENA_CONFIG_KEY = '__FAIRY_ARENA_ARENA_CONFIG__';
 let cachedFileArenaConfig = null;
 
 export const ARENA_SHAPES = Object.freeze(['spherical', 'cylindrical', 'rectangular']);
@@ -199,6 +200,12 @@ function readStoredArenaConfigSource(storage = globalThis?.localStorage) {
   return value;
 }
 
+function readEmbeddedArenaConfig() {
+  const value = globalThis?.[EMBEDDED_ARENA_CONFIG_KEY];
+  if (!value || typeof value !== 'object') return null;
+  return normalizeArenaConfig(value);
+}
+
 function buildArenaConfigStoragePatch(value, baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
   const normalized = normalizeArenaConfig(value);
   const normalizedBase = normalizeArenaConfig(baseValue);
@@ -245,20 +252,30 @@ export function saveArenaConfigToStorage(value, storage = globalThis?.localStora
   return normalized;
 }
 
-export async function loadArenaConfig({ preferFile = false } = {}) {
-  const storedSource = readStoredArenaConfigSource();
+export async function loadArenaConfig({ preferFile = false, allowStoredOverrides = true } = {}) {
+  const storedSource = allowStoredOverrides ? readStoredArenaConfigSource() : null;
 
-  try {
-    const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
-    if (response.ok) {
-      const fileData = normalizeArenaConfig(await response.json());
-      cachedFileArenaConfig = fileData;
-      const merged = normalizeArenaConfig(storedSource ? { ...fileData, ...storedSource } : fileData);
-      saveArenaConfigToStorage(merged);
-      return merged;
+  const embeddedData = readEmbeddedArenaConfig();
+  if (embeddedData) {
+    cachedFileArenaConfig = embeddedData;
+    const merged = normalizeArenaConfig(storedSource ? { ...embeddedData, ...storedSource } : embeddedData);
+    saveArenaConfigToStorage(merged);
+    return merged;
+  }
+
+  if (preferFile) {
+    try {
+      const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+      if (response.ok) {
+        const fileData = normalizeArenaConfig(await response.json());
+        cachedFileArenaConfig = fileData;
+        const merged = normalizeArenaConfig(storedSource ? { ...fileData, ...storedSource } : fileData);
+        saveArenaConfigToStorage(merged);
+        return merged;
+      }
+    } catch {
+      // fallback below
     }
-  } catch {
-    // fallback below
   }
 
   const fallback = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG;

@@ -2,6 +2,7 @@ const STORAGE_KEY = 'fairy-arena-runtime-tuning';
 const FILE_URL = '/game-tuning.json';
 const SAVE_URL = '/__runtime-tuning';
 const STORAGE_SCHEMA_VERSION = 2;
+const EMBEDDED_RUNTIME_TUNING_KEY = '__FAIRY_ARENA_RUNTIME_TUNING__';
 export const FIXED_TEAM_COUNT = 2;
 let cachedFileRuntimeTuning = null;
 
@@ -94,6 +95,12 @@ function readStoredRuntimeTuningSource(storage = globalThis?.localStorage) {
   return raw;
 }
 
+function readEmbeddedRuntimeTuning() {
+  const value = globalThis?.[EMBEDDED_RUNTIME_TUNING_KEY];
+  if (!value || typeof value !== 'object') return null;
+  return normalizeRuntimeTuning(value);
+}
+
 function buildRuntimeTuningStoragePatch(value, baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
   const normalized = normalizeRuntimeTuning(value);
   const normalizedBase = normalizeRuntimeTuning(baseValue);
@@ -122,23 +129,37 @@ function writeStoredRuntimeTuning(value, storage = globalThis?.localStorage, bas
   }));
 }
 
-export async function loadRuntimeTuning({ preferFile = false } = {}) {
+export async function loadRuntimeTuning({ preferFile = false, allowStoredOverrides = true } = {}) {
   const storedSource = readStoredRuntimeTuningSource();
 
-  try {
-    const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
-    if (response.ok) {
-      const fileData = normalizeRuntimeTuning(await response.json());
-      cachedFileRuntimeTuning = fileData;
-      const merged = normalizeRuntimeTuning(storedSource ? { ...fileData, ...storedSource } : fileData);
-      writeStoredRuntimeTuning(merged);
-      return merged;
-    }
-  } catch {
-    // fall back to local storage below
+  const embeddedData = readEmbeddedRuntimeTuning();
+  if (embeddedData) {
+    cachedFileRuntimeTuning = embeddedData;
+    const merged = normalizeRuntimeTuning((allowStoredOverrides && storedSource)
+      ? { ...embeddedData, ...storedSource }
+      : embeddedData);
+    writeStoredRuntimeTuning(merged);
+    return merged;
   }
 
-  if (storedSource) {
+  if (preferFile) {
+    try {
+      const response = await fetch(`${FILE_URL}?t=${Date.now()}`, { cache: 'no-store' });
+      if (response.ok) {
+        const fileData = normalizeRuntimeTuning(await response.json());
+        cachedFileRuntimeTuning = fileData;
+        const merged = normalizeRuntimeTuning((allowStoredOverrides && storedSource)
+          ? { ...fileData, ...storedSource }
+          : fileData);
+        writeStoredRuntimeTuning(merged);
+        return merged;
+      }
+    } catch {
+      // fall back to local storage below
+    }
+  }
+
+  if (allowStoredOverrides && storedSource) {
     return normalizeRuntimeTuning(storedSource);
   }
 

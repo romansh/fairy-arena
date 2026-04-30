@@ -26,6 +26,11 @@ export class Input {
     this._lookTouchPrevX = 0;
     this._lookTouchPrevY = 0;
     this._fireTouchId = null;
+    this._touchTapCandidates = new Map();
+    this._touchLookDeadzonePx = 1.5;
+    this._touchTapMaxMovePx = 16;
+    this._touchTapMaxDurationMs = 260;
+    this._touchLookDeltaScale = 0.72;
 
     this._onDown = this._onDown.bind(this);
     this._onUp = this._onUp.bind(this);
@@ -112,26 +117,27 @@ export class Input {
     this._isTouchDevice = true;
     this._triggerFirstInteraction();
 
+    const rect = this._canvas.getBoundingClientRect();
+    const halfW = rect.width / 2;
+    const now = performance.now();
     for (const touch of e.changedTouches) {
-      const rect = this._canvas.getBoundingClientRect();
       const x = touch.clientX - rect.left;
-      const halfW = rect.width / 2;
 
+      // The first finger always controls look so mobile aim can start anywhere.
+      if (this._lookTouchId === null) {
+        this._lookTouchId = touch.identifier;
+        this._lookTouchPrevX = touch.clientX;
+        this._lookTouchPrevY = touch.clientY;
+      }
+
+      // A touch that began on the right half may become a tap-to-fire gesture
+      // if it stays mostly still and ends quickly.
       if (x > halfW) {
-        // Right half: fire
-        if (this._fireTouchId === null) {
-          this._fireTouchId = touch.identifier;
-          this._pressed = true;
-          this._clicked = true;
-          this._pressTime = performance.now();
-        }
-      } else {
-        // Left half: look
-        if (this._lookTouchId === null) {
-          this._lookTouchId = touch.identifier;
-          this._lookTouchPrevX = touch.clientX;
-          this._lookTouchPrevY = touch.clientY;
-        }
+        this._touchTapCandidates.set(touch.identifier, {
+          startX: touch.clientX,
+          startY: touch.clientY,
+          startTime: now,
+        });
       }
     }
   }
@@ -139,11 +145,22 @@ export class Input {
   _onTouchMove(e) {
     e.preventDefault();
     for (const touch of e.changedTouches) {
+      const tapCandidate = this._touchTapCandidates.get(touch.identifier);
+      if (tapCandidate) {
+        const movedX = touch.clientX - tapCandidate.startX;
+        const movedY = touch.clientY - tapCandidate.startY;
+        if (Math.hypot(movedX, movedY) > this._touchTapMaxMovePx) {
+          this._touchTapCandidates.delete(touch.identifier);
+        }
+      }
+
       if (touch.identifier === this._lookTouchId) {
         const dx = touch.clientX - this._lookTouchPrevX;
         const dy = touch.clientY - this._lookTouchPrevY;
-        this._lookDeltaX += dx;
-        this._lookDeltaY += dy;
+        const filteredDx = Math.abs(dx) >= this._touchLookDeadzonePx ? dx * this._touchLookDeltaScale : 0;
+        const filteredDy = Math.abs(dy) >= this._touchLookDeadzonePx ? dy * this._touchLookDeltaScale : 0;
+        this._lookDeltaX += filteredDx;
+        this._lookDeltaY += filteredDy;
         this._lookTouchPrevX = touch.clientX;
         this._lookTouchPrevY = touch.clientY;
       }
@@ -151,12 +168,26 @@ export class Input {
   }
 
   _onTouchEnd(e) {
+    const now = performance.now();
     for (const touch of e.changedTouches) {
       if (touch.identifier === this._fireTouchId) {
         this._fireTouchId = null;
         this._pressed = false;
         this._released = true;
       }
+
+      const tapCandidate = this._touchTapCandidates.get(touch.identifier);
+      if (tapCandidate) {
+        const movedX = touch.clientX - tapCandidate.startX;
+        const movedY = touch.clientY - tapCandidate.startY;
+        const movedDistance = Math.hypot(movedX, movedY);
+        if (movedDistance <= this._touchTapMaxMovePx && (now - tapCandidate.startTime) <= this._touchTapMaxDurationMs) {
+          this._clicked = true;
+          this._pressTime = now;
+        }
+        this._touchTapCandidates.delete(touch.identifier);
+      }
+
       if (touch.identifier === this._lookTouchId) {
         this._lookTouchId = null;
       }
@@ -260,6 +291,7 @@ export class Input {
       this._clicked = false;
       this._rightClicked = false;
       this._released = false;
+      this._touchTapCandidates.clear();
     }
   }
 

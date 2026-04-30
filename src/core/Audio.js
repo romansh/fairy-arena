@@ -174,6 +174,34 @@ export class Audio {
     return this._assetBuffers[id] ?? this._proceduralBuffers[id] ?? null;
   }
 
+  _resolveAssetUrl(rawUrl, manifestUrl = '/audio/manifest.json') {
+    if (typeof rawUrl !== 'string') return null;
+    const candidate = rawUrl.trim();
+    if (!candidate) return null;
+
+    const fallbackOrigin = 'http://localhost';
+    const runtimeOrigin = globalThis?.location?.origin ?? fallbackOrigin;
+    let resolved;
+    try {
+      const base = new URL(manifestUrl, runtimeOrigin);
+      resolved = new URL(candidate, base);
+    } catch {
+      return candidate;
+    }
+
+    // Local development manifests often contain localhost absolute URLs.
+    // In production builds we still want to request the same path on current origin.
+    if (resolved.hostname === 'localhost' || resolved.hostname === '127.0.0.1') {
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+
+    if (resolved.origin === runtimeOrigin) {
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    }
+
+    return resolved.toString();
+  }
+
   async loadAssetManifest(manifestUrl = '/audio/manifest.json') {
     if (!this._ctx || typeof fetch !== 'function') return { loaded: 0, failed: 0 };
 
@@ -198,9 +226,15 @@ export class Audio {
 
     let loaded = 0;
     let failed = 0;
+    const resolvedManifestUrl = response.url || manifestUrl;
     for (const [id, url] of entries) {
       try {
-        const buffer = await this._decodeAssetBuffer(url);
+        const resolvedUrl = this._resolveAssetUrl(url, resolvedManifestUrl);
+        if (!resolvedUrl) {
+          failed++;
+          continue;
+        }
+        const buffer = await this._decodeAssetBuffer(resolvedUrl);
         if (buffer) {
           this._assetBuffers[id] = buffer;
           loaded++;

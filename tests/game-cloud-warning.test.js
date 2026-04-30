@@ -264,7 +264,7 @@ describe('Game cloud warning', () => {
       'All rounds completed!',
       'Your team wins!',
       expect.any(Number),
-      { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: true },
+      { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: false },
       expect.any(Function),
       { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
     );
@@ -288,13 +288,13 @@ describe('Game cloud warning', () => {
     expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
       'Caught by the Cloud!',
       '#ff88aa',
-      'round-loss',
+      'capture',
     );
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
       'Caught by the Cloud!',
       expect.any(String),
       2200,
-      { rebuildBots: true, resetScore: true },
+      { rebuildBots: true, resetScore: true, autoStartRound: true },
       null,
       { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
     );

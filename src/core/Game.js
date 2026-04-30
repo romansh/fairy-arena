@@ -133,6 +133,7 @@ export function getBotTeamForIndex(index, teamSize) {
 export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
+    this._allowStoredAudioOverrides = options.allowStoredAudioOverrides !== false;
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
     this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
@@ -277,6 +278,7 @@ export class Game {
     this._overlayMinShowMs = 420; // default minimum ms before click can skip current overlay
     this._overlayCurrentMinShowMs = 420; // per-overlay minimum (can be lowered for urgent messages)
     this._overlayClickHandlerBound = null; // current click-skip handler
+    this._overlayGlobalPointerDownHandlerBound = null;
     this._overlayPointerEventsBeforePause = null;
     this._pendingResetCallback = null; // reset callback for click-skip to invoke
     this._roundResetClickOnly = false;
@@ -438,7 +440,16 @@ export class Game {
 
     if (this._photoPauseActive) return;
 
-    const isPauseKey = e.code === 'Tab';
+    if (this._roundResetClickOnly) {
+      const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
+      if (isContinueKey) {
+        e.preventDefault();
+        this._completeRoundResetClickToContinue();
+      }
+      return;
+    }
+
+    const isPauseKey = e.code === 'Tab' || e.code === 'Space';
     if (!isPauseKey) return;
 
     e.preventDefault();
@@ -765,6 +776,7 @@ export class Game {
 
   _loadMasterVolume() {
     const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
+    if (!this._allowStoredAudioOverrides) return fallback;
     const storage = globalThis?.localStorage;
     if (!storage?.getItem) return fallback;
     try {
@@ -2029,7 +2041,6 @@ export class Game {
             this._roundResetTimer = null;
           }
           this._roundResetClickOnly = true;
-          this._releasePointerLockForOverlayClick();
           this._showRoundOverlay(
             'New Cycle Begins',
             '',
@@ -3355,7 +3366,8 @@ export class Game {
         ...(options.overlayOptions ?? {}),
       };
       const overlayAcceptsClick = overlayOptions.showClickHint !== false && overlayOptions.allowClickSkip !== false;
-      if (options.requireClickToContinue === true || overlayAcceptsClick) {
+      const shouldReleasePointerLockForClick = options.releasePointerLockForClick === true;
+      if (shouldReleasePointerLockForClick && (options.requireClickToContinue === true || overlayAcceptsClick)) {
         this._releasePointerLockForOverlayClick();
       }
       this._showRoundOverlay(title, subtitle, null, overlayOptions);
@@ -3379,9 +3391,8 @@ export class Game {
     this._resetCombatLoop(options);
   }
 
-  _consumeRoundResetClickToContinue() {
+  _completeRoundResetClickToContinue() {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
-    if (!this.input?.wasClicked) return false;
     if (this.pauseMenu?.isPaused || this._photoPauseActive) return false;
 
     if (this._roundResetTimer) {
@@ -3398,6 +3409,12 @@ export class Game {
     callback();
     this._lastTime = performance.now();
     return true;
+  }
+
+  _consumeRoundResetClickToContinue() {
+    if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
+    if (!this.input?.wasClicked) return false;
+    return this._completeRoundResetClickToContinue();
   }
 
   // ── Overlay queue helpers ──────────────────────────────────────────────────
@@ -3525,19 +3542,10 @@ export class Game {
     const minMs = this._overlayCurrentMinShowMs;
     const shownAt = this._overlayShownAt;
 
-    const handler = () => {
-      const age = performance.now() - shownAt;
-      if (age < minMs) {
-        // Too soon — re-attach after remaining time so the overlay stays for at least minMs
-        const remaining = minMs - age;
-        setTimeout(() => {
-          if (this._roundOverlay && this._overlayClickHandlerBound === handler) {
-            this._roundOverlay.addEventListener('click', handler, { once: true });
-          }
-        }, remaining + 20);
-        return;
-      }
+    const triggerSkip = () => {
+      if (this._overlayClickHandlerBound == null) return;
       this._overlayClickHandlerBound = null;
+      this._overlayGlobalPointerDownHandlerBound = null;
       this._roundOverlay.style.pointerEvents = 'none';
       // Fire the pending reset timer immediately
       if (this._roundResetTimer || this._roundResetClickOnly) {
@@ -3557,7 +3565,26 @@ export class Game {
       this._drainOverlayQueue();
     };
 
+    const handler = () => {
+      const age = performance.now() - shownAt;
+      if (age < minMs) {
+        // User clicked early: keep minimum display duration, then continue automatically.
+        const remaining = minMs - age;
+        setTimeout(() => {
+          if (this._overlayClickHandlerBound === handler) {
+            triggerSkip();
+          }
+        }, remaining + 20);
+        return;
+      }
+      triggerSkip();
+    };
+
     this._overlayClickHandlerBound = handler;
+    this._overlayGlobalPointerDownHandlerBound = handler;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pointerdown', handler, { once: true, capture: true });
+    }
     // Make clickable after a tiny delay (allow any pending click from gameplay to pass)
     setTimeout(() => {
       if (this._roundOverlay && this._overlayClickHandlerBound === handler) {
@@ -3571,7 +3598,11 @@ export class Game {
     if (this._overlayClickHandlerBound && this._roundOverlay) {
       this._roundOverlay.removeEventListener('click', this._overlayClickHandlerBound);
     }
+    if (this._overlayGlobalPointerDownHandlerBound && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pointerdown', this._overlayGlobalPointerDownHandlerBound, true);
+    }
     this._overlayClickHandlerBound = null;
+    this._overlayGlobalPointerDownHandlerBound = null;
     if (this._roundOverlay) this._roundOverlay.style.pointerEvents = 'none';
   }
 

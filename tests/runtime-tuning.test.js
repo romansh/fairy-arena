@@ -101,4 +101,30 @@ describe('RuntimeTuning normalization', () => {
       globalThis.localStorage = originalStorage;
     }
   });
+
+  it('ignores stored overrides when allowStoredOverrides is disabled', async () => {
+    const originalStorage = globalThis.localStorage;
+    const storage = {
+      _store: new Map([[
+        'fairy-arena-runtime-tuning',
+        JSON.stringify({ version: 2, mode: 'patch', values: { masterVolume: 0 } }),
+      ]]),
+      getItem(key) { return this._store.has(key) ? this._store.get(key) : null; },
+      setItem(key, value) { this._store.set(key, value); },
+      removeItem(key) { this._store.delete(key); },
+    };
+
+    const previousEmbedded = globalThis.__FAIRY_ARENA_RUNTIME_TUNING__;
+    globalThis.localStorage = storage;
+    globalThis.__FAIRY_ARENA_RUNTIME_TUNING__ = { masterVolume: 1.35, shootAudioStyle: 'classic' };
+
+    try {
+      const result = await loadRuntimeTuning({ preferFile: false, allowStoredOverrides: false });
+      expect(result.masterVolume).toBe(1.35);
+    } finally {
+      if (previousEmbedded === undefined) delete globalThis.__FAIRY_ARENA_RUNTIME_TUNING__;
+      else globalThis.__FAIRY_ARENA_RUNTIME_TUNING__ = previousEmbedded;
+      globalThis.localStorage = originalStorage;
+    }
+  });
 });

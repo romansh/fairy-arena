@@ -10,13 +10,6 @@ const MODEL_URLS = {
   'cloud-head': '/models/cloud-head.glb',
   'cloud-segment': '/models/cloud-segment.glb',
   fan: '/models/fan.glb',
-  rocket: '/models/rocket.glb',
-  'flower-daisy': '/models/flower-daisy.glb',
-  'flower-lavender': '/models/flower-lavender.glb',
-  'flower-poppy': '/models/flower-poppy.glb',
-  water: '/models/water.glb',
-  dew: '/models/dew.glb',
-  mushroom: '/models/mushroom.glb',
 };
 
 const DEFAULT_PRELOAD_KEYS = [
@@ -24,21 +17,14 @@ const DEFAULT_PRELOAD_KEYS = [
   'cloud-head',
   'cloud-segment',
   'fan',
-  'flower-daisy',
-  'flower-lavender',
-  'flower-poppy',
-  'water',
-  'dew',
-  'mushroom',
 ];
 
-// In production, __MODEL_BUILD_HASH__ is replaced by Vite's `define` with an
-// 8-character hex string unique to each build, so that deployed model files are
-// always re-fetched after a rebuild even when cached by a CDN.
-// In dev, we use a timestamp so models reload on every hot-restart.
-/* global __MODEL_BUILD_HASH__ */
-const _prodHash = (typeof __MODEL_BUILD_HASH__ !== 'undefined') ? __MODEL_BUILD_HASH__ : '';
-const MODEL_CACHE_TAG = import.meta.env?.DEV ? `${Date.now()}` : _prodHash;
+// In production, keep model URLs stable so Link/preload headers can be reused.
+// In dev, we still stamp URLs to avoid stale cached GLBs between restarts.
+const _globalCacheTag = typeof globalThis?.__FAIRY_MODEL_CACHE_TAG__ === 'string'
+  ? globalThis.__FAIRY_MODEL_CACHE_TAG__.trim()
+  : '';
+const MODEL_CACHE_TAG = _globalCacheTag || (import.meta.env?.DEV ? `${Date.now()}` : '');
 
 function withCacheTag(url) {
   if (!MODEL_CACHE_TAG) return url;

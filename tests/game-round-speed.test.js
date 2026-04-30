@@ -103,4 +103,23 @@ describe('Game round speed scaling', () => {
     expect(game.applyRuntimeTuning).toHaveBeenCalledWith({ initialTeamSize: 5, masterVolume: 1 });
     expect(game._scheduleRuntimeTuningSave).toHaveBeenCalledWith({ initialTeamSize: 5 });
   });
+
+  it('uses runtime tuning master volume when stored audio overrides are disabled', () => {
+    const game = Object.create(Game.prototype);
+    game.runtimeTuning = { masterVolume: 1.25 };
+    game._allowStoredAudioOverrides = false;
+
+    const originalStorage = globalThis.localStorage;
+    const storage = {
+      getItem() { return '0'; },
+    };
+
+    try {
+      globalThis.localStorage = storage;
+      const result = Game.prototype._loadMasterVolume.call(game);
+      expect(result).toBe(1.25);
+    } finally {
+      globalThis.localStorage = originalStorage;
+    }
+  });
 });

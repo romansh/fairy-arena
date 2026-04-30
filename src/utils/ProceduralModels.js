@@ -1050,11 +1050,6 @@ export function createFanMesh() {
 }
 
 export function createRocketMesh() {
-  const loaded = createModelInstance('rocket');
-  if (loaded) {
-    return loaded;
-  }
-
   const group = new THREE.Group();
   const coneGeo = getSharedGeo('rocketCone', () => new THREE.ConeGeometry(0.09, 0.28, 10));
   const coneMat = getSharedGeo('rocketConeMat', () => new THREE.MeshStandardMaterial({ color: 0xd84f33, emissive: 0x7a1f0f, emissiveIntensity: 0.45, flatShading: true }));
@@ -1109,11 +1104,6 @@ export function createRocketMesh() {
 }
 
 export function createFlowerMesh(type, height = 1.8) {
-  const loaded = createModelInstance(`flower-${type}`);
-  if (loaded) {
-    return loaded;
-  }
-
   const group = new THREE.Group();
 
   const stemGeo = new THREE.CylinderGeometry(0.18, 0.28, height, 7);
@@ -1428,12 +1418,6 @@ export function createGroundMesh(radius) {
 }
 
 export function createWaterMesh(radius) {
-  const loaded = createModelInstance('water');
-  if (loaded) {
-    loaded.scale.set(radius / 3.2, 1, radius / 3.2);
-    return loaded;
-  }
-
   const geo = new THREE.CylinderGeometry(radius, radius * 1.08, 0.18, 6);
   const mat = new THREE.MeshStandardMaterial({
     color: COLOR_WATER,
@@ -1452,11 +1436,6 @@ export function createWaterMesh(radius) {
 }
 
 export function createDewMesh() {
-  const loaded = createModelInstance('dew');
-  if (loaded) {
-    return loaded;
-  }
-
   const geo = getSharedGeo('dew', () => new THREE.CylinderGeometry(0.18, 0.18, 0.4, 6));
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0x88ccff, transparent: true, opacity: 0.7,
@@ -1475,13 +1454,6 @@ export function createDewMesh() {
 }
 
 export function createMushroomMesh() {
-  const loaded = createModelInstance('mushroom');
-  if (loaded) {
-    recolorMushroomMesh(loaded);
-    enrichMushroomMesh(loaded);
-    return loaded;
-  }
-
   const group = new THREE.Group();
   const stemGeo = new THREE.CylinderGeometry(0.06, 0.08, 0.3, 6);
   const stemMat = new THREE.MeshStandardMaterial({ color: 0xe5d5b8, roughness: 0.92, flatShading: true });

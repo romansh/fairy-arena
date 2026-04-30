@@ -3,6 +3,17 @@
   encode zstd gzip
   file_server
 
+  @html path / /index.html
+  header @html Cache-Control "public, max-age=0, must-revalidate"
+  header @html Content-Type "text/html; charset=utf-8"
+  header @html Link "</assets/index.js>; rel=modulepreload; as=script, </models/fairy.glb>; rel=preload; as=fetch, </models/fan.glb>; rel=preload; as=fetch, </models/cloud-head.glb>; rel=preload; as=fetch, </models/cloud-segment.glb>; rel=preload; as=fetch"
+
+  @jsAssets path *.js *.mjs
+  header @jsAssets Cache-Control "public, max-age=0, must-revalidate"
+
+  @staticAssets path *.css *.glb *.wasm
+  header @staticAssets Cache-Control "public, max-age=31536000, immutable"
+
   header {
     Content-Security-Policy "frame-ancestors 'none'"
     X-Frame-Options "DENY"

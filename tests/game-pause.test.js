@@ -361,7 +361,7 @@ describe('Game pause on pointer unlock', () => {
     expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
   });
 
-  it('ignores Space as a pause toggle key', () => {
+  it('opens pause menu on Space', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: false };
     game._requestPauseResume = vi.fn();
@@ -371,9 +371,22 @@ describe('Game pause on pointer unlock', () => {
 
     Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
 
-    expect(downEvent.preventDefault).not.toHaveBeenCalled();
-    expect(game._openPauseMenu).not.toHaveBeenCalled();
+    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
     expect(game._requestPauseResume).not.toHaveBeenCalled();
+  });
+
+  it('resumes on Space when pause menu is open', () => {
+    const game = Object.create(Game.prototype);
+    game.pauseMenu = { isPaused: true };
+    game._requestPauseResume = vi.fn();
+
+    const downEvent = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
+
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(game._requestPauseResume).toHaveBeenCalledWith();
   });
 
   it('shows a generic click hint and skips auto-relock on fallback resume', () => {
@@ -399,7 +412,7 @@ describe('Game pause on pointer unlock', () => {
     expect(game._reacquirePointerLockAfterPause).not.toHaveBeenCalled();
   });
 
-  it('releases pointer lock before scheduling a click-only round overlay', () => {
+  it('keeps pointer lock before scheduling a click-only round overlay by default', () => {
     const game = Object.create(Game.prototype);
     game._roundResetTimer = null;
     game._cycleMessageTimer = null;
@@ -424,11 +437,117 @@ describe('Game pause on pointer unlock', () => {
         { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
       );
 
+      expect(fakeDocument.exitPointerLock).not.toHaveBeenCalled();
+      expect(game._roundResetClickOnly).toBe(true);
+      expect(game._showRoundOverlay).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.document = previousDocument;
+    }
+  });
+
+  it('can explicitly release pointer lock for click overlays when requested', () => {
+    const game = Object.create(Game.prototype);
+    game._roundResetTimer = null;
+    game._cycleMessageTimer = null;
+    game._showRoundOverlay = vi.fn();
+    game._hideRoundOverlay = vi.fn();
+    game._resetCombatLoop = vi.fn();
+
+    const previousDocument = globalThis.document;
+    const fakeDocument = {
+      pointerLockElement: {},
+      exitPointerLock: vi.fn(),
+    };
+
+    try {
+      globalThis.document = fakeDocument;
+      game._scheduleRoundReset(
+        'Caught by the Cloud!',
+        'Round continues...',
+        2200,
+        { rebuildBots: true, resetScore: true },
+        null,
+        {
+          requireClickToContinue: true,
+          releasePointerLockForClick: true,
+          overlayOptions: { minShowMs: 140, clickHintFirst: true },
+        },
+      );
+
       expect(fakeDocument.exitPointerLock).toHaveBeenCalledTimes(1);
       expect(game._roundResetClickOnly).toBe(true);
       expect(game._showRoundOverlay).toHaveBeenCalledTimes(1);
     } finally {
       globalThis.document = previousDocument;
+    }
+  });
+
+  it('consumes Space as continue key while click-only reset overlay is active', () => {
+    const game = Object.create(Game.prototype);
+    game._photoPauseActive = false;
+    game.pauseMenu = { isPaused: false };
+    game._roundResetClickOnly = true;
+    game._roundResetTimer = null;
+    game._roundResetPending = true;
+    game._overlayQueue = [];
+    game._hideRoundOverlay = vi.fn();
+    const onReset = vi.fn();
+    game._pendingResetCallback = onReset;
+
+    const downEvent = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
+
+    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(onReset).toHaveBeenCalledTimes(1);
+    expect(game._roundResetClickOnly).toBe(false);
+    expect(game._roundResetPending).toBe(false);
+  });
+
+  it('accepts an early click for click-to-continue overlays after minimum display time', () => {
+    vi.useFakeTimers();
+
+    const game = Object.create(Game.prototype);
+    game._roundOverlay = {
+      style: { pointerEvents: 'none' },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    game._overlayClickHandlerBound = null;
+    game._overlayGlobalPointerDownHandlerBound = null;
+    game._overlayCurrentMinShowMs = 140;
+    game._overlayShownAt = 1000;
+    game._roundResetTimer = null;
+    game._roundResetClickOnly = true;
+    game._roundResetPending = true;
+    const onReset = vi.fn();
+    game._pendingResetCallback = onReset;
+    game._drainOverlayQueue = vi.fn();
+
+    const originalNow = performance.now;
+    let now = 1000;
+    performance.now = () => now;
+
+    try {
+      Game.prototype._installOverlayClickSkip.call(game);
+      const clickHandler = game._overlayClickHandlerBound;
+      expect(typeof clickHandler).toBe('function');
+
+      // User clicks before minShowMs has elapsed.
+      now = 1060;
+      clickHandler();
+      expect(onReset).toHaveBeenCalledTimes(0);
+
+      // After remaining delay + cushion, the same click should complete the reset.
+      now = 1210;
+      vi.advanceTimersByTime(120);
+
+      expect(onReset).toHaveBeenCalledTimes(1);
+      expect(game._roundResetClickOnly).toBe(false);
+      expect(game._roundResetPending).toBe(false);
+    } finally {
+      performance.now = originalNow;
+      vi.useRealTimers();
     }
   });
 

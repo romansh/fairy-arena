@@ -2,51 +2,32 @@ import { defineConfig } from 'vite';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import crypto from 'node:crypto';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const tuningFilePath = path.join(rootDir, 'public', 'game-tuning.json');
 const arenaConfigFilePath = path.join(rootDir, 'public', 'arena-config.json');
 const arenaMapsDir = path.join(rootDir, 'public', 'arena-maps');
 
-// Unique hash baked into every production build so browsers always re-fetch
-// public/ model assets after a deploy, regardless of CDN cache-control headers.
-const MODEL_BUILD_HASH = crypto.randomBytes(4).toString('hex');
+async function loadJsonString(filePath, fallbackObject) {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    return JSON.stringify(JSON.parse(raw));
+  } catch {
+    return JSON.stringify(fallbackObject);
+  }
+}
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   root: '.',
   publicDir: 'public',
-  define: {
-    // Injected at build time; allows ModelLibrary to cache-bust GLB requests.
-    __MODEL_BUILD_HASH__: JSON.stringify(MODEL_BUILD_HASH),
-  },
   build: {
     outDir: 'dist',
     target: 'es2020',
     minify: 'esbuild',
     rollupOptions: {
       output: {
-        manualChunks(id) {
-          // Keep chunk boundaries on external modules only so internal cyclic
-          // imports cannot produce circular chunk warnings.
-          const moduleId = id.replace(/\\/g, '/');
-          if (
-            moduleId.includes('/node_modules/three/examples/jsm/postprocessing/')
-            || moduleId.includes('/node_modules/three/examples/jsm/shaders/')
-          ) {
-            return 'three-fx';
-          }
-          if (
-            moduleId.includes('/node_modules/three/examples/jsm/loaders/')
-            || moduleId.includes('/node_modules/three/examples/jsm/libs/')
-            || moduleId.includes('/node_modules/three/examples/jsm/utils/')
-          ) {
-            return 'three-extras';
-          }
-          if (moduleId.includes('/node_modules/three/')) return 'three-core';
-          if (moduleId.includes('/node_modules/')) return 'vendor';
-          return undefined;
-        },
+        inlineDynamicImports: true,
+        entryFileNames: 'assets/index.js',
       },
     },
   },
@@ -65,6 +46,26 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'inline-startup-config',
+      transformIndexHtml: {
+        order: 'pre',
+        async handler(html) {
+          const [runtimeTuningJson, arenaConfigJson] = await Promise.all([
+            loadJsonString(tuningFilePath, {}),
+            loadJsonString(arenaConfigFilePath, {}),
+          ]);
+          const modelCacheTag = command === 'serve' ? `${Date.now()}` : '';
+          const modelCacheQuerySuffix = modelCacheTag ? `?v=${encodeURIComponent(modelCacheTag)}` : '';
+
+          return html
+            .replaceAll('__FAIRY_ARENA_RUNTIME_TUNING_JSON__', runtimeTuningJson)
+            .replaceAll('__FAIRY_ARENA_ARENA_CONFIG_JSON__', arenaConfigJson)
+            .replaceAll('__FAIRY_MODEL_CACHE_TAG_JSON__', JSON.stringify(modelCacheTag))
+            .replaceAll('__FAIRY_MODEL_CACHE_QUERY_SUFFIX__', modelCacheQuerySuffix);
+        },
+      },
+    },
     {
       name: 'runtime-tuning-save',
       configureServer(server) {
@@ -178,4 +179,4 @@ export default defineConfig({
       },
     },
   ],
-});
+}));

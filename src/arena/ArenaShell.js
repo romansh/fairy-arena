@@ -349,18 +349,19 @@ function createMaterial(preset, color, options = {}) {
   const texturePreset = role === 'ceiling' && preset === 'sky-panels' ? 'sky-panels-ceiling' : preset;
   const texture = getTextureVariant(texturePreset, repeatX, repeatY);
   if (preset === 'glass-grid' && !options.debug) {
+    const isCeilingRole = role === 'ceiling';
     const glass = new THREE.MeshStandardMaterial({
-      color: 0xfffdf9,
-      roughness: Math.min(0.82, style.roughness + 0.08),
-      metalness: style.metalness,
+      color: isCeilingRole ? 0xffffff : 0xfffdf9,
+      roughness: isCeilingRole ? Math.min(0.58, style.roughness) : Math.min(0.82, style.roughness + 0.08),
+      metalness: isCeilingRole ? Math.max(0, style.metalness - 0.01) : style.metalness,
       transparent: true,
-      opacity: role === 'ceiling' ? Math.max(0.24, style.opacity - 0.01) : Math.max(0.28, style.opacity),
+      opacity: isCeilingRole ? Math.max(0.36, style.opacity + 0.02) : Math.max(0.28, style.opacity),
       side: THREE.DoubleSide,
-      emissive: 0xdbc8b3,
-      emissiveIntensity: role === 'ceiling' ? 0.11 : 0.08,
+      emissive: isCeilingRole ? 0xe9defa : 0xdbc8b3,
+      emissiveIntensity: isCeilingRole ? 0.24 : 0.08,
       depthWrite: false,
     });
-    if (texture && role === 'ceiling') glass.map = texture;
+    if (texture && isCeilingRole) glass.map = texture;
     return glass;
   }
 
@@ -1317,7 +1318,7 @@ export function buildArenaShell(configValue, options = {}) {
 
   if (!options.debug) {
     wallMaterial.side = config.shape === 'rectangular' ? THREE.FrontSide : THREE.BackSide;
-    ceilingMaterial.side = THREE.BackSide;
+    ceilingMaterial.side = THREE.DoubleSide;
   }
 
   const ground = createGround(config);

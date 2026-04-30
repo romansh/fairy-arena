@@ -5,8 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fairy Arena</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="prefetch" href="/game-tuning.json" as="fetch" crossorigin />
-  <link rel="prefetch" href="/arena-config.json" as="fetch" crossorigin />
+  <!-- model preloads removed from HTML; Caddy will provide Link headers for preload -->
+  <script>
+    window.__FAIRY_ARENA_RUNTIME_TUNING__ = __FAIRY_ARENA_RUNTIME_TUNING_JSON__;
+    window.__FAIRY_ARENA_ARENA_CONFIG__ = __FAIRY_ARENA_ARENA_CONFIG_JSON__;
+    window.__FAIRY_MODEL_CACHE_TAG__ = __FAIRY_MODEL_CACHE_TAG_JSON__;
+  </script>
   <script>
     // Prevent running inside third-party frames; redirect to top-level context.
     try {
@@ -17,6 +21,7 @@
       window.location.href = window.self.location.href;
     }
   </script>
+  <script type="module" src="/src/main.js" fetchpriority="high"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #f6eaff; }
@@ -198,6 +203,7 @@
       font: 900 14px/1.1 'Rajdhani', 'Segoe UI', sans-serif;
       letter-spacing: 0.3px;
       text-transform: uppercase;
+      white-space: pre-line;
       text-shadow: 0 2px 5px rgba(0,0,0,0.95), 0 0 12px rgba(0,0,0,0.86), 1px 1px 0 rgba(0,0,0,0.8);
     }
     #intro-overlay {
@@ -234,9 +240,6 @@
       display: none;
     }
     #click-prompt.visible { opacity: 1; }
-    #click-prompt.attract {
-      /* static display — no animation to avoid jank */
-    }
     #click-prompt .text,
     #click-prompt .title,
     #click-prompt .sub {
@@ -344,7 +347,8 @@
   <canvas id="game-canvas"></canvas>
   <div id="hud">
     <div id="kill-feed"></div>
-    <div id="menu-hint">Menu: Right Click / Space</div>
+    <div id="menu-hint">Menu: Right Click / Space
+  Unlock The Cursor: Esc</div>
     <div id="crosshair" aria-hidden="true">
       <div class="ring"></div>
       <div class="tick top"></div>
@@ -362,6 +366,5 @@
     </div>
   </div>
   <script async src="https://vibej.am/2026/widget.js"></script>
-  <script type="module" src="/src/main.js"></script>
 </body>
 </html>
