@@ -17,8 +17,8 @@
     "test": "vitest --run"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Roman Shalabanov",
+  "license": "MIT",
   "dependencies": {
     "three": "^0.183.2"
   },

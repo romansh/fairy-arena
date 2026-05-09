@@ -1,6 +1,3 @@
-# Project specs (ignored in root repo)
-specs/
-
 # Node dependencies
 /node_modules/
 
