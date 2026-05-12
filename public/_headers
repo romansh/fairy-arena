@@ -1,6 +1,5 @@
 /*
-  X-Frame-Options: DENY
-  Content-Security-Policy: frame-ancestors 'none'
+  # Frame headers removed (fixes-for-vibejem)
 
 /
   Cache-Control: public, max-age=0, must-revalidate

@@ -31,20 +31,14 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-  server: {
-    port: 3000,
-    open: true,
-    headers: {
-      'Content-Security-Policy': "frame-ancestors 'none'",
-      'X-Frame-Options': 'DENY',
+    server: {
+      port: 3000,
+      open: true,
+      headers: {},
     },
-  },
-  preview: {
-    headers: {
-      'Content-Security-Policy': "frame-ancestors 'none'",
-      'X-Frame-Options': 'DENY',
+    preview: {
+      headers: {},
     },
-  },
   plugins: [
     {
       name: 'inline-startup-config',

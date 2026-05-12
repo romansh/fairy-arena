@@ -11,11 +11,8 @@
   @jsAssets path *.js *.mjs
   header @jsAssets Cache-Control "public, max-age=0, must-revalidate"
 
-  @staticAssets path *.css *.glb *.wasm
-  header @staticAssets Cache-Control "public, max-age=31536000, immutable"
+    @staticAssets path *.css *.glb *.wasm
+    header @staticAssets Cache-Control "public, max-age=31536000, immutable"
 
-  header {
-    Content-Security-Policy "frame-ancestors 'none'"
-    X-Frame-Options "DENY"
-  }
+    # Frame-protection headers removed to allow embedding (fixes-for-vibejem)
 }
