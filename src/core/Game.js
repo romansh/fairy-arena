@@ -2078,7 +2078,11 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true, autoStartRound: true },
       null,
-      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      {
+        requireClickToContinue: true,
+        releasePointerLockForClick: true,
+        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+      },
     );
   }
 
@@ -3201,7 +3205,11 @@ export class Game {
       2200,
       { rebuildBots: true, resetScore: true, autoStartRound: true },
       null,
-      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      {
+        requireClickToContinue: true,
+        releasePointerLockForClick: true,
+        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+      },
     );
 
     if (this.player.mesh) this.player.mesh.visible = false;

@@ -11,16 +11,7 @@
     window.__FAIRY_ARENA_ARENA_CONFIG__ = __FAIRY_ARENA_ARENA_CONFIG_JSON__;
     window.__FAIRY_MODEL_CACHE_TAG__ = __FAIRY_MODEL_CACHE_TAG_JSON__;
   </script>
-  <script>
-    // Prevent running inside third-party frames; redirect to top-level context.
-    try {
-      if (window.top !== window.self) {
-        window.top.location = window.self.location.href;
-      }
-    } catch {
-      window.location.href = window.self.location.href;
-    }
-  </script>
+  <!-- Frame-protection removed to allow embedding (fixes-for-vibejem) -->
   <script type="module" src="/src/main.js" fetchpriority="high"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
