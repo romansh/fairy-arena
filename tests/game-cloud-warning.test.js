@@ -103,6 +103,18 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.play).toHaveBeenCalledWith('capture', 0.9);
     expect(game.audio.play).toHaveBeenCalledWith('explosion', 0.28);
+    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
+      'Caught by the Cloud!',
+      '',
+      2200,
+      { rebuildBots: true, resetScore: true, autoStartRound: true },
+      null,
+      {
+        requireClickToContinue: true,
+        releasePointerLockForClick: true,
+        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+      },
+    );
   });
 
   it('plays the cloud capture sound when a bot fairy is captured too', () => {
@@ -296,7 +308,11 @@ describe('Game cloud warning', () => {
       2200,
       { rebuildBots: true, resetScore: true, autoStartRound: true },
       null,
-      { requireClickToContinue: true, overlayOptions: { minShowMs: 140, clickHintFirst: true } },
+      {
+        requireClickToContinue: true,
+        releasePointerLockForClick: true,
+        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+      },
     );
   });
 
