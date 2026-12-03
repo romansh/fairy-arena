@@ -1669,6 +1669,15 @@ export class Game {
     return difficulty;
   }
 
+  // The round timer ran out: the cloud gets more aggressive for the rest of this round only
+  // (Difficulty.js adds the bonus). runtimeTuning is not touched, so nothing leaks into later rounds.
+  _triggerOvertime() {
+    this._overtimeTriggered = true;
+    this._applyRoundDifficulty();
+    this.hud?.showCaptureAlert?.('OVERTIME: cloud aggression increased', '#ffc790', 'commentary');
+    this.audio?.play?.('stall', 0.24);
+  }
+
   // Called at every round (re)start.
   _startRoundDifficulty() {
     this._roundOutcomeNoted = false;
@@ -2707,17 +2716,7 @@ export class Game {
 
     if ((roundInteractive || freeSpectatorBattle) && !this._roundResetPending) {
       this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
-      if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) {
-        this._overtimeTriggered = true;
-        this.runtimeTuning = normalizeRuntimeTuning({
-          ...this.runtimeTuning,
-          cloudAggression: Math.min(0.95, (this.runtimeTuning.cloudAggression ?? 0.6) + 0.08),
-          cloudSpeed: Math.min(3.2, (this.runtimeTuning.cloudSpeed ?? 1.6) + 0.15),
-        });
-        this.applyRuntimeTuning(this.runtimeTuning);
-        this.hud?.showCaptureAlert?.('OVERTIME: cloud aggression increased', '#ffc790', 'commentary');
-        this.audio?.play?.('stall', 0.24);
-      }
+      if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) this._triggerOvertime();
     }
     this.hud?.updateMatchTimer?.(this._roundTimeRemainingSec, this._roundDurationSec, this._overtimeTriggered);
 

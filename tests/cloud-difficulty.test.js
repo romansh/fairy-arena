@@ -205,19 +205,20 @@ describe('Game round difficulty', () => {
   it('keeps the overtime aggression bump on top of the round values', () => {
     const game = createDifficultyGame({ roundIndex: 0 });
     game._startRoundDifficulty();
-    // Same steps as the OVERTIME block in Game._update.
-    game._overtimeTriggered = true;
-    game.runtimeTuning = normalizeRuntimeTuning({
-      ...game.runtimeTuning,
-      cloudAggression: Math.min(0.95, (game.runtimeTuning.cloudAggression ?? 0.6) + 0.08),
-    });
-    game.applyRuntimeTuning(game.runtimeTuning);
+    const fileAggression = game.runtimeTuning.cloudAggression;
+    game._triggerOvertime();
+    expect(game._overtimeTriggered).toBe(true);
     expect(lastCloudTuning(game).cloudAggression).toBeCloseTo(0.48, 10);
+    // The bump lives in the round values only: the tuning (the final round's values) is untouched.
+    expect(game.runtimeTuning.cloudAggression).toBe(fileAggression);
 
-    // The next round starts calm again.
+    // The next round starts calm again, and a second overtime does not stack on the first.
     game._overtimeTriggered = false;
     game._startRoundDifficulty();
     expect(lastCloudTuning(game).cloudAggression).toBeCloseTo(0.4, 10);
+    game._triggerOvertime();
+    expect(lastCloudTuning(game).cloudAggression).toBeCloseTo(0.48, 10);
+    expect(game.runtimeTuning.cloudAggression).toBe(fileAggression);
   });
 
   it('applies the difficulty on every round reset', () => {
