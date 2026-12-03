@@ -28,6 +28,8 @@ export class HUD {
     this._hud = document.getElementById('hud');
     this._crosshair = document.getElementById('crosshair');
     this._crosshairFireTimeout = null;
+    this._crosshairOffsetX = 0;
+    this._crosshairOffsetY = 0;
     this._alertQueue = [];
     this._activeAlert = null;
     this._hasCloudSummary = false;
@@ -1144,6 +1146,17 @@ export class HUD {
   setCrosshairTargeting(active = false) {
     if (!this._crosshair?.classList) return;
     this._crosshair.classList.toggle('targeting', active === true);
+  }
+
+  /** Shift the crosshair from the screen centre by whole pixels (0, 0 puts it back). */
+  setCrosshairOffset(dx = 0, dy = 0) {
+    if (!this._crosshair?.style) return;
+    const x = Math.round(Number.isFinite(dx) ? dx : 0);
+    const y = Math.round(Number.isFinite(dy) ? dy : 0);
+    if (x === this._crosshairOffsetX && y === this._crosshairOffsetY) return;
+    this._crosshairOffsetX = x;
+    this._crosshairOffsetY = y;
+    this._crosshair.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
   }
 
   setCrosshairVisible(active = true) {

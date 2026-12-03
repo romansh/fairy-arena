@@ -1,3 +1,10 @@
+const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+function isFormControl(target) {
+  const tag = target?.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable === true;
+}
+
 export class Input {
   constructor(canvas) {
     this._canvas = canvas;
@@ -19,6 +26,7 @@ export class Input {
     this._interactionCallbacks = [];
     this._pointerLockCallbacks = [];
     this._keysPressed = new Set();
+    this._steerAxes = { x: 0, y: 0 };
 
     // Touch state
     this._isTouchDevice = false;
@@ -42,6 +50,7 @@ export class Input {
     this._onTouchEnd = this._onTouchEnd.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
     this._onKeyUp = this._onKeyUp.bind(this);
+    this._onBlur = this._onBlur.bind(this);
 
     canvas.addEventListener('mousedown', this._onDown);
     canvas.addEventListener('mouseup', this._onUp);
@@ -54,14 +63,24 @@ export class Input {
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
   }
 
   _onKeyDown(e) {
+    // Typing in a pause-menu field or dragging a slider with the arrows is not steering.
+    if (isFormControl(e.target)) return;
     this._keysPressed.add(e.code);
+    // Arrow keys would otherwise scroll the page the game is embedded in.
+    if (ARROW_KEYS.has(e.code)) e.preventDefault?.();
   }
 
   _onKeyUp(e) {
     this._keysPressed.delete(e.code);
+  }
+
+  _onBlur() {
+    // keyup never arrives for keys still held when the window loses focus.
+    this._keysPressed.clear();
   }
 
   _onDown(e) {
@@ -233,6 +252,23 @@ export class Input {
     return this._keysPressed.has(code);
   }
 
+  /**
+   * Keyboard steering as two axes in -1..1: x = right - left, y = up - down.
+   * Arrow keys and WASD both count; opposite keys cancel, so holding two
+   * neighbouring keys (e.g. Up + Right) steers diagonally.
+   * The returned object is reused between calls.
+   */
+  getSteerAxes() {
+    const keys = this._keysPressed;
+    const right = keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0;
+    const left = keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0;
+    const up = keys.has('ArrowUp') || keys.has('KeyW') ? 1 : 0;
+    const down = keys.has('ArrowDown') || keys.has('KeyS') ? 1 : 0;
+    this._steerAxes.x = right - left;
+    this._steerAxes.y = up - down;
+    return this._steerAxes;
+  }
+
   getHoldDuration() {
     return this._pressed ? performance.now() - this._pressTime : 0;
   }
@@ -313,5 +349,6 @@ export class Input {
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
+    window.removeEventListener('blur', this._onBlur);
   }
 }

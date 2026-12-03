@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
-import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME } from '../constants.js';
+import {
+  MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE,
+  LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME,
+  AUTO_FIRE_RANGE, AUTO_FIRE_FRAME_MARGIN, AUTO_FIRE_BURST_COOLDOWN, AUTO_FIRE_SCAN_INTERVAL,
+} from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds } from '../core/Physics.js';
 
 const _spawnPos = new THREE.Vector3();
@@ -37,8 +41,15 @@ const _beamQuat = new THREE.Quaternion();
 const _beamGeoCache = new Map();
 const _beamMatCache = new Map();
 const _rayCandidates = []; // reusable buffer for spatial-grid ray queries
+const _autoViewPos = new THREE.Vector3();
+const _autoOrigin = new THREE.Vector3();
+const _autoDir = new THREE.Vector3();
+const _autoCandidates = []; // reusable { entity, score } list for the auto-fire scan
+const _noTargets = [];
+const _trace = { hit: null, hitCloud: false, hitDistance: 0, staticHit: null };
 const BURST_SHOT_COUNT = 4;
 const BURST_INTERVAL_MS = 52;
+const AUTO_FIRE_MAX_SIGHT_CHECKS = 3; // line-of-sight traces per scan, best candidates first
 
 function _getBeamGeo(typeKey, r, len, segH, segV) {
   const roundedLen = Math.round(len * 10) / 10;
@@ -260,15 +271,102 @@ export class MomentumWeapon {
     this._hitscanHits = []; // hitscan beam visuals
     this._arena = null;
     this._burstStates = new WeakMap();
+    this._autoFire = { isEnemy: null, target: null, nextScanAt: 0 };
   }
 
   _getBurstState(fairy) {
     let state = this._burstStates.get(fairy);
     if (!state) {
-      state = { remaining: 0, nextShotAt: 0, burstId: 0 };
+      state = { remaining: 0, nextShotAt: 0, burstId: 0, aimTarget: null, clicked: false };
       this._burstStates.set(fairy, state);
     }
     return state;
+  }
+
+  /**
+   * Auto-fire applies to a non-bot fairy with `autoFire === true`: while an enemy
+   * is inside the camera frame, in range and not hidden behind something, bursts
+   * start by themselves and are aimed at that enemy.
+   * `isEnemy(entity, owner)` decides who counts as an enemy; without it, anyone on
+   * another team does.
+   */
+  setAutoFireFilter(isEnemy) {
+    this._autoFire.isEnemy = typeof isEnemy === 'function' ? isEnemy : null;
+  }
+
+  /** The enemy auto-fire is currently locked on, or null. */
+  getAutoFireTarget() {
+    return this._autoFire.target;
+  }
+
+  _isAutoFireEnemy(owner, entity) {
+    if (!entity || entity === owner || entity.isDead || entity.isInvulnerable) return false;
+    if (entity.type === 'rocket' || entity.gameState !== 'active') return false;
+    const isEnemy = this._autoFire.isEnemy;
+    if (isEnemy) return isEnemy(entity, owner) === true;
+    return owner.teamId == null || entity.teamId !== owner.teamId;
+  }
+
+  _canAutoFireReach(owner, entity) {
+    return this._isAutoFireEnemy(owner, entity) && owner.position.distanceTo(entity.position) < LASER_RANGE;
+  }
+
+  /**
+   * How far from the screen centre the entity is drawn (lower is better), or -1
+   * when it is outside the frame, behind the shooter or out of range.
+   */
+  _scoreAutoFireCandidate(owner, entity, camera, minDepth) {
+    const range = owner.position.distanceTo(entity.position);
+    if (range > AUTO_FIRE_RANGE) return -1;
+    _autoViewPos.copy(entity.position).applyMatrix4(camera.matrixWorldInverse);
+    if (-_autoViewPos.z <= minDepth) return -1;
+    _autoViewPos.applyMatrix4(camera.projectionMatrix);
+    if (Math.abs(_autoViewPos.x) > AUTO_FIRE_FRAME_MARGIN || Math.abs(_autoViewPos.y) > AUTO_FIRE_FRAME_MARGIN) return -1;
+    return _autoViewPos.x * _autoViewPos.x + _autoViewPos.y * _autoViewPos.y + (range / AUTO_FIRE_RANGE) * 0.1;
+  }
+
+  _updateAutoFireTarget(owner, fairies, cloud, camera, spatialGrid, now) {
+    const state = this._autoFire;
+    if (!camera?.matrixWorldInverse || !camera.projectionMatrix) {
+      state.target = null;
+      return null;
+    }
+    camera.updateMatrixWorld?.();
+    // Enemies between the camera and the shooter are on screen but behind its back.
+    _autoViewPos.copy(owner.position).applyMatrix4(camera.matrixWorldInverse);
+    const minDepth = Math.max(camera.near ?? 0, -_autoViewPos.z);
+
+    if (state.target && (!this._isAutoFireEnemy(owner, state.target) || this._scoreAutoFireCandidate(owner, state.target, camera, minDepth) < 0)) {
+      state.target = null;
+    }
+    if (now < state.nextScanAt) return state.target;
+    state.nextScanAt = now + AUTO_FIRE_SCAN_INTERVAL;
+
+    _autoCandidates.length = 0;
+    for (let i = 0; i < fairies.length; i++) {
+      const entity = fairies[i];
+      if (!this._isAutoFireEnemy(owner, entity)) continue;
+      const score = this._scoreAutoFireCandidate(owner, entity, camera, minDepth);
+      if (score >= 0) _autoCandidates.push({ entity, score });
+    }
+    _autoCandidates.sort((a, b) => a.score - b.score);
+
+    state.target = null;
+    const checks = Math.min(_autoCandidates.length, AUTO_FIRE_MAX_SIGHT_CHECKS);
+    const origin = checks > 0 ? getRocketSpawnPosition(owner, owner.getAimDirection(_noTargets), _autoOrigin) : null;
+    for (let i = 0; i < checks; i++) {
+      const candidate = _autoCandidates[i].entity;
+      _autoDir.subVectors(candidate.position, origin);
+      if (_autoDir.lengthSq() < 1e-6) continue;
+      _autoDir.normalize();
+      // Only lock on when the shot would really land: no tree, wall, cloud or ally in between.
+      if (this._traceShot(owner, origin, _autoDir, fairies, cloud, spatialGrid).hit === candidate) {
+        state.target = candidate;
+        break;
+      }
+    }
+    _autoCandidates.length = 0;
+    return state.target;
   }
 
   update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
@@ -279,16 +377,33 @@ export class MomentumWeapon {
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
     this._updateBeamLines(dt, scene);
 
+    let autoFireSeen = false;
     for (const fairy of fairies) {
       if (fairy.isDead) continue;
+
+      const autoFire = fairy.autoFire === true && fairy.type !== 'bot';
+      const autoTarget = autoFire
+        ? this._updateAutoFireTarget(fairy, fairies, cloud, camera, spatialGrid, now)
+        : null;
+      if (autoFire) autoFireSeen = true;
 
       const burstState = this._getBurstState(fairy);
       if (burstState.remaining > 0) {
         if (now >= burstState.nextShotAt) {
+          if (autoFire) {
+            // Keep the burst on the enemy it started on. A hit can throw that enemy out of
+            // reach; then move on to the current lock, or stop instead of firing at nothing.
+            if (!this._canAutoFireReach(fairy, burstState.aimTarget)) burstState.aimTarget = autoTarget;
+            if (!burstState.aimTarget && !burstState.clicked) {
+              burstState.remaining = 0;
+              continue;
+            }
+          }
           const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
             burstIndex: BURST_SHOT_COUNT - burstState.remaining,
             burstSize: BURST_SHOT_COUNT,
             burstId: burstState.burstId,
+            aimTarget: autoFire ? burstState.aimTarget : null,
           });
           if (shot) newShots.push(shot);
           burstState.remaining -= 1;
@@ -298,19 +413,25 @@ export class MomentumWeapon {
       }
 
       if (fairy.canFire()) {
-        if (fairy.type !== 'bot' && !fairy.intentToFire) continue;
+        if (fairy.type !== 'bot' && !fairy.intentToFire && !autoTarget) continue;
+        // One cadence for automatic and clicked bursts, so clicking never out-shoots auto-fire.
+        if (autoFire && now - (fairy.lastFireTime ?? 0) < AUTO_FIRE_BURST_COOLDOWN) continue;
         fairy.onFire();
         burstState.burstId += 1;
         burstState.remaining = BURST_SHOT_COUNT - 1;
         burstState.nextShotAt = now + BURST_INTERVAL_MS;
+        burstState.aimTarget = autoTarget;
+        burstState.clicked = fairy.intentToFire === true;
         const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
           burstIndex: 0,
           burstSize: BURST_SHOT_COUNT,
           burstId: burstState.burstId,
+          aimTarget: autoTarget,
         });
         if (shot) newShots.push(shot);
       }
     }
+    if (!autoFireSeen) this._autoFire.target = null;
 
     // update active rockets — mark expired ones but don't remove yet
     for (const r of this._rockets) {
@@ -324,18 +445,11 @@ export class MomentumWeapon {
     return newShots;
   }
 
-  _emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, { burstIndex = 0, burstSize = 1, burstId = 0 } = {}) {
-    _tmpTargets.length = 0;
-    for (let i = 0; i < fairies.length; i++) {
-      if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
-    }
-    const fallbackDir = fairy.getAimDirection(_tmpTargets);
-    const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
-    const power = 1.0;
-    const dir = fairy.type === 'player'
-      ? getPlayerShotDirection(origin, camera, fallbackDir, fairies, fairy, cloud, LASER_RANGE, _playerAimDir)
-      : fallbackDir;
-
+  /**
+   * What a shot from `origin` along `dir` runs into first: a fairy, the cloud or
+   * arena decor. The returned object is reused, so read it before the next trace.
+   */
+  _traceShot(fairy, origin, dir, fairies, cloud, spatialGrid) {
     let hit = null;
     let hitCloud = false;
     let hitDistance = LASER_RANGE;
@@ -378,6 +492,35 @@ export class MomentumWeapon {
       hit = null;
       hitCloud = false;
     }
+
+    _trace.hit = hit;
+    _trace.hitCloud = hitCloud;
+    _trace.hitDistance = hitDistance;
+    _trace.staticHit = staticHit;
+    return _trace;
+  }
+
+  _emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, { burstIndex = 0, burstSize = 1, burstId = 0, aimTarget = null } = {}) {
+    _tmpTargets.length = 0;
+    for (let i = 0; i < fairies.length; i++) {
+      if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
+    }
+    const fallbackDir = fairy.getAimDirection(_tmpTargets);
+    const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
+    const power = 1.0;
+    let dir = null;
+    if (aimTarget) {
+      // Auto-fire: straight at the locked enemy instead of along the camera centre.
+      _playerAimDir.subVectors(aimTarget.position, origin);
+      if (_playerAimDir.lengthSq() > 1e-6) dir = _playerAimDir.normalize();
+    }
+    if (!dir) {
+      dir = fairy.type === 'player'
+        ? getPlayerShotDirection(origin, camera, fallbackDir, fairies, fairy, cloud, LASER_RANGE, _playerAimDir)
+        : fallbackDir;
+    }
+
+    const { hit, hitCloud, hitDistance, staticHit } = this._traceShot(fairy, origin, dir, fairies, cloud, spatialGrid);
 
     if (hit || hitCloud) {
       _beamHitPoint.copy(origin).addScaledVector(dir, hitDistance);

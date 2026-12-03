@@ -27,7 +27,7 @@ import { PerfMonitor } from '../debug/PerfMonitor.js';
 import { RespawnController } from '../ui/RespawnController.js';
 import { EnvironmentBuilder } from '../arena/EnvironmentBuilder.js';
 import {
-  TEAM_COLORS, THRUST_FORCE,
+  TEAM_COLORS, THRUST_FORCE, GRAVITY,
   STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize, getFileRuntimeTuningDefaults } from './RuntimeTuning.js';
@@ -58,6 +58,14 @@ const _muzzleSide = new THREE.Vector3();
 const _muzzleAuxPosA = new THREE.Vector3();
 const _muzzleAuxPosB = new THREE.Vector3();
 const _tracerPos = new THREE.Vector3();
+const _crosshairTargetNdc = new THREE.Vector3();
+const _noSteer = { x: 0, y: 0 };
+
+// Keyboard steering (arrow keys / WASD), on top of the mouse.
+const KEY_STEER_YAW_RATE = 2.3; // rad/s while left or right is held
+const KEY_STEER_PITCH_RATE = 2.4; // rad/s the nose moves towards the pitch below
+const KEY_STEER_CLIMB_PITCH = 0.36; // nose-up angle while up is held
+const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle while down is held
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -156,6 +164,7 @@ export class Game {
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.weapon = new MomentumWeapon();
+    this.weapon.setAutoFireFilter((entity) => this._isEnemyForCrosshair(entity));
     this.cloud = new CloudMonster(this.renderer.scene);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
@@ -245,6 +254,7 @@ export class Game {
     this._lookSmoothingFactor = 0.22; // 0.18-0.28 for responsive yet smooth control
     this._targetFacingYaw = 0;
     this._targetLookPitch = 0;
+    this._keySteering = false; // true while the keyboard, not the mouse, was the last to steer
     this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
@@ -308,14 +318,6 @@ export class Game {
       this._handlePointerLockChange(isLocked);
     });
 
-    this._crosshairRaycaster = new THREE.Raycaster();
-    this._crosshairPointerNdc = new THREE.Vector2();
-    this._crosshairRayTargets = [];
-    this._crosshairRaycastMinIntervalMs = 34;
-    this._crosshairLastRaycastAt = 0;
-    this._crosshairTargetsRefreshAt = 0;
-    this._crosshairTargetsSourceCount = -1;
-
     this._update = this._update.bind(this);
 
     this._openPauseMenu = this._openPauseMenu.bind(this);
@@ -330,14 +332,11 @@ export class Game {
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
     this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
     this._requestPointerLockFromUserGesture = this._requestPointerLockFromUserGesture.bind(this);
-    this._onCrosshairPointerMove = this._onCrosshairPointerMove.bind(this);
 
     // Space / RMB -> pause menu
     window.addEventListener('keydown', this._handlePauseToggleKeyDown);
     window.addEventListener('mousedown', this._handlePauseToggleMouseDown, { capture: true });
     window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
-    window.addEventListener('pointermove', this._onCrosshairPointerMove, { passive: true });
-    window.addEventListener('mousemove', this._onCrosshairPointerMove, { passive: true });
 
     // Page Visibility API: reset frame timer when tab returns to foreground so
     // the first frame after hiding (e.g. screen recording, alt-tab) doesn't
@@ -961,6 +960,7 @@ export class Game {
 
     this.player.gameState = 'inactive';
     this.player.intentToFire = false;
+    this.player.autoFire = false;
     this.player.velocity.set(0, 0, 0);
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer.setCameraMode('spectator-free');
@@ -1837,17 +1837,14 @@ export class Game {
     if (this.player) {
       this.player.color = TEAM_COLORS[0];
       if (this.player.mesh) recolorFairyMesh(this.player.mesh, TEAM_COLORS[0]);
-      if (this.player.mesh?.userData) this.player.mesh.userData.isEnemyTarget = false;
     }
 
     for (const bot of this.bots) {
       if (TEAM_COLORS[bot.teamId] == null) continue;
       bot.color = TEAM_COLORS[bot.teamId];
       if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
-      if (bot.mesh?.userData) bot.mesh.userData.isEnemyTarget = this._isEnemyForCrosshair(bot);
     }
 
-    this._refreshCrosshairRayTargets();
     this._updateTeamObjectivesUI();
   }
 
@@ -1857,85 +1854,24 @@ export class Game {
     return !this._isPlayerTeam(entity);
   }
 
-  _refreshCrosshairRayTargets(force = false) {
-    const now = performance.now();
-    const fairyCount = this.allFairies?.length ?? 0;
-    if (!force && fairyCount === this._crosshairTargetsSourceCount && now < this._crosshairTargetsRefreshAt) {
+  /**
+   * The crosshair shows who auto-fire is shooting at: it sits on the locked
+   * enemy and turns orange, and rests white in the centre when nobody is in frame.
+   */
+  _updateAutoFireCrosshair(active) {
+    const camera = this.renderer?.camera;
+    const target = active ? this.weapon.getAutoFireTarget?.() : null;
+    if (!target || !camera) {
+      this.hud?.setCrosshairTargeting?.(false);
+      this.hud?.setCrosshairOffset?.(0, 0);
       return;
     }
-    if (!Array.isArray(this._crosshairRayTargets)) this._crosshairRayTargets = [];
-    this._crosshairRayTargets.length = 0;
-    for (const fairy of this.allFairies ?? []) {
-      if (!this._isEnemyForCrosshair(fairy)) continue;
-      if (fairy.mesh) this._crosshairRayTargets.push(fairy.mesh);
-    }
-    this._crosshairTargetsSourceCount = fairyCount;
-    this._crosshairTargetsRefreshAt = now + 140;
-  }
-
-  _onCrosshairPointerMove(event) {
-    if (!this._running || !this.hud || !this.renderer?.camera) return;
-    const now = performance.now();
-    if (now - this._crosshairLastRaycastAt < this._crosshairRaycastMinIntervalMs) return;
-    this._crosshairLastRaycastAt = now;
-    this._crosshairRaycaster ??= new THREE.Raycaster();
-    this._crosshairPointerNdc ??= new THREE.Vector2();
-    this._crosshairRayTargets ??= [];
-    if (this.pauseMenu?.isPaused || this._freeSpectatorState?.active) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    this._refreshCrosshairRayTargets();
-    if (this._crosshairRayTargets.length === 0) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    const rect = this.canvas?.getBoundingClientRect?.();
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    if (this.input?.isPointerLocked) {
-      this._crosshairPointerNdc.set(0, 0);
-    } else {
-      const x = event?.clientX;
-      const y = event?.clientY;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
-        this.hud.setCrosshairTargeting(false);
-        return;
-      }
-      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
-        this.hud.setCrosshairTargeting(false);
-        return;
-      }
-      this._crosshairPointerNdc.set(
-        ((x - rect.left) / rect.width) * 2 - 1,
-        -(((y - rect.top) / rect.height) * 2 - 1),
-      );
-    }
-
-    this._crosshairRaycaster.setFromCamera(this._crosshairPointerNdc, this.renderer.camera);
-    const hits = this._crosshairRaycaster.intersectObjects(this._crosshairRayTargets, true);
-    let targeting = false;
-    for (const hit of hits) {
-      let node = hit.object;
-      while (node) {
-        if (node.userData?.isEnemyTarget === true) {
-          targeting = true;
-          break;
-        }
-        if (node.userData?.entity && this._isEnemyForCrosshair(node.userData.entity)) {
-          targeting = true;
-          break;
-        }
-        node = node.parent;
-      }
-      if (targeting) break;
-    }
-    this.hud.setCrosshairTargeting(targeting);
+    _crosshairTargetNdc.copy(target.position).project(camera);
+    this.hud?.setCrosshairTargeting?.(true);
+    this.hud?.setCrosshairOffset?.(
+      _crosshairTargetNdc.x * 0.5 * window.innerWidth,
+      -_crosshairTargetNdc.y * 0.5 * window.innerHeight,
+    );
   }
 
   _showCloudCaptureAlert(bot) {
@@ -2436,14 +2372,19 @@ export class Game {
     // momentum weapons
     t0 = performance.now();
     if (roundInteractive) {
+      // Shooting needs no click: the weapon fires by itself at an enemy inside the frame.
+      // A click still fires a burst along the crosshair when nobody is in view.
+      this.player.autoFire = true;
       this.player.intentToFire = this.input.wasClicked || this.startFlow.consumeQueuedShot();
     } else if (this.player) {
+      this.player.autoFire = false;
       this.player.intentToFire = false;
     }
     const shotCamera = this.renderer.camera;
     const newShots = battleActive
       ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera, this._spatialGrid)
       : [];
+    this._updateAutoFireCrosshair(roundInteractive && battleActive);
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
       if (shot.hitObstacle && !shot.hitEntity && !shot.hitCloud) {
@@ -2669,6 +2610,12 @@ export class Game {
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
+    const steer = this.input.getSteerAxes?.() ?? _noSteer;
+
+    // Whoever steered last owns the pitch: the mouse keeps the angle it was left at,
+    // the keyboard only tilts while up/down is held and flies level otherwise.
+    if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
+    else if (steer.x !== 0 || steer.y !== 0) this._keySteering = true;
 
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
       const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
@@ -2676,6 +2623,14 @@ export class Game {
       // Update target angles from raw mouse delta
       this._targetFacingYaw -= lookDelta.x * touchSensitivity;
       this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
+
+      // Keyboard: left/right turn at a steady rate, so up + right flies up and to the right.
+      this._targetFacingYaw -= steer.x * KEY_STEER_YAW_RATE * dt;
+      if (this._keySteering) {
+        const pitchGoal = steer.y > 0 ? KEY_STEER_CLIMB_PITCH : steer.y < 0 ? KEY_STEER_DIVE_PITCH : 0;
+        const pitchStep = KEY_STEER_PITCH_RATE * dt;
+        this._targetLookPitch += clamp(pitchGoal - this._targetLookPitch, -pitchStep, pitchStep);
+      }
       
       // Apply smoothing to reduce inertia and jerky movement
       // Use lerp-based easing for frame-time-independent smoothing
@@ -2684,21 +2639,30 @@ export class Game {
       this.player.lookPitch += (this._targetLookPitch - this.player.lookPitch) * smoothingAlpha;
     }
 
+    // With the keys released a keyboard pilot holds altitude: digital keys cannot
+    // make the constant small corrections a mouse does to keep from climbing or sinking.
+    const keyLevelFlight = this._keySteering && steer.y === 0 && !this.startFlow?.isHandoff?.();
+
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
+    if (keyLevelFlight) {
+      _playerMoveDir.y = 0;
+    }
     if (this.startFlow?.isHandoff?.()) {
       _playerMoveDir.y = Math.max(_playerMoveDir.y, 0.12);
     }
     _playerMoveDir.normalize();
 
     const playerSpeedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
+    const playerThrust = THRUST_FORCE * 1.9 * playerSpeedMul;
 
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
-      thrust: THRUST_FORCE * 1.9 * playerSpeedMul,
+      thrust: playerThrust,
       cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul,
       response: 4.15,
-      climbAssist: 0.42,
+      // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
+      climbAssist: keyLevelFlight ? -GRAVITY / playerThrust : 0.42,
       diveAssist: 0.7,
     });
 
@@ -2729,6 +2693,9 @@ export class Game {
     this.player.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
     this.player.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
     this.player.lookPitch = -0.12;
+    // Steering continues from the spawn heading; without this the fairy swings back
+    // to wherever the previous life was pointing, often straight into the wall.
+    this._targetFacingYaw = this.player.facingYaw;
     this.renderer.setCameraMode('follow');
     this.renderer.startFlyIn(1.4);
     this._setPointerUnlockGrace(1600);
@@ -3152,6 +3119,7 @@ export class Game {
     if (entity === this.player) {
       entity.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
       entity.lookPitch = -0.12;
+      this._targetFacingYaw = entity.facingYaw; // see _spawnPlayer
     }
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     if (spawnFx) this.particles.emit('spawnShimmer', entity.position, { count: 10 });

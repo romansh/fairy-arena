@@ -35,8 +35,11 @@ export const LASER_PROJECTILE_LIFE = 0.42;
 export const SWARM_WIN_SCORE = 10;
 export const SWARM_TETHER_RADIUS = 3.5;
 export const DROPOFF_RADIUS = 5.0; // Base/flower dropoff area
-export const AUTO_FIRE_RANGE = 20.0;
-export const AUTO_FIRE_ANGLE = 0.5; // roughly 30 degrees
+// Player auto-fire: a burst starts by itself while an enemy is inside the camera frame.
+export const AUTO_FIRE_RANGE = 46; // just inside LASER_RANGE so the aimed shot always reaches
+export const AUTO_FIRE_FRAME_MARGIN = 0.92; // share of the half-screen that counts as "in frame"
+export const AUTO_FIRE_BURST_COOLDOWN = 420; // ms between burst starts while auto-fire is on
+export const AUTO_FIRE_SCAN_INTERVAL = 80; // ms between target searches
 
 // === MOMENTUM WEAPON === // Momentum is now mostly for boost and defense
 export const MOMENTUM_FIRE_THRESHOLD = 5; // Reduced since it's just cooldown now
