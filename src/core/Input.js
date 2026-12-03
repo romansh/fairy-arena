@@ -27,6 +27,9 @@ export class Input {
     this._pointerLockCallbacks = [];
     this._keysPressed = new Set();
     this._steerAxes = { x: 0, y: 0 };
+    // Brake: held right mouse button, or Space unless Space was just used for something else.
+    this._rightHeld = false;
+    this._brakeKeySwallowed = false;
 
     // Touch state
     this._isTouchDevice = false;
@@ -42,6 +45,7 @@ export class Input {
 
     this._onDown = this._onDown.bind(this);
     this._onUp = this._onUp.bind(this);
+    this._onWindowUp = this._onWindowUp.bind(this);
     this._onMove = this._onMove.bind(this);
     this._onPointerLockChange = this._onPointerLockChange.bind(this);
     this._onContext = (e) => e.preventDefault();
@@ -64,6 +68,8 @@ export class Input {
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
     window.addEventListener('blur', this._onBlur);
+    // The right button can be released outside the canvas (a HUD button, another window).
+    window.addEventListener('mouseup', this._onWindowUp);
   }
 
   _onKeyDown(e) {
@@ -76,17 +82,21 @@ export class Input {
 
   _onKeyUp(e) {
     this._keysPressed.delete(e.code);
+    if (e.code === 'Space') this._brakeKeySwallowed = false;
   }
 
   _onBlur() {
-    // keyup never arrives for keys still held when the window loses focus.
+    // keyup / mouseup never arrive for keys and buttons still held when the window loses focus.
     this._keysPressed.clear();
+    this._brakeKeySwallowed = false;
+    this._rightHeld = false;
   }
 
   _onDown(e) {
     e.preventDefault();
     if (e.button === 2) {
       this._rightClicked = true;
+      this._rightHeld = true;
       this._triggerFirstInteraction();
       return;
     }
@@ -123,11 +133,20 @@ export class Input {
     }
   }
 
-  _onUp() {
+  _onUp(e) {
+    if (e?.button === 2) {
+      // Letting go of the brake must not also release the held fire button.
+      this._rightHeld = false;
+      return;
+    }
     if (this._pressed) {
       this._pressed = false;
       this._released = true;
     }
+  }
+
+  _onWindowUp(e) {
+    if (e?.button === 2) this._rightHeld = false;
   }
 
   // --- Touch controls (item 15) ---
@@ -228,6 +247,9 @@ export class Input {
 
   _onPointerLockChange() {
     this._pointerLocked = document.pointerLockElement === this._canvas;
+    // Gaining or losing the lock can swallow the mouseup / keyup of a held brake.
+    this._rightHeld = false;
+    this._keysPressed.delete('Space');
     if (this._pointerLocked) {
       this.resetPointerState({ recenter: true, clearClicks: true });
     }
@@ -267,6 +289,34 @@ export class Input {
     this._steerAxes.x = right - left;
     this._steerAxes.y = up - down;
     return this._steerAxes;
+  }
+
+  /**
+   * True while the brake is held: Space or the right mouse button.
+   * A Space press that was already used for something else (starting the round,
+   * dismissing an overlay) does not count until it is released and pressed again.
+   */
+  isBrakeHeld() {
+    return this._rightHeld || (this._keysPressed.has('Space') && !this._brakeKeySwallowed);
+  }
+
+  /** Marks a Space press that is currently held as "used up": it will not brake. */
+  swallowBrakeKey() {
+    if (this._keysPressed.has('Space')) this._brakeKeySwallowed = true;
+  }
+
+  /**
+   * Keyboard stand-in for a left click on the attract screen. Raises the same
+   * edge-triggered click and the same first-interaction callbacks (audio unlock)
+   * as a mouse press. Unlike a click it does not ask for pointer lock, so
+   * keyboard-only play stays possible. Space also starts the round, so that
+   * press must not double as the brake.
+   */
+  registerKeyboardClick(code) {
+    this._clicked = true;
+    this._pressTime = performance.now();
+    if (code === 'Space') this.swallowBrakeKey();
+    this._triggerFirstInteraction();
   }
 
   getHoldDuration() {
@@ -350,5 +400,6 @@ export class Input {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     window.removeEventListener('blur', this._onBlur);
+    window.removeEventListener('mouseup', this._onWindowUp);
   }
 }

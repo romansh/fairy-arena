@@ -119,11 +119,12 @@ describe('Game pause on pointer unlock', () => {
     expect(game._requestPauseResume).not.toHaveBeenCalled();
   });
 
-  it('shows relock hint when pointer lock is lost during active play', () => {
+  it('shows relock hint instead of pausing when the pointer lock was never held this round', () => {
     const game = Object.create(Game.prototype);
     game.input = { anyClickEver: true, isTouchDevice: false };
     game.pauseMenu = { isPaused: false, pause: vi.fn() };
     game.tuningPanel = { _isOpen: false };
+    game._pointerLockHeldThisRound = false;
     game.scoring = { clearRecords: vi.fn(), score: 0, getBestScore: () => 0 };
     game.hud = { updateObjectiveScore: vi.fn(), showKillFeed: vi.fn(), showPointerLockHint: vi.fn() };
     game._running = true;
@@ -158,6 +159,7 @@ describe('Game pause on pointer unlock', () => {
     game.hud = { showPointerLockHint: vi.fn(), hidePointerLockHint: vi.fn() };
     game._running = true;
     game._roundResetPending = false;
+    game._pointerLockHeldThisRound = true;
     game._pointerUnlockGraceUntil = performance.now() + 1000;
 
     game._handlePointerLockChange(false);
@@ -336,57 +338,112 @@ describe('Game pause on pointer unlock', () => {
     expect(game._setPointerUnlockGrace).toHaveBeenCalledWith(1200);
   });
 
-  it('resumes on Tab when pause menu is open', () => {
+  it('resumes on P and on Escape when pause menu is open', () => {
+    for (const code of ['KeyP', 'Escape']) {
+      const game = Object.create(Game.prototype);
+      game.pauseMenu = { isPaused: true };
+      game._requestPauseResume = vi.fn();
+
+      const downEvent = { key: code, code, repeat: false, preventDefault: vi.fn() };
+      Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+      // Esc is not a user activation, so it must not be used to request the pointer lock.
+      if (code === 'Escape') expect(game._requestPauseResume).toHaveBeenCalledWith({ userGesture: false });
+      else expect(game._requestPauseResume).toHaveBeenCalledWith();
+    }
+  });
+
+  it('ignores an Escape that arrives right after the menu opened (the unlock that opened it)', () => {
     const game = Object.create(Game.prototype);
     game.pauseMenu = { isPaused: true };
     game._requestPauseResume = vi.fn();
+    game._lastPauseToggleAt = performance.now();
 
-    const downEvent = { key: 'Tab', code: 'Tab', repeat: false, preventDefault: vi.fn() };
-
+    const downEvent = { key: 'Escape', code: 'Escape', repeat: false, preventDefault: vi.fn() };
     Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
 
-    expect(game._requestPauseResume).toHaveBeenCalledWith();
-  });
-
-  it('toggles pause with right mouse button', () => {
-    const game = Object.create(Game.prototype);
-    game._photoPauseActive = false;
-    game.pauseMenu = { isPaused: false };
-    game._openPauseMenu = vi.fn();
-
-    const event = { button: 2, preventDefault: vi.fn() };
-    Game.prototype._handlePauseToggleMouseDown.call(game, event);
-
-    expect(event.preventDefault).toHaveBeenCalledTimes(1);
-    expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
-  });
-
-  it('opens pause menu on Space', () => {
-    const game = Object.create(Game.prototype);
-    game.pauseMenu = { isPaused: false };
-    game._requestPauseResume = vi.fn();
-    game._openPauseMenu = vi.fn();
-
-    const downEvent = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
-
-    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
-
-    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
-    expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
     expect(game._requestPauseResume).not.toHaveBeenCalled();
   });
 
-  it('resumes on Space when pause menu is open', () => {
+  it('opens the pause menu on P and on Escape', () => {
+    for (const code of ['KeyP', 'Escape']) {
+      const game = Object.create(Game.prototype);
+      game.pauseMenu = { isPaused: false };
+      game._requestPauseResume = vi.fn();
+      game._openPauseMenu = vi.fn();
+
+      const downEvent = { key: code, code, repeat: false, preventDefault: vi.fn() };
+      Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+      expect(game._openPauseMenu).toHaveBeenCalledWith({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+      expect(game._requestPauseResume).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not treat P typed into a text field, or Ctrl+P, as a pause key', () => {
     const game = Object.create(Game.prototype);
-    game.pauseMenu = { isPaused: true };
-    game._requestPauseResume = vi.fn();
+    game.pauseMenu = { isPaused: false };
+    game._openPauseMenu = vi.fn();
 
-    const downEvent = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(game, {
+      key: 'p', code: 'KeyP', repeat: false, target: { tagName: 'INPUT', type: 'number' }, preventDefault: vi.fn(),
+    });
+    Game.prototype._handlePauseToggleKeyDown.call(game, {
+      key: 'p', code: 'KeyP', repeat: false, ctrlKey: true, preventDefault: vi.fn(),
+    });
 
-    Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+    expect(game._openPauseMenu).not.toHaveBeenCalled();
+  });
 
-    expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
-    expect(game._requestPauseResume).toHaveBeenCalledWith();
+  it('no longer opens the pause menu on Tab or Space, but keeps them from scrolling or moving focus', () => {
+    for (const code of ['Tab', 'Space']) {
+      const game = Object.create(Game.prototype);
+      game.pauseMenu = { isPaused: false };
+      game._requestPauseResume = vi.fn();
+      game._openPauseMenu = vi.fn();
+
+      const downEvent = { key: code, code, repeat: false, preventDefault: vi.fn() };
+      Game.prototype._handlePauseToggleKeyDown.call(game, downEvent);
+
+      expect(downEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(game._openPauseMenu).not.toHaveBeenCalled();
+      expect(game._requestPauseResume).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps Tab and Space away from the page on auto-repeat too, so a held brake never scrolls', () => {
+    const game = Object.create(Game.prototype);
+    game.pauseMenu = { isPaused: false };
+    game._openPauseMenu = vi.fn();
+
+    const repeatEvent = { key: ' ', code: 'Space', repeat: true, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(game, repeatEvent);
+
+    expect(repeatEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(game._openPauseMenu).not.toHaveBeenCalled();
+  });
+
+  it('leaves Tab and Space to the open menu (focus navigation, buttons) and to text fields', () => {
+    const paused = Object.create(Game.prototype);
+    paused.pauseMenu = { isPaused: true };
+    paused._requestPauseResume = vi.fn();
+    const tab = { key: 'Tab', code: 'Tab', repeat: false, preventDefault: vi.fn() };
+    const space = { key: ' ', code: 'Space', repeat: false, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(paused, tab);
+    Game.prototype._handlePauseToggleKeyDown.call(paused, space);
+    expect(tab.preventDefault).not.toHaveBeenCalled();
+    expect(space.preventDefault).not.toHaveBeenCalled();
+    expect(paused._requestPauseResume).not.toHaveBeenCalled();
+
+    const typing = Object.create(Game.prototype);
+    typing.pauseMenu = { isPaused: false };
+    const typedSpace = { key: ' ', code: 'Space', repeat: false, target: { tagName: 'TEXTAREA' }, preventDefault: vi.fn() };
+    Game.prototype._handlePauseToggleKeyDown.call(typing, typedSpace);
+    expect(typedSpace.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('has no right-mouse pause handler any more', () => {
+    expect(Game.prototype._handlePauseToggleMouseDown).toBeUndefined();
   });
 
   it('shows a generic click hint and skips auto-relock on fallback resume', () => {

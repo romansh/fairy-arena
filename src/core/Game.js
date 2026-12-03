@@ -328,34 +328,54 @@ export class Game {
     this._requestPauseResume = this._requestPauseResume.bind(this);
     this._finalizePauseResume = this._finalizePauseResume.bind(this);
     this._handlePauseToggleKeyDown = this._handlePauseToggleKeyDown.bind(this);
-    this._handlePauseToggleMouseDown = this._handlePauseToggleMouseDown.bind(this);
     this._handlePauseContextMenu = this._handlePauseContextMenu.bind(this);
+    this._handleWindowBlur = this._handleWindowBlur.bind(this);
+    this._handlePauseButtonClick = this._handlePauseButtonClick.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
     this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
     this._requestPointerLockFromUserGesture = this._requestPointerLockFromUserGesture.bind(this);
 
-    // Space / RMB -> pause menu
+    // P / Esc -> pause menu. Space (brake) and Tab are claimed by the game while it runs.
+    this._pointerLockHeldThisRound = false; // pointer lock was held since the round started
+    this._pointerLockLostPending = false; // lock lost while a pause was not allowed yet
+    this._keyboardRound = false; // round started from the keyboard and no lock gained since
+    this._awaitingRelockClick = false; // menu closed with Esc: frozen until a click re-locks the mouse
+    this._brakeFactor = 1; // 1 = full speed, eased towards the brake factor while braking
     window.addEventListener('keydown', this._handlePauseToggleKeyDown);
-    window.addEventListener('mousedown', this._handlePauseToggleMouseDown, { capture: true });
     window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
+
+    // Losing the window (alt-tab, an ad, a click outside the embed) pauses an active round.
+    window.addEventListener('blur', this._handleWindowBlur);
+
+    // On-screen pause button (mouse and touch). Its visibility follows the game state.
+    this._pauseButton = document.getElementById('pause-button');
+    this._pauseButtonShown = false;
+    this._pauseButton?.addEventListener('click', this._handlePauseButtonClick);
+    this._pauseButtonTimer = setInterval(() => this._syncPauseButton(), 150);
 
     // Page Visibility API: reset frame timer when tab returns to foreground so
     // the first frame after hiding (e.g. screen recording, alt-tab) doesn't
     // produce a huge dt spike that causes a visible stutter / audio hitch.
-    this._onVisibilityChange = () => {
-      if (!document.hidden) {
-        this._lastTime = performance.now();
-        this.renderer?.refreshAfterVisibilityReturn?.();
-      }
-    };
+    // A tab that goes to the background pauses an active round.
+    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
-  _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main' } = {}) {
+  _handleVisibilityChange() {
+    if (document.hidden) {
+      this._autoPause();
+      return;
+    }
+    this._lastTime = performance.now();
+    this.renderer?.refreshAfterVisibilityReturn?.();
+  }
+
+  _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main', auto = false } = {}) {
     if (this._photoPauseActive) return;
     // prevent rapid open/close loops by debouncing pause toggles
+    // (an automatic pause must never be swallowed by the debounce: the player lost control)
     const _now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (this._lastPauseToggleAt && (_now - this._lastPauseToggleAt) < 600) return;
+    if (!auto && this._lastPauseToggleAt && (_now - this._lastPauseToggleAt) < 600) return;
     this.hud?.show?.();
     this._updateTeamObjectivesUI();
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
@@ -421,9 +441,33 @@ export class Game {
     this.pauseMenu.pause(onResume, onRestart, onExit, pauseOptions);
     this.hud?.setPauseMode?.(true);
     this._lastPauseToggleAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    this._syncPauseButton();
+  }
+
+  _isTextEntryTarget(target) {
+    const tag = target?.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable === true) return true;
+    if (tag !== 'INPUT') return false;
+    const type = String(target?.type ?? 'text').toLowerCase();
+    return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image'].includes(type);
   }
 
   _handlePauseToggleKeyDown(e) {
+    let defaultPrevented = false;
+    const preventOnce = () => {
+      if (defaultPrevented) return;
+      defaultPrevented = true;
+      e.preventDefault();
+    };
+
+    // While the game is running Tab and Space are game keys (Space brakes): they must neither
+    // scroll the page nor move focus. Auto-repeat is included. Open menus keep both keys
+    // (focus navigation, buttons), and text fields keep them for typing.
+    const isTabOrSpace = e.code === 'Tab' || e.code === 'Space';
+    if (isTabOrSpace && !this.pauseMenu?.isPaused && !this._photoPauseActive && !this._isTextEntryTarget(e.target)) {
+      preventOnce();
+    }
+
     if (e.repeat) return;
     if (e.code === 'F4' || e.key === 'F4') {
       // Photo / debug pause (F4) should be available only in dev mode.
@@ -443,35 +487,122 @@ export class Game {
     if (this._roundResetClickOnly) {
       const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
       if (isContinueKey) {
-        e.preventDefault();
-        this._completeRoundResetClickToContinue();
+        preventOnce();
+        // The Space that dismisses the overlay must not also brake the next round.
+        this.input?.swallowBrakeKey?.();
+        const continued = this._completeRoundResetClickToContinue();
+        // The overlay may have given the cursor back for a click; a key press can take it again.
+        if (continued && this._pointerLockHeldThisRound === true) this._requestPointerLockSafely({ force: true });
       }
       return;
     }
 
-    const isPauseKey = e.code === 'Tab' || e.code === 'Space';
-    if (!isPauseKey) return;
+    if (this._tryStartRoundFromKey(e)) {
+      preventOnce();
+      return;
+    }
 
-    e.preventDefault();
+    const isPauseKey = e.code === 'KeyP' || e.code === 'Escape';
+    if (!isPauseKey) return;
+    if (e.code === 'KeyP') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts such as Ctrl+P
+      if (this._isTextEntryTarget(e.target)) return;
+    }
+
     if (this.pauseMenu?.isPaused) {
-      this._requestPauseResume();
+      // Some browsers deliver the Esc that dropped the pointer lock as well: it must not
+      // close the menu that this very unlock just opened.
+      if (e.code === 'Escape') {
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        if (now - (this._lastPauseToggleAt ?? 0) < 350) return;
+      }
+      if (e.code === 'Escape') this._requestPauseResume({ userGesture: false });
+      else this._requestPauseResume();
       return;
     }
 
     this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
   }
 
-  _handlePauseToggleMouseDown(e) {
-    if (!e || e.button !== 2) return;
-    if (this._photoPauseActive) return;
+  /**
+   * Enter / NumpadEnter / Space on the attract screen start the round like a click:
+   * the Input registers the same click (and the same first-interaction audio unlock),
+   * and the normal start flow reacts to it. Returns true when the key was consumed.
+   */
+  _tryStartRoundFromKey(e) {
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.code !== 'Space') return false;
+    if (!this._running || this.pauseMenu?.isPaused || this._photoPauseActive) return false;
+    if (this._freeSpectatorState?.active) return false;
+    if (this.startFlow?.shouldSpectate?.() !== true) return false;
+    if (this._isTextEntryTarget(e.target)) return false;
+    if (typeof this.input?.registerKeyboardClick !== 'function') return false;
 
-    e.preventDefault();
-    if (this.pauseMenu?.isPaused) {
-      this._requestPauseResume({ allowPointerLockFallback: true });
-      return;
-    }
+    this.input.registerKeyboardClick(e.code);
+    // A keyboard start does not ask for the pointer lock: this round counts as lock-free
+    // until the player clicks and gets one.
+    this._pointerLockHeldThisRound = this.input.isPointerLocked === true;
+    this._keyboardRound = !this._pointerLockHeldThisRound;
+    this._pointerLockLostPending = false;
+    return true;
+  }
 
+  _handlePauseButtonClick(e) {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    // A pressed button keeps focus, and Space on a focused button would click it again.
+    this._pauseButton?.blur?.();
+    if (!this._isAutoPauseEligible()) return;
     this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+  }
+
+  _handleWindowBlur() {
+    this._autoPause();
+  }
+
+  /** True while a round is being played and losing control of the fairy would cost the player. */
+  _isAutoPauseEligible() {
+    if (!this._running) return false;
+    if (this._isGamePaused()) return false;
+    if (this.startFlow?.isGameplayActive?.() !== true) return false; // attract screen
+    if (this._freeSpectatorState?.active) return false;
+    if (this._roundResetPending || this._roundResetClickOnly) return false; // round overlays
+    if (this._finalVictoryCelebration?.active) return false;
+    if (this._roundOverlay && parseFloat(this._roundOverlay.style?.opacity ?? '0') > 0.3) return false;
+    if (this.respawnFlow?.isBlockingGameplay?.()) return false; // death beat / rejoin prompt
+    if (this.tuningPanel?._isOpen || this.arenaEditor?.isOpen) return false;
+    return true;
+  }
+
+  /** Opens the pause menu because the player lost control (window, tab or pointer lock). */
+  _autoPause() {
+    if (!this._isAutoPauseEligible()) return false;
+    this._pointerLockLostPending = false;
+    this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main', auto: true });
+    return this.pauseMenu?.isPaused === true;
+  }
+
+  /** Shows the on-screen pause button only while a pause is possible (not in attract / overlays). */
+  _syncPauseButton() {
+    const button = this._pauseButton;
+    if (!button) return;
+    const shown = this._isAutoPauseEligible();
+    if (shown === this._pauseButtonShown) return;
+    this._pauseButtonShown = shown;
+    button.classList?.toggle?.('visible', shown);
+  }
+
+  /**
+   * Brake (Space / right mouse): flight speed eases to 45% while it is held and back to
+   * full speed once released, linearly over 0.15 s. Returns the factor for this frame.
+   */
+  _updateBrakeFactor(dt) {
+    const BRAKE_SPEED_FACTOR = 0.45;
+    const BRAKE_EASE_SECONDS = 0.15;
+    const target = this.input?.isBrakeHeld?.() === true ? BRAKE_SPEED_FACTOR : 1;
+    const current = Number.isFinite(this._brakeFactor) ? this._brakeFactor : 1;
+    const maxStep = ((1 - BRAKE_SPEED_FACTOR) / BRAKE_EASE_SECONDS) * Math.max(0, dt);
+    this._brakeFactor = current + clamp(target - current, -maxStep, maxStep);
+    return this._brakeFactor;
   }
 
   _handlePauseContextMenu(e) {
@@ -480,7 +611,7 @@ export class Game {
     e.stopPropagation?.();
   }
 
-  _requestPauseResume({ allowPointerLockFallback = false } = {}) {
+  _requestPauseResume({ allowPointerLockFallback = false, userGesture = true } = {}) {
     if (!this.pauseMenu?.isPaused) return;
 
     if (this.input?.isTouchDevice || this.input?.isPointerLocked) {
@@ -496,6 +627,29 @@ export class Game {
       return;
     }
 
+    // Keyboard-only play never had the pointer lock, so resuming must not depend on getting
+    // one (some embeds and browsers refuse it, which would leave the menu stuck open).
+    if (this._pointerLockHeldThisRound !== true) {
+      this._setPointerLockHintMessage();
+      this._finalizePauseResume();
+      return;
+    }
+
+    if (userGesture === false) {
+      // Esc is not a user activation, so the browser refuses a pointer lock request made from
+      // it. Close the menu but keep a running round frozen until a click takes the lock back;
+      // flying on without it would just crash the fairy. (On the attract screen there is
+      // nothing to control yet.)
+      this._setPointerLockHintMessage();
+      this._finalizePauseResume();
+      if (this.startFlow?.isGameplayActive?.() === true) {
+        this._awaitingRelockClick = true;
+        this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+        this._syncPauseButton();
+      }
+      return;
+    }
+
     this._setPointerLockHintMessage();
     this._pauseResumePending = true;
     this._setPointerUnlockGrace(1200);
@@ -507,7 +661,8 @@ export class Game {
   }
 
   _isGamePaused() {
-    return this.pauseMenu?.isPaused || this._photoPauseActive;
+    // _awaitingRelockClick: the menu is closed but the game waits for the click that re-locks the mouse.
+    return this.pauseMenu?.isPaused || this._photoPauseActive || this._awaitingRelockClick === true;
   }
 
   _togglePhotoPause() {
@@ -524,6 +679,7 @@ export class Game {
   _finalizePauseResume() {
     this._lastPauseToggleAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this._pauseResumePending = false;
+    this._awaitingRelockClick = false;
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this.pauseMenu?.close?.({ invokeResume: false });
     this.hud?.setPauseMode?.(false);
@@ -534,6 +690,7 @@ export class Game {
       this._restorePlayerFromFreeSpectator();
     }
     this._setPointerUnlockGrace(1200);
+    this._syncPauseButton();
   }
 
   _buildPauseSettingsState() {
@@ -628,6 +785,10 @@ export class Game {
 
   _handlePointerLockChange(isLocked) {
     if (isLocked) {
+      this._pointerLockHeldThisRound = true;
+      this._pointerLockLostPending = false;
+      this._keyboardRound = false;
+      this._awaitingRelockClick = false; // the click that took the lock back resumes the game
       this._setPointerLockHintMessage();
       if (this._pauseResumePending && this.pauseMenu?.isPaused) {
         this._finalizePauseResume();
@@ -651,9 +812,15 @@ export class Game {
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
     if (!this._running || this.respawnFlow?.isDeathBeatActive?.()) return;
-    if (performance.now() < this._pointerUnlockGraceUntil || performance.now() < this._intentionalPointerUnlockUntil) {
-      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
-      return;
+
+    // The pointer lock was lost. If the player had it and the game did not release it on
+    // purpose (overlay click, pause menu), the fairy is flying uncontrolled: pause. Inside the
+    // grace window (spawn, resume) or while a round overlay is up the pause is only deferred.
+    const now = performance.now();
+    if (this._pointerLockHeldThisRound === true && now >= (this._intentionalPointerUnlockUntil ?? 0)) {
+      const inGraceWindow = now < (this._pointerUnlockGraceUntil ?? 0);
+      if (!inGraceWindow && this._autoPause()) return;
+      this._pointerLockLostPending = true;
     }
     this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
   }
@@ -756,12 +923,23 @@ export class Game {
 
   _setPointerUnlockGrace(durationMs = 1400) {
     this._pointerUnlockGraceUntil = performance.now() + durationMs;
-    if (!this.input?.isPointerLocked && this.input?.anyClickEver && !this.input?.isTouchDevice) {
+    // A round started from the keyboard has no lock to ask the player to restore.
+    if (!this.input?.isPointerLocked && this.input?.anyClickEver && !this.input?.isTouchDevice && this._keyboardRound !== true) {
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
     }
   }
 
   _refreshPointerLockHint() {
+    // Control was lost while a pause was not allowed (grace window, round overlay): pause
+    // as soon as the game is playable again. Regaining the lock cancels the pending pause.
+    if (this._pointerLockLostPending === true) {
+      const now = performance.now();
+      if (this.input?.isPointerLocked || this.input?.isTouchDevice) {
+        this._pointerLockLostPending = false;
+      } else if (now >= (this._pointerUnlockGraceUntil ?? 0) && now >= (this._intentionalPointerUnlockUntil ?? 0)) {
+        if (this._autoPause()) return;
+      }
+    }
     if (!this.hud) return;
     if (this._isGamePaused() || this.input?.isTouchDevice || this._freeSpectatorState.active || !this._running) {
       this.hud.hidePointerLockHint?.();
@@ -769,6 +947,7 @@ export class Game {
     }
     const showHint = !this.input?.isPointerLocked
       && this.input?.anyClickEver
+      && this._keyboardRound !== true
       && performance.now() < this._pointerUnlockGraceUntil;
     if (showHint) this.hud.showPointerLockHint?.(this._getPointerLockHintMessage());
     else this.hud.hidePointerLockHint?.();
@@ -2679,11 +2858,12 @@ export class Game {
     _playerMoveDir.normalize();
 
     const playerSpeedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
-    const playerThrust = THRUST_FORCE * 1.9 * playerSpeedMul;
+    const brake = this._updateBrakeFactor(dt); // Space / right mouse: 0.45 while held, eased
+    const playerThrust = THRUST_FORCE * 1.9 * playerSpeedMul * brake;
 
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
       thrust: playerThrust,
-      cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul,
+      cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul * brake,
       response: 4.15,
       // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
       climbAssist: keyLevelFlight ? -GRAVITY / playerThrust : 0.42,

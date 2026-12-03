@@ -11,7 +11,7 @@ export class StartFlowController {
     this._attractCopy = {
       title: 'Push Enemies Onto The Cloud',
       text: 'Fly with the mouse or arrow keys / WASD. Shooting is automatic.',
-      sub: 'Click to start the round. Menu: right click / space.',
+      sub: 'Click or press Enter to start.',
     };
     this._applyState();
   }
@@ -30,7 +30,7 @@ export class StartFlowController {
   setRoundIntro(roundNumber = 1) {
     this._attractCopy.title = 'Push Enemies Onto The Cloud';
     this._attractCopy.text = 'Fly with the mouse or arrow keys / WASD. Shooting is automatic.';
-    this._attractCopy.sub = 'Click to start the round. Menu: right click / space.';
+    this._attractCopy.sub = 'Click or press Enter to start.';
     if (this.state === 'attract') this._applyState();
   }
 
