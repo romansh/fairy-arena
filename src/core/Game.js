@@ -1678,6 +1678,18 @@ export class Game {
     this.audio?.play?.('stall', 0.24);
   }
 
+  // Spawn shields and the scoop-credit window run on the wall clock. After a pause they are
+  // moved forward by the paused time, so a pause right after a respawn does not eat the shield.
+  _shiftWallClockTimers(ms) {
+    if (!(ms > 0)) return;
+    const fairies = [this.player, ...(Array.isArray(this.bots) ? this.bots : [])];
+    for (const fairy of fairies) {
+      if (!fairy) continue;
+      if (fairy.isInvulnerable && Number.isFinite(fairy.invulnerableUntil)) fairy.invulnerableUntil += ms;
+      if (Number.isFinite(fairy.lastPlayerHitAt)) fairy.lastPlayerHitAt += ms;
+    }
+  }
+
   // Called at every round (re)start.
   _startRoundDifficulty() {
     this._roundOutcomeNoted = false;
@@ -2646,6 +2658,7 @@ export class Game {
 
     // Skip game logic when paused
     if (this._isGamePaused()) {
+      if (this._frozenSince == null) this._frozenSince = performance.now();
       this.hud?.show?.();
       this._updateTeamObjectivesUI();
       this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
@@ -2653,6 +2666,11 @@ export class Game {
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
+    }
+
+    if (this._frozenSince != null) {
+      this._shiftWallClockTimers(performance.now() - this._frozenSince);
+      this._frozenSince = null;
     }
 
     if (this._consumeRoundResetClickToContinue()) {
