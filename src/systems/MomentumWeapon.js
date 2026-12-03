@@ -38,9 +38,11 @@ const _beamVisDir = new THREE.Vector3();
 const _beamSlugPos = new THREE.Vector3();
 const _beamUp = new THREE.Vector3(0, 1, 0);
 const _beamQuat = new THREE.Quaternion();
-// Geometry and material caches — keyed by rounded slug length / color
+// Shared beam/bolt geometry caches. Keyed by shape (type, radius, rounded length), so the set of
+// entries stays small and bounded. Geometries are shared by every pooled beam and are never
+// disposed while the game runs: re-creating them on every shot re-uploads their GPU buffers.
 const _beamGeoCache = new Map();
-const _beamMatCache = new Map();
+const _plasmaGeoCache = new Map();
 const _rayCandidates = []; // reusable buffer for spatial-grid ray queries
 const _autoViewPos = new THREE.Vector3();
 const _autoOrigin = new THREE.Vector3();
@@ -52,9 +54,18 @@ const BURST_SHOT_COUNT = 4;
 const BURST_INTERVAL_MS = 52;
 const AUTO_FIRE_MAX_SIGHT_CHECKS = 3; // line-of-sight traces per scan, best candidates first
 
+// Pooled beam visuals. Live beams are capped so a burst of fire cannot grow the pool (and the
+// scene) without bound; when the cap is reached the oldest beam is recycled for the new shot.
+const BEAM_POOL_MAX = 48;
+// A beam is a wide dim glow plus a thin bright streak, both fading with the beam's remaining life.
+// (A third "core" capsule used to be built too, but its opacity was always written as 0 by the old
+// fade code, so it never showed; it is not created at all now. The look is unchanged.)
+const BEAM_GLOW_OPACITY = 0.36;
+const BEAM_TRAIL_OPACITY = 0.95;
+
 function _getBeamGeo(typeKey, r, len, segH, segV) {
   const roundedLen = Math.round(len * 10) / 10;
-  const key = `${typeKey}-${roundedLen}`;
+  const key = `${typeKey}-${r.toFixed(3)}-${roundedLen}`;
   let geo = _beamGeoCache.get(key);
   if (!geo) {
     geo = new THREE.CapsuleGeometry(r, roundedLen, segH, segV);
@@ -63,20 +74,32 @@ function _getBeamGeo(typeKey, r, len, segH, segV) {
   return geo;
 }
 
-function _getBeamMat(typeKey, colorHex, opacity) {
-  const key = `${typeKey}-${colorHex}`;
-  let mat = _beamMatCache.get(key);
-  if (!mat) {
-    mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    _beamMatCache.set(key, mat);
+function _getPlasmaGeo(radius) {
+  const key = radius.toFixed(3);
+  let geo = _plasmaGeoCache.get(key);
+  if (!geo) {
+    geo = new THREE.SphereGeometry(radius, 10, 10);
+    _plasmaGeoCache.set(key, geo);
   }
-  return mat;
+  return geo;
+}
+
+function _disposeSharedGeometryCaches() {
+  for (const geo of _beamGeoCache.values()) geo.dispose();
+  _beamGeoCache.clear();
+  for (const geo of _plasmaGeoCache.values()) geo.dispose();
+  _plasmaGeoCache.clear();
+}
+
+/** Each pooled beam owns its materials, so its fade never affects any other beam. */
+function _createBeamMaterial(opacity) {
+  return new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 }
 
 const CLOSE_RANGE_AIM_FALLOFF = 2.9;
@@ -271,7 +294,8 @@ export class MomentumWeapon {
     this._rockets = [];
     this._plasmaBolts = [];
     this._resolvedShots = [];
-    this._beamLines = [];
+    this._beamLines = []; // live pooled beams, oldest first
+    this._beamPool = []; // idle pooled beams ready for reuse
     this._hitscanHits = []; // hitscan beam visuals
     this._arena = null;
     this._burstStates = new WeakMap();
@@ -615,8 +639,9 @@ export class MomentumWeapon {
     tmpColor.getHSL(hsl);
     const coreColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.6), Math.min(1, hsl.l * 0.5 + 0.5));
     const glowColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.8), Math.min(1, hsl.l * 0.3 + 0.35));
+    // Geometry is shared through _getPlasmaGeo; only the (colour-specific) materials belong to the bolt.
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11 + power * 0.04, 10, 10),
+      _getPlasmaGeo(0.11 + power * 0.04),
       new THREE.MeshBasicMaterial({
         color: coreColor,
         transparent: true,
@@ -626,7 +651,7 @@ export class MomentumWeapon {
       }),
     );
     const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24 + power * 0.05, 10, 10),
+      _getPlasmaGeo(0.24 + power * 0.05),
       new THREE.MeshBasicMaterial({
         color: glowColor,
         transparent: true,
@@ -722,63 +747,74 @@ export class MomentumWeapon {
     const slugLen = Math.min(1.8, Math.max(0.95, len * 0.22));
     _beamSlugPos.copy(from).addScaledVector(_beamVisDir, Math.min(len * 0.28, 1.2));
 
-    const group = new THREE.Group();
-    group.position.copy(_beamSlugPos);
     _beamQuat.setFromUnitVectors(_beamUp, _beamVisDir);
-    group.setRotationFromQuaternion(_beamQuat);
 
-    const cColor = colorHex || 0x88eeff;
-    const gColor = colorHex || 0x44ddff;
-    const core = new THREE.Mesh(
-      _getBeamGeo('c', 0.1 + power * 0.03, slugLen, 5, 10),
-      _getBeamMat('c', cColor, 1),
-    );
-    const glow = new THREE.Mesh(
-      _getBeamGeo('g', 0.22 + power * 0.04, slugLen * 1.05, 5, 10),
-      _getBeamMat('g', gColor, 0.5),
-    );
-    const trail = new THREE.Mesh(
-      _getBeamGeo('t', 0.06 + power * 0.02, slugLen * 1.4, 4, 8),
-      _getBeamMat('t', cColor, 0.16),
-    );
-    trail.position.z += slugLen * 0.18;
-    group.add(glow);
-    group.add(trail);
-    group.add(core);
-    scene.add(group);
+    const glowGeo = _getBeamGeo('g', 0.22 + power * 0.04, slugLen * 1.05, 5, 10);
+    const trailGeo = _getBeamGeo('t', 0.06 + power * 0.02, slugLen * 1.4, 4, 8);
+    const b = this._acquireBeam(glowGeo, trailGeo);
 
-    this._beamLines.push({ line: null, beam: group, life: LASER_BEAM_TIME, maxLife: LASER_BEAM_TIME, scene });
+    b.beam.position.copy(_beamSlugPos);
+    b.beam.setRotationFromQuaternion(_beamQuat);
+    b.trail.position.z = slugLen * 0.18;
+    b.glowMat.color.setHex(colorHex || 0x44ddff);
+    b.trailMat.color.setHex(colorHex || 0x88eeff);
+    b.glowMat.opacity = BEAM_GLOW_OPACITY;
+    b.trailMat.opacity = BEAM_TRAIL_OPACITY;
+    b.life = LASER_BEAM_TIME;
+    b.maxLife = LASER_BEAM_TIME;
+    b.scene = scene;
+    // A recycled beam is still in the scene; an idle pooled one was removed when it expired.
+    if (b.beam.parent !== scene) scene.add(b.beam);
+    this._beamLines.push(b);
   }
 
-  _updateBeamLines(dt, scene) {
+  /**
+   * Hands out a beam object: an idle pooled one if there is one, a freshly built one while the pool
+   * is below its cap, otherwise the oldest live beam (taken over mid-fade, it is the closest to gone).
+   * Nothing is allocated once the pool has grown to the number of beams alive at the same time.
+   */
+  _acquireBeam(glowGeo, trailGeo) {
+    let b = this._beamPool.pop();
+    if (!b && this._beamLines.length >= BEAM_POOL_MAX) {
+      b = this._beamLines.shift();
+    }
+    if (!b) {
+      const beam = new THREE.Group();
+      const glowMat = _createBeamMaterial(BEAM_GLOW_OPACITY);
+      const trailMat = _createBeamMaterial(BEAM_TRAIL_OPACITY);
+      const glow = new THREE.Mesh(glowGeo, glowMat);
+      const trail = new THREE.Mesh(trailGeo, trailMat);
+      beam.add(glow);
+      beam.add(trail);
+      return { beam, glow, trail, glowMat, trailMat, life: 0, maxLife: LASER_BEAM_TIME, scene: null };
+    }
+    // The shared geometry depends on the shot length, so a reused beam swaps it. That costs no GPU
+    // work: cached geometries are uploaded once, on their first draw, and then stay alive.
+    if (b.glow.geometry !== glowGeo) b.glow.geometry = glowGeo;
+    if (b.trail.geometry !== trailGeo) b.trail.geometry = trailGeo;
+    return b;
+  }
+
+  /** Takes a beam out of its scene and back into the idle pool. Geometry and materials stay alive. */
+  _releaseBeam(b) {
+    b.scene?.remove(b.beam);
+    b.scene = null;
+    this._beamPool.push(b);
+  }
+
+  _updateBeamLines(dt) {
     let write = 0;
     for (let i = 0; i < this._beamLines.length; i++) {
       const b = this._beamLines[i];
       b.life -= dt;
       if (b.life <= 0) {
-        if (b.line) b.scene.remove(b.line);
-        b.scene.remove(b.beam);
-        b.line?.geometry?.dispose?.();
-        b.line?.material?.dispose?.();
-        b.beam?.traverse?.((child) => {
-          child.geometry?.dispose?.();
-          child.material?.dispose?.();
-        });
+        this._releaseBeam(b);
         continue;
       }
+      // Each beam fades through its own materials, so beams fade independently of one another.
       const alpha = b.life / b.maxLife;
-      if (b.line?.material) b.line.material.opacity = alpha * 0.9;
-      if (b.beam) {
-        b.beam.traverse((child) => {
-          if (child.material) child.material.opacity *= 0;
-        });
-        const materials = [];
-        b.beam.traverse((child) => {
-          if (child.material) materials.push(child.material);
-        });
-        if (materials[0]) materials[0].opacity = alpha * 0.36;
-        if (materials[1]) materials[1].opacity = alpha * 0.95;
-      }
+      b.glowMat.opacity = alpha * BEAM_GLOW_OPACITY;
+      b.trailMat.opacity = alpha * BEAM_TRAIL_OPACITY;
       this._beamLines[write++] = b;
     }
     this._beamLines.length = write;
@@ -1244,11 +1280,42 @@ export class MomentumWeapon {
       scene.remove(r.mesh);
     }
     this._rockets = [];
+    // Live beams go back to the idle pool (out of the scene) so a following round reuses them.
     for (const b of this._beamLines) {
-      if (b.line) scene.remove(b.line);
       scene.remove(b.beam);
+      b.scene = null;
+      this._beamPool.push(b);
     }
     this._beamLines = [];
+  }
+
+  /**
+   * Final teardown: takes every beam and bolt out of the scene and frees everything this weapon
+   * created for them. Beam materials are owned by their pooled beam and are disposed here; the
+   * cached beam/bolt geometries are shared module-wide and are disposed here too (only teardown
+   * does this, never a shot expiring). Safe to keep using the weapon afterwards: the pool and the
+   * geometry cache simply refill on the next shot.
+   */
+  dispose(scene = null) {
+    for (const b of this._beamLines) {
+      (b.scene ?? scene)?.remove(b.beam);
+    }
+    for (const bolt of this._plasmaBolts) {
+      scene?.remove(bolt.mesh);
+      bolt.mesh.traverse?.((child) => child.material?.dispose?.());
+    }
+    this._plasmaBolts = [];
+    for (const b of this._beamLines) {
+      b.glowMat.dispose();
+      b.trailMat.dispose();
+    }
+    for (const b of this._beamPool) {
+      b.glowMat.dispose();
+      b.trailMat.dispose();
+    }
+    this._beamLines = [];
+    this._beamPool = [];
+    _disposeSharedGeometryCaches();
   }
 }
 

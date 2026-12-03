@@ -15,11 +15,30 @@ const _tmpScale = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpMatrix = new THREE.Matrix4();
 const _tmpColor = new THREE.Color();
+const _noOptions = Object.freeze({});
+
+function createTracer() {
+  return {
+    ox: 0, oy: 0, oz: 0,
+    dx: 0, dy: 0, dz: 1,
+    r: 1, g: 1, b: 1,
+    time: 0,
+    life: 0,
+    maxLife: 1,
+    speed: 0,
+    length: 0,
+    distance: null,
+    thickness: 0,
+  };
+}
 
 export class TracerSystem {
   constructor(scene) {
     this._scene = scene;
-    this._tracers = [];
+    // All tracer objects are allocated once. The first `_count` entries are alive, the rest are
+    // free and reused by add(), so firing never allocates.
+    this._tracers = Array.from({ length: MAX_TRACERS }, createTracer);
+    this._count = 0;
 
     // CylinderGeometry gives an elongated streak shape with minimal vertex count (4 sides).
     const geo = new THREE.CylinderGeometry(0.5, 0.5, 1, 4, 1);
@@ -51,33 +70,45 @@ export class TracerSystem {
    * @param {number} [opts.distance]    - Full tracer distance to the impact point
    * @param {number} [opts.thickness=0.09] - Streak diameter in world units
    */
-  add(origin, direction, colorHex, { life = 0.16, speed = 44, length = 2.5, distance = null, thickness = 0.09 } = {}) {
-    if (this._tracers.length >= MAX_TRACERS) return;
-    const c = new THREE.Color(colorHex);
-    this._tracers.push({
-      ox: origin.x, oy: origin.y, oz: origin.z,
-      dx: direction.x, dy: direction.y, dz: direction.z,
-      r: c.r, g: c.g, b: c.b,
-      time: 0,
-      life,
-      maxLife: life,
-      speed,
-      length,
-      distance: Number.isFinite(distance) ? Math.max(0.001, distance) : null,
-      thickness,
-    });
+  add(origin, direction, colorHex, { life = 0.16, speed = 44, length = 2.5, distance = null, thickness = 0.09 } = _noOptions) {
+    if (this._count >= MAX_TRACERS) return;
+    _tmpColor.setRGB(1, 1, 1).set(colorHex); // an undefined colour falls back to white, like `new THREE.Color()`
+    const t = this._tracers[this._count++];
+    t.ox = origin.x; t.oy = origin.y; t.oz = origin.z;
+    t.dx = direction.x; t.dy = direction.y; t.dz = direction.z;
+    t.r = _tmpColor.r; t.g = _tmpColor.g; t.b = _tmpColor.b;
+    t.time = 0;
+    t.life = life;
+    t.maxLife = life;
+    t.speed = speed;
+    t.length = length;
+    t.distance = Number.isFinite(distance) ? Math.max(0.001, distance) : null;
+    t.thickness = thickness;
+  }
+
+  get activeCount() {
+    return this._count;
   }
 
   update(dt) {
-    // Compact dead tracers
+    // Compact dead tracers: survivors keep their order at the front and each dead object is
+    // swapped out behind them, ready for reuse.
+    const tracers = this._tracers;
+    const liveCount = this._count;
     let w = 0;
-    for (let i = 0; i < this._tracers.length; i++) {
-      const t = this._tracers[i];
+    for (let i = 0; i < liveCount; i++) {
+      const t = tracers[i];
       t.time += dt;
       t.life -= dt;
-      if (t.life > 0) this._tracers[w++] = t;
+      if (t.life > 0) {
+        if (i !== w) {
+          tracers[i] = tracers[w];
+          tracers[w] = t;
+        }
+        w++;
+      }
     }
-    this._tracers.length = w;
+    this._count = w;
 
     const n = w;
 
@@ -113,9 +144,12 @@ export class TracerSystem {
     }
 
     this._mesh.count = n;
-    this._mesh.instanceMatrix.needsUpdate = true;
-    if (this._mesh.instanceColor) {
-      this._mesh.instanceColor.needsUpdate = true;
+    // With nothing alive the mesh draws zero instances, so there is nothing to re-upload.
+    if (n > 0) {
+      this._mesh.instanceMatrix.needsUpdate = true;
+      if (this._mesh.instanceColor) {
+        this._mesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 

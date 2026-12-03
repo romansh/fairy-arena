@@ -63,12 +63,13 @@
       padding: 10px 14px;
       border-radius: 16px;
       border: 1px solid rgba(236, 215, 175, 0.26);
-      background: rgba(8, 14, 24, 0.10);
+      /* Plain translucent fill: backdrop-filter blur re-blurs the whole 3D scene behind every
+         entry on each frame it changes. The slightly denser fill keeps the text as readable. */
+      background: rgba(8, 14, 24, 0.16);
       color: #f4ead6;
       font: 800 14px/1 'Rajdhani', 'Segoe UI', sans-serif;
       letter-spacing: 0.35px;
       box-shadow: 0 10px 26px rgba(0,0,0,0.34);
-      backdrop-filter: blur(14px) saturate(118%);
       opacity: 0;
       transform: translateX(10px) scale(0.98);
       transition: transform 120ms ease, opacity 120ms ease;

@@ -19,6 +19,24 @@ function _toRgba(r, g, b, a) {
   }
   return s;
 }
+// The knockback-trail canvas is sized in CSS pixels and never multiplied by devicePixelRatio
+// (cap of 1): a full-screen 2D canvas at DPR 2-3 would cost 4-9x the fill for a thin overlay.
+const TRAIL_CANVAS_PIXEL_RATIO = 1;
+// FNV-style hash over float32 bit patterns, used to tell whether a trail frame would draw
+// exactly the same pixels as the previous one (no allocation, no string building).
+const _sigFloat = new Float32Array(1);
+const _sigWord = new Uint32Array(_sigFloat.buffer);
+function _sigNumber(hash, value) {
+  _sigFloat[0] = value;
+  return Math.imul(hash ^ _sigWord[0], 16777619) >>> 0;
+}
+function _sigText(hash, text) {
+  if (typeof text !== 'string') return Math.imul(hash ^ 0x7f4a7c15, 16777619) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+  }
+  return Math.imul(hash ^ 0x2545f491, 16777619) >>> 0;
+}
 
 export class HUD {
   constructor(renderer) {
@@ -689,8 +707,15 @@ export class HUD {
     const viewport = window.visualViewport;
     const w = Math.max(1, Math.round(viewport?.width ?? window.innerWidth ?? 1));
     const h = Math.max(1, Math.round(viewport?.height ?? window.innerHeight ?? 1));
-    this._trailCanvas.width = w;
-    this._trailCanvas.height = h;
+    const width = Math.max(1, Math.round(w * TRAIL_CANVAS_PIXEL_RATIO));
+    const height = Math.max(1, Math.round(h * TRAIL_CANVAS_PIXEL_RATIO));
+    // Assigning width/height reallocates and clears the backing store, even with the same value.
+    if (this._trailCanvas.width === width && this._trailCanvas.height === height) return;
+    this._trailCanvas.width = width;
+    this._trailCanvas.height = height;
+    // The canvas is blank now: nothing is drawn, and the next frame with trails must redraw them.
+    this._trailCanvasDirty = false;
+    this._trailSignature = null;
   }
 
   _ensureKnockbackTrailPath() { /* no-op — canvas needs no per-entity DOM */ }
@@ -777,8 +802,45 @@ export class HUD {
   }
 
   /**
+   * Hash of everything a trail frame is drawn from: the camera matrices used for projection, the
+   * canvas size and every trail's world points and style. Same hash = same pixels.
+   */
+  _computeTrailSignature(camera) {
+    let hash = 2166136261;
+    const view = camera.matrixWorldInverse.elements;
+    const projection = camera.projectionMatrix.elements;
+    for (let i = 0; i < 16; i++) {
+      hash = _sigNumber(hash, view[i]);
+      hash = _sigNumber(hash, projection[i]);
+    }
+    hash = _sigNumber(hash, this._trailCanvas.width);
+    hash = _sigNumber(hash, this._trailCanvas.height);
+    for (const data of this._trailDataMap.values()) {
+      const { pointsWorld, options } = data;
+      hash = _sigNumber(hash, pointsWorld.length);
+      for (let i = 0; i < pointsWorld.length; i++) {
+        const point = pointsWorld[i];
+        hash = _sigNumber(hash, point.x);
+        hash = _sigNumber(hash, point.y);
+        hash = _sigNumber(hash, point.z);
+      }
+      hash = _sigText(hash, options.startColor);
+      hash = _sigText(hash, options.midColor);
+      hash = _sigText(hash, options.endColor);
+      hash = _sigText(hash, options.color);
+      hash = _sigNumber(hash, options.width ?? -1);
+      hash = _sigNumber(hash, options.burst ?? -1);
+      hash = _sigNumber(hash, options.opacity ?? -1);
+    }
+    return hash;
+  }
+
+  /**
    * Draw all active trails to the canvas in one pass. Called once per frame from update().
    * This replaces the SVG per-entity DOM approach with a single clearRect + canvas strokes.
+   *
+   * The canvas keeps its pixels between frames, so a frame whose inputs are identical to the last
+   * drawn one is skipped, and the canvas is wiped exactly once when the last trail goes away.
    */
   _flushTrailCanvas(camera) {
     const ctx = this._trailCtx;
@@ -789,8 +851,13 @@ export class HUD {
         ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
         this._trailCanvasDirty = false;
       }
+      this._trailSignature = null;
       return;
     }
+
+    const signature = this._computeTrailSignature(camera);
+    if (signature === this._trailSignature) return; // nothing changed since the last draw
+    this._trailSignature = signature;
 
     const cw = this._trailCanvas.width;
     const ch = this._trailCanvas.height;
@@ -804,7 +871,7 @@ export class HUD {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      for (const [, data] of this._trailDataMap) {
+      for (const data of this._trailDataMap.values()) {
         const { pointsWorld, options } = data;
         const projected = this._compressTrailPoints(this._projectTrailPoints(pointsWorld, camera));
         if (projected.length < 2) continue;
@@ -850,8 +917,10 @@ export class HUD {
   clearKnockbackTrails() {
     this._trailDataMap?.clear();
     const ctx = this._trailCtx;
-    if (ctx) ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
+    // Only wipe the canvas if something is actually on it.
+    if (ctx && this._trailCanvasDirty) ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
     this._trailCanvasDirty = false;
+    this._trailSignature = null;
   }
 
   showDamageNumber() { /* removed — damage numbers not used in this game mode */ }

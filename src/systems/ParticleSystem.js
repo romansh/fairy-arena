@@ -3,11 +3,26 @@ import { MAX_PARTICLES } from '../constants.js';
 
 const _tmpColor = new THREE.Color();
 const _particleForward = new THREE.Vector3(0, 0, 1);
+const _noConfig = Object.freeze({});
+
+function createParticle() {
+  return {
+    x: 0, y: 0, z: 0,
+    vx: 0, vy: 0, vz: 0,
+    life: 0, maxLife: 1, size: 0.1,
+    r: 1, g: 1, b: 1,
+    gravity: 0, drag: 0.98,
+  };
+}
 
 export class ParticleSystem {
   constructor(scene) {
     this.scene = scene;
-    this._particles = [];
+    // Every particle object is allocated once, here. `_particles` always holds MAX_PARTICLES
+    // objects: the first `_count` are alive, the rest are free and get reused by emit(), so
+    // emitting and expiring particles never allocates or produces garbage.
+    this._particles = Array.from({ length: MAX_PARTICLES }, createParticle);
+    this._count = 0;
     this._maxParticles = MAX_PARTICLES;
     this._emissionScale = 1;
 
@@ -37,7 +52,7 @@ export class ParticleSystem {
     );
   }
 
-  emit(type, position, config = {}) {
+  emit(type, position, config = _noConfig) {
     const presets = PARTICLE_PRESETS[type];
     if (!presets) return;
 
@@ -45,7 +60,7 @@ export class ParticleSystem {
     const scaledCount = requestedCount <= 0
       ? 0
       : Math.max(1, Math.round(requestedCount * (config.ignoreEmissionScale ? 1 : this._emissionScale)));
-    const count = Math.min(scaledCount, this._maxParticles - this._particles.length);
+    const count = Math.min(scaledCount, this._maxParticles - this._count);
     const speed = config.speed ?? presets.speed ?? 2;
     const life = config.life ?? presets.life ?? 1;
     const size = config.size ?? presets.size ?? 0.1;
@@ -56,22 +71,22 @@ export class ParticleSystem {
     _tmpColor.set(config.color ?? presets.color ?? 0xffffff);
 
     for (let i = 0; i < count; i++) {
-      const p = {
-        x: position.x + (Math.random() - 0.5) * spread,
-        y: position.y + (Math.random() - 0.5) * spread,
-        z: position.z + (Math.random() - 0.5) * spread,
-        vx: (Math.random() - 0.5) * speed,
-        vy: (Math.random() - 0.5) * speed + upward,
-        vz: (Math.random() - 0.5) * speed,
-        life,
-        maxLife: life,
-        size: size * (config.scale ?? 1) * (0.8 + Math.random() * 0.4),
-        r: _tmpColor.r,
-        g: _tmpColor.g,
-        b: _tmpColor.b,
-        gravity,
-        drag,
-      };
+      // Take the next free (pre-allocated) particle and overwrite all of its fields.
+      const p = this._particles[this._count++];
+      p.x = position.x + (Math.random() - 0.5) * spread;
+      p.y = position.y + (Math.random() - 0.5) * spread;
+      p.z = position.z + (Math.random() - 0.5) * spread;
+      p.vx = (Math.random() - 0.5) * speed;
+      p.vy = (Math.random() - 0.5) * speed + upward;
+      p.vz = (Math.random() - 0.5) * speed;
+      p.life = life;
+      p.maxLife = life;
+      p.size = size * (config.scale ?? 1) * (0.8 + Math.random() * 0.4);
+      p.r = _tmpColor.r;
+      p.g = _tmpColor.g;
+      p.b = _tmpColor.b;
+      p.gravity = gravity;
+      p.drag = drag;
 
       // direction override
       if (config.direction) {
@@ -79,15 +94,15 @@ export class ParticleSystem {
         p.vy = config.direction.y * speed + (Math.random() - 0.5) * 0.35;
         p.vz = config.direction.z * speed + (Math.random() - 0.5) * 0.35;
       }
-
-      this._particles.push(p);
     }
   }
 
   update(dt) {
+    const particles = this._particles;
+    const liveCount = this._count;
     let writeIndex = 0;
-    for (let i = 0; i < this._particles.length; i++) {
-      const p = this._particles[i];
+    for (let i = 0; i < liveCount; i++) {
+      const p = particles[i];
       p.life -= dt;
       if (p.life <= 0) {
         continue;
@@ -107,15 +122,18 @@ export class ParticleSystem {
         p.vy *= -0.3;
       }
 
-      this._particles[writeIndex++] = p;
+      // Stable compaction by swapping: survivors keep their order at the front, and the dead
+      // object that sat at `writeIndex` moves out to `i`, where it is free for reuse.
+      if (i !== writeIndex) {
+        particles[i] = particles[writeIndex];
+        particles[writeIndex] = p;
+      }
+      writeIndex++;
     }
-
-    if (writeIndex !== this._particles.length) {
-      this._particles.length = writeIndex;
-    }
+    this._count = writeIndex;
 
     // sync to instanced mesh
-    const count = Math.min(this._particles.length, this._maxParticles);
+    const count = Math.min(this._count, this._maxParticles);
     this._instancedMesh.count = count;
 
     for (let i = 0; i < count; i++) {
@@ -146,7 +164,7 @@ export class ParticleSystem {
   }
 
   get activeCount() {
-    return this._particles.length;
+    return this._count;
   }
 }
 
