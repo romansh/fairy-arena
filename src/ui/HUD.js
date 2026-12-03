@@ -1433,6 +1433,19 @@ export class HUD {
     this._renderLives();
   }
 
+  /** Short bump with a warm glow on the lives row, after a life was lost. */
+  pulseLives() {
+    const row = this._livesRow;
+    if (!row || typeof row.animate !== 'function') return;
+    if (row.style) row.style.transformOrigin = 'left center';
+    this._livesPulse?.cancel?.();
+    this._livesPulse = row.animate([
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
+      { transform: 'scale(1.32)', boxShadow: '0 0 18px rgba(255,175,192,0.75), 0 8px 22px rgba(0,0,0,0.30)', borderColor: 'rgba(255,175,192,0.9)', offset: 0.22 },
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
+    ], { duration: 520, iterations: 2, easing: 'ease-out' });
+  }
+
   _renderLives() {
     if (!this._livesRow || !this._livesState) return;
     const { current, max } = this._livesState;

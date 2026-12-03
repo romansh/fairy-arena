@@ -209,12 +209,14 @@ describe('win branch of _handleFullTeamCapture', () => {
     expect(game.analytics.track).toHaveBeenCalledWith('game_complete');
   });
 
-  it('does not report a win when the player team is the one that was captured', () => {
+  it('reports a lost round, not a win, when the player team is the one that was captured', () => {
     const game = createCaptureGame({ completed: 3, roundLimit: 8 });
 
     game._handleFullTeamCapture(0);
 
-    expect(game.analytics.track).not.toHaveBeenCalled();
+    expect(game.analytics.track).toHaveBeenCalledTimes(1);
+    expect(game.analytics.track).toHaveBeenCalledWith('round_lost', expect.objectContaining({ cause: 'team' }));
+    expect(game.platform.gameplayStop).toHaveBeenCalledTimes(1);
     expect(game.platform.reportProgress).not.toHaveBeenCalled();
     expect(game.platform.happyTime).not.toHaveBeenCalled();
   });

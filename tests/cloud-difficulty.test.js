@@ -179,6 +179,13 @@ describe('Game round difficulty', () => {
     game._scheduleRoundReset = vi.fn();
     game._consecutiveRoundLosses = 1;
 
+    // The first two touches cost a life each: not a lost round, no mercy bookkeeping.
+    game._onPlayerCaughtByCloud();
+    game._onPlayerCaughtByCloud();
+    expect(game._consecutiveRoundLosses).toBe(1);
+    expect(game._scheduleRoundReset).not.toHaveBeenCalled();
+
+    // The last life loses the round.
     game._onPlayerCaughtByCloud();
     expect(game._consecutiveRoundLosses).toBe(2);
 

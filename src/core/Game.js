@@ -41,6 +41,13 @@ import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { SpatialGrid } from '../utils/SpatialGrid.js';
 import { PLAYER_SCOOP_BONUS, PLAYER_SCOOP_CREDIT_WINDOW_MS } from '../constants.js';
 import { getPlatform, getAnalytics } from '../platform/index.js';
+import {
+  PLAYER_DEATH_BEAT_SEC,
+  LOSS_SCREEN_AUTO_CONTINUE_SEC,
+  LOSS_SCREEN_MIN_SHOW_SEC,
+} from '../constants.js';
+import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
+import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -285,6 +292,11 @@ export class Game {
     this._overtimeTriggered = false;
     this._roundResetTimer = null;
     this._roundResetPending = false;
+    this._roundResetAutoContinue = null; // { remainingSec, elapsedSec, minShowSec } while the loss screen counts down
+    this._lives = new LivesSystem(); // the player's lives in this round; refilled at every round start / retry
+    this._roundStats = new RoundStats(); // survival time, pushes and scoops of this attempt (loss screen)
+    this._lastLossTip = null;
+    this._autoPausePending = false; // focus was lost while a pause was not possible (death beat, round overlay)
     this._roundCommentary = { shown: new Set() };
     this._finalVictoryCelebration = {
       active: false,
@@ -372,7 +384,7 @@ export class Game {
 
   _handleVisibilityChange() {
     if (document.hidden) {
-      this._autoPause();
+      if (!this._autoPause()) this._deferAutoPause();
       return;
     }
     this._lastTime = performance.now();
@@ -493,7 +505,7 @@ export class Game {
 
     if (this._photoPauseActive) return;
 
-    if (this._roundResetClickOnly) {
+    if (this._roundResetClickOnly && !this.pauseMenu?.isPaused) {
       const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
       if (isContinueKey) {
         preventOnce();
@@ -502,11 +514,20 @@ export class Game {
         const continued = this._completeRoundResetClickToContinue();
         // The overlay may have given the cursor back for a click; a key press can take it again.
         if (continued && this._pointerLockHeldThisRound === true) this._requestPointerLockSafely({ force: true });
+        return;
       }
-      return;
+      // The loss screen counts down by itself, so P / Esc pause it like normal play
+      // (the countdown runs on game time and waits under the menu).
+      const isPauseKey = e.code === 'KeyP' || e.code === 'Escape';
+      if (!this._roundResetAutoContinue || !isPauseKey) return;
     }
 
     if (this._tryStartRoundFromKey(e)) {
+      preventOnce();
+      return;
+    }
+
+    if (this._tryRejoinFromKey(e)) {
       preventOnce();
       return;
     }
@@ -555,6 +576,15 @@ export class Game {
     return true;
   }
 
+  /** Enter / NumpadEnter / Space answer the legacy "Click to rejoin" prompt like a click. */
+  _tryRejoinFromKey(e) {
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.code !== 'Space') return false;
+    if (this.pauseMenu?.isPaused || this._isTextEntryTarget(e.target)) return false;
+    if (this.respawnFlow?.isAwaitingRejoin?.() !== true) return false;
+    this.input?.swallowBrakeKey?.();
+    return this.respawnFlow.requestRejoin?.() === true;
+  }
+
   _handlePauseButtonClick(e) {
     e?.preventDefault?.();
     e?.stopPropagation?.();
@@ -565,7 +595,33 @@ export class Game {
   }
 
   _handleWindowBlur() {
-    this._autoPause();
+    if (!this._autoPause()) this._deferAutoPause();
+  }
+
+  /**
+   * Focus went away while a pause was not possible yet (death beat, respawn delay, loss
+   * screen, round overlays): remember it, and pause once play resumes if focus is still gone.
+   */
+  _deferAutoPause() {
+    if (!this._running || this._isGamePaused()) return;
+    if (this.startFlow?.isGameplayActive?.() !== true) return;
+    if (this._freeSpectatorState?.active) return;
+    this._autoPausePending = true;
+  }
+
+  /** Called every playable frame: carries out a deferred focus-loss pause. */
+  _consumeDeferredAutoPause() {
+    if (this._autoPausePending !== true) return false;
+    const doc = globalThis.document;
+    const focused = doc?.hidden !== true && (typeof doc?.hasFocus !== 'function' || doc.hasFocus() === true);
+    if (focused) {
+      // The player came back before play resumed: nothing to do.
+      this._autoPausePending = false;
+      return false;
+    }
+    if (!this._isAutoPauseEligible()) return false;
+    this._autoPausePending = false;
+    return this._autoPause();
   }
 
   /** True while a round is being played and losing control of the fairy would cost the player. */
@@ -586,6 +642,7 @@ export class Game {
   _autoPause() {
     if (!this._isAutoPauseEligible()) return false;
     this._pointerLockLostPending = false;
+    this._autoPausePending = false;
     this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main', auto: true });
     return this.pauseMenu?.isPaused === true;
   }
@@ -870,7 +927,9 @@ export class Game {
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
-    if (!this._running || this.respawnFlow?.isDeathBeatActive?.()) return;
+    // (A lock lost during the death beat is no longer ignored: the round goes on after a lost
+    // life, so it is remembered below and turns into a pause once the player is back.)
+    if (!this._running) return;
 
     // The pointer lock was lost. If the player had it and the game did not release it on
     // purpose (overlay click, pause menu), the fairy is flying uncontrolled: pause. Inside the
@@ -1266,6 +1325,7 @@ export class Game {
     this._expectedBotCount = desiredBotCount;
     this._botCreationQueue = Array.from({ length: desiredBotCount }, (_, i) => i);
     this._resetCloudCatchSummary();
+    this._syncLivesHud();
 
 
     // start game loop
@@ -2056,8 +2116,26 @@ export class Game {
     this._updateTeamObjectivesUI();
   }
 
+  // Team members still in play. For team 0 that is the ally bots not yet scooped plus the
+  // player, who counts until the last life is gone: a lost life is not a team capture (see
+  // _onPlayerCaughtByCloud), so "ALLIES n" only drops for scooped allies and the final loss.
   _getTeamActiveCount(teamId) {
     return Math.max(0, this._getCurrentTeamSize() - this._getTeamCapturedCount(teamId));
+  }
+
+  _getLives() {
+    this._lives ??= new LivesSystem();
+    return this._lives;
+  }
+
+  _getRoundStats() {
+    this._roundStats ??= new RoundStats();
+    return this._roundStats;
+  }
+
+  _syncLivesHud() {
+    const lives = this._getLives();
+    this.hud?.setLives?.(lives.lives, lives.maxLives);
   }
 
   _getTeamCapturedCount(teamId) {
@@ -2201,8 +2279,13 @@ export class Game {
     if (enemyRemaining === 1) {
       this._showRoundCommentary('enemy-one', 'One rival left. Finish the round.', '#ffe082');
     }
-    if (allyRemaining === 1) {
+    // allyRemaining counts the player too: 2 = one ally bot left, 1 = only the player.
+    const teamSize = this._getCurrentTeamSize();
+    if (allyRemaining === 2 && teamSize > 2) {
       this._showRoundCommentary('ally-one', 'Last ally standing with you. Hold it together.', '#ffafc0');
+    }
+    if (allyRemaining === 1 && teamSize > 1) {
+      this._showRoundCommentary('ally-none', 'All allies scooped. It is up to you now.', '#ffafc0');
     }
     if ((this.player.killStreak ?? 0) >= 2) {
       this._showRoundCommentary('kill-streak', 'You are cooking. Keep the tempo high.', '#b8ffcf');
@@ -2299,17 +2382,47 @@ export class Game {
       return;
     }
 
-    this.hud?.showCaptureAlert?.('Caught by the Cloud!', teamColor, 'capture');
+    // The player counts as a team-0 member until the last life is gone, so in play this is
+    // reached only together with the player's own final loss (which already scheduled the
+    // loss screen). Kept as a safety net with the same loss screen.
+    this._scheduleRoundLoss('team');
+  }
+
+  /**
+   * The round is lost: loss screen with the cause, a tip and this attempt's stats, then the
+   * same round again after a short countdown (or at once on click / Enter / Space). The score
+   * is kept; only the pause menu's RESTART starts over from scratch. The pointer lock stays.
+   */
+  _scheduleRoundLoss(cause = 'cloud') {
+    if (this._roundResetPending) return;
+    // A lost round is a gameplay break for the portal; the retry's handoff starts it again.
+    this._platformLive = false;
+    this.platform?.gameplayStop?.();
+    const roundStats = this._getRoundStats().snapshot();
+    this.analytics?.track?.('round_lost', {
+      round: this._getRoundNumber(),
+      seconds: Math.round(roundStats?.survivedSec ?? 0),
+      cause,
+    });
+    const touch = this.input?.isTouchDevice === true;
+    const tip = pickLossTip({ previous: this._lastLossTip ?? null, touch });
+    this._lastLossTip = tip;
+    const { title, subtitle } = buildLossScreen({
+      cause,
+      stats: this._getRoundStats().snapshot(),
+      tip,
+      remainingSec: LOSS_SCREEN_AUTO_CONTINUE_SEC,
+      touch,
+    });
     this._scheduleRoundReset(
-      'Caught by the Cloud!',
-      '',
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
+      title,
+      subtitle,
+      0,
+      { rebuildBots: true, resetScore: false, autoStartRound: true },
       null,
       {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+        autoContinueSec: LOSS_SCREEN_AUTO_CONTINUE_SEC,
+        overlayOptions: { showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(34px, 6.4vw, 56px)' },
       },
     );
   }
@@ -2319,6 +2432,7 @@ export class Game {
     // Shots pass through teammates, so there is no friendly-fire penalty any more.
     if (this._isPlayerTeam(target)) return 0;
     this.analytics?.trackOnce?.('first_hit');
+    this._getRoundStats().notePush();
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
     this.hud.showScorePopup?.(delta, worldPos ?? target.position);
@@ -2379,6 +2493,7 @@ export class Game {
       this.hud?.showScorePopup?.(this.scoring.score - scoreBeforeScoop, bot.position);
     }
     if (creditedToPlayer) {
+      this._getRoundStats().noteScoop();
       this._addObjectiveScore(PLAYER_SCOOP_BONUS, bot.position, `Scoop +${PLAYER_SCOOP_BONUS}`);
     }
     this._updateTeamObjectivesUI();
@@ -2541,6 +2656,14 @@ export class Game {
     let rawDt = (now - this._lastTime) / 1000;
     this._lastTime = now;
     rawDt = Math.min(rawDt, 0.05); // cap at 50ms
+
+    // The loss screen counts down on game time (it waits under the pause menu), then retries.
+    if (this._tickRoundResetAutoContinue(rawDt)) {
+      this.input.consumeLookDelta();
+      this.input.endFrame();
+      return;
+    }
+
     this.perf.beginFrame();
     
     // Process deferred bot creation (max 1 per frame)
@@ -2563,6 +2686,8 @@ export class Game {
     this.startFlow.update(rawDt, this.input);
     this._notePlatformRoundStart();
     this.respawnFlow.update(rawDt, this.input);
+    // After a lost life the player comes back by itself once the respawn delay is over.
+    this._updateLifeLossRespawn(dt, celebrationActive);
     const roundInteractive = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
@@ -2598,6 +2723,7 @@ export class Game {
 
     if (this.startFlow.isGameplayActive() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
+      this._getRoundStats().addSurvivalTime(dt);
     }
 
     const requestedRejoin = this.respawnFlow.consumePendingRejoin();
@@ -2893,7 +3019,7 @@ export class Game {
     if ((this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate()) && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
       this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring, this._collectHudEnemies());
-      if (this.startFlow.isGameplayActive()) this._refreshPointerLockHint();
+      if (this.startFlow.isGameplayActive() && !this._consumeDeferredAutoPause()) this._refreshPointerLockHint();
       else this.hud.hidePointerLockHint?.();
     } else {
       this.hud.hidePointerLockHint?.();
@@ -3486,61 +3612,95 @@ export class Game {
     return true;
   }
 
+  /**
+   * The cloud touched the player. With lives left that costs one life: a short death beat,
+   * then an automatic respawn through the safe-spawn path (see _updateLifeLossRespawn). The
+   * round keeps running, bots stay, the score stays, and it is neither a team capture nor a
+   * lost round. The last life loses the round: loss screen, then the same round again.
+   */
   _onPlayerCaughtByCloud() {
-    this._noteRoundOutcome(false); // mercy rule; ignored if the round was already decided
-    this._registerTeamCloudCapture(0);
+    const player = this.player;
+    if (!player || player.isDead) return;
+    // The spawn shield protects from the forced capture after a hit too (the cloud itself
+    // already skips shielded fairies).
+    if (player.isInvulnerable === true) return;
+
     this.cloud?.setFaceCalm?.(3.6);
-    this.player.onDeath();
+    player.onDeath();
     this.weapon?.cleanup?.(this.renderer?.scene);
-    emitFairyDeathEffects(this.particles, this.player);
-    this.particles.emit('deathCloud', this.player.position, {
+    emitFairyDeathEffects(this.particles, player);
+    this.particles.emit('deathCloud', player.position, {
       count: 18,
-      color: this.player.color,
+      color: player.color,
       scale: 1.25,
     });
     this.audio.play('capture', 0.9);
     this.audio.play('explosion', 0.28);
     this.juice.addScreenShake(0.5);
-    this._updateTeamObjectivesUI();
+    if (player.mesh) player.mesh.visible = false;
 
-    // Team-loss reset may already be scheduled by another capture path in the
-    // same frame. Avoid scheduling duplicate overlays.
+    // The round is already decided (e.g. the enemy team was cleared this frame): only the
+    // death beat, no life lost and no second overlay.
     if (this._roundResetPending) {
-      if (this.player.mesh) this.player.mesh.visible = false;
-      this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
-      this.respawnFlow?.beginDeathBeat?.({
-        kind: 'caught',
-        duration: 0.5,
-        position: this.player.position,
-        sourcePosition: this.cloud.position ?? null,
-      });
+      this._playPlayerDeathBeat();
       return;
     }
 
-    this._recordRoundClear(this._getRoundIndex());
-    this._persistRoundProgress();
-    this.hud?.showCaptureAlert?.('Caught by the Cloud!', '#ffd9a8', 'capture');
-    this._scheduleRoundReset(
-      'Caught by the Cloud!',
-      '',
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
-      null,
-      {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
-      },
-    );
+    const { livesLeft, roundLost } = this._getLives().loseLife();
+    this.analytics?.trackOnce?.('first_death');
+    this.analytics?.track?.('life_lost', { round: this._getRoundNumber(), livesLeft });
+    this._syncLivesHud();
+    this.hud?.pulseLives?.();
 
-    if (this.player.mesh) this.player.mesh.visible = false;
-    this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
+    if (!roundLost) {
+      this._playPlayerDeathBeat({ message: formatLifeLostMessage(livesLeft) });
+      return;
+    }
+
+    this._noteRoundOutcome(false); // mercy rule: a lost round, not a lost life
+    this._registerTeamCloudCapture(0); // out of lives: the player leaves the ALLIES count
+    this._updateTeamObjectivesUI();
+    this._recordRoundClear(this._getRoundIndex()); // attempt counter of this round
+    this._persistRoundProgress();
+    this._playPlayerDeathBeat();
+    this._scheduleRoundLoss('cloud');
+  }
+
+  _playPlayerDeathBeat({ message = null } = {}) {
+    const sourcePosition = this.cloud?.position ?? null;
+    this.renderer?.startDeathBeat?.(this.player.position, sourcePosition, PLAYER_DEATH_BEAT_SEC);
     this.respawnFlow?.beginDeathBeat?.({
       kind: 'caught',
-      duration: 0.5,
+      duration: PLAYER_DEATH_BEAT_SEC,
       position: this.player.position,
-      sourcePosition: this.cloud.position ?? null,
+      sourcePosition,
+      message,
     });
+  }
+
+  /**
+   * Runs the respawn delay after a lost life on game time: nothing advances while the game
+   * is paused (or in free spectator), so the player never comes back under the menu.
+   */
+  _updateLifeLossRespawn(dt, celebrationActive = false) {
+    const lives = this._lives;
+    if (!lives?.isRespawnPending?.()) return false;
+    if (this._roundResetPending || celebrationActive) {
+      // The round ended meanwhile; the next round start brings the player back.
+      lives.cancelRespawn();
+      return false;
+    }
+    if (this.startFlow?.isGameplayActive?.() !== true || this._freeSpectatorState?.active) return false;
+    if (!lives.update(dt)) return false;
+    this._respawnPlayerAfterLifeLoss();
+    return true;
+  }
+
+  _respawnPlayerAfterLifeLoss() {
+    if (!this.player) return;
+    this.respawnFlow?.reset?.();
+    // Safe spawn away from the cloud, the long spawn shield, level flight, camera fly-in.
+    this._doRespawn(this.player);
   }
 
   _resetCombatLoop(options = {}) {
@@ -3563,6 +3723,11 @@ export class Game {
     this._roundResetPending = false;
     this._pendingResetCallback = null;
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    // Every round start and retry: full lives, fresh stats for the loss screen.
+    this._getLives().reset();
+    this._syncLivesHud();
+    this._getRoundStats().reset();
     this._hideRoundOverlay();
     this.audio?.setMusicState?.('none', { fadeTime: 0.1 });
     this._activeMusicState = 'none';
@@ -3669,11 +3834,17 @@ export class Game {
     this._setPointerUnlockGrace(1800);
   }
 
+  /**
+   * Shows a round overlay and resets the round afterwards: after `delayMs` (wall clock), on a
+   * click / continue key (`requireClickToContinue`), or after `autoContinueSec` of game time
+   * with a click / continue key skipping ahead (the loss screen).
+   */
   _scheduleRoundReset(title, subtitle, delayMs = ROUND_RESET_DELAY_MS, resetOptions = {}, beforeReset = null, options = {}) {
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
     }
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
     if (this._cycleMessageTimer) {
       clearTimeout(this._cycleMessageTimer);
       this._cycleMessageTimer = null;
@@ -3705,6 +3876,20 @@ export class Game {
     }
     else this._hideRoundOverlay();
 
+    const autoContinueSec = Number(options.autoContinueSec);
+    if (Number.isFinite(autoContinueSec) && autoContinueSec > 0) {
+      // Continue keys and clicks work as for click-only overlays; _update counts down.
+      this._roundResetTimer = null;
+      this._roundResetClickOnly = true;
+      this._roundResetAutoContinue = {
+        remainingSec: autoContinueSec,
+        elapsedSec: 0,
+        minShowSec: Math.min(autoContinueSec, LOSS_SCREEN_MIN_SHOW_SEC),
+        label: null,
+      };
+      return;
+    }
+
     if (options.requireClickToContinue === true) {
       this._roundResetTimer = null;
       this._roundResetClickOnly = true;
@@ -3722,9 +3907,13 @@ export class Game {
     this._resetCombatLoop(options);
   }
 
-  _completeRoundResetClickToContinue() {
+  /** `auto`: the loss-screen countdown ran out (no minimum display time then). */
+  _completeRoundResetClickToContinue({ auto = false } = {}) {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (this.pauseMenu?.isPaused || this._photoPauseActive) return false;
+    // A click or key from the last moment of play must not skip the loss screen unread.
+    const autoContinue = this._roundResetAutoContinue;
+    if (!auto && autoContinue && autoContinue.elapsedSec < autoContinue.minShowSec) return false;
 
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
@@ -3735,6 +3924,7 @@ export class Game {
     this._pendingResetCallback = null;
     this._roundResetPending = false;
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
     this._overlayQueue.length = 0;
     this._hideRoundOverlay();
     callback();
@@ -3746,6 +3936,36 @@ export class Game {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (!this.input?.wasClicked) return false;
     return this._completeRoundResetClickToContinue();
+  }
+
+  /**
+   * Loss-screen countdown, on game time (_update does not run while paused). Refreshes the
+   * "Next try in N" line and retries the round when it runs out. True when it did.
+   */
+  _tickRoundResetAutoContinue(dt) {
+    const state = this._roundResetAutoContinue;
+    if (!state) return false;
+    if (!this._roundResetClickOnly || !this._pendingResetCallback) {
+      this._roundResetAutoContinue = null;
+      return false;
+    }
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    state.elapsedSec += step;
+    state.remainingSec = Math.max(0, state.remainingSec - step);
+    if (state.remainingSec > 0) {
+      this._renderLossCountdown(state);
+      return false;
+    }
+    return this._completeRoundResetClickToContinue({ auto: true });
+  }
+
+  _renderLossCountdown(state) {
+    const label = formatLossCountdown(state.remainingSec, { touch: this.input?.isTouchDevice === true });
+    if (label === state.label) return;
+    const el = this._roundOverlay?.querySelector?.(`[data-role="${LOSS_COUNTDOWN_ROLE}"]`);
+    if (!el) return; // overlay still queued: try again next frame
+    el.textContent = label;
+    state.label = label;
   }
 
   // ── Overlay queue helpers ──────────────────────────────────────────────────
@@ -3804,7 +4024,8 @@ export class Game {
     this._roundOverlay.style.backdropFilter = 'none';
 
     const isMajorRoundWin = title === 'NO ENEMIES LEFT!' || title === 'ARENA MASTER!' || title === 'All rounds completed!';
-    const titleFontSize = isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56);
+    const titleFontSize = overlayOptions.titleFontSize
+      ?? `${isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56)}px`;
     const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
 
     const scoreCard = stats ? [
@@ -3831,7 +4052,7 @@ export class Game {
 
     const parts = [
       '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
-      `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
+      `<div style="color:#fff0d1;font-size:${titleFontSize};font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
       masteryBadge,
     ];
 
@@ -3886,6 +4107,7 @@ export class Game {
         }
         this._roundResetPending = false;
         this._roundResetClickOnly = false;
+        this._roundResetAutoContinue = null;
         if (this._pendingResetCallback) {
           const cb = this._pendingResetCallback;
           this._pendingResetCallback = null;

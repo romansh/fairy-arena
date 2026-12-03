@@ -68,6 +68,14 @@ export const PLAYER_SAFE_SPAWN_DISTANCE = 18;
 export const RESPAWN_DELAY = 2000;
 export const SPAWN_POINTS_COUNT = 8;
 
+// === LIVES ===
+// A cloud touch costs the player one life; the round is lost only with the last one.
+export const PLAYER_LIVES_PER_ROUND = 3;
+export const PLAYER_RESPAWN_DELAY_SEC = 1.0; // game time from the touch to the automatic respawn
+export const PLAYER_DEATH_BEAT_SEC = 0.5; // camera beat on the spot where the cloud caught the player
+export const LOSS_SCREEN_AUTO_CONTINUE_SEC = 2.5; // the loss screen retries the round by itself after this
+export const LOSS_SCREEN_MIN_SHOW_SEC = 0.7; // a click / Enter / Space skips the loss screen only after this
+
 // === BOTS ===
 export const BOT_COUNT = 28;
 export const BOT_EASY_REACTION = 800;
