@@ -82,9 +82,68 @@ export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   return { desiredPos, lookAt };
 }
 
+/**
+ * Thrown when the browser cannot create the WebGL 2 context the game needs
+ * (no GPU access, hardware acceleration off, blocklisted driver, old browser).
+ */
+export class WebGLUnavailableError extends Error {
+  constructor(cause) {
+    super('WebGL 2 is not available');
+    this.name = 'WebGLUnavailableError';
+    this.cause = cause;
+  }
+}
+
+export function isWebGLUnavailableError(error) {
+  return error?.name === 'WebGLUnavailableError';
+}
+
+// The attributes THREE.WebGLRenderer requests for the options used below.
+const WEBGL_CONTEXT_ATTRIBUTES = Object.freeze({
+  alpha: true,
+  depth: true,
+  stencil: false,
+  antialias: true,
+  premultipliedAlpha: true,
+  preserveDrawingBuffer: false,
+  powerPreference: 'high-performance',
+  failIfMajorPerformanceCaveat: false,
+});
+
+/**
+ * Asks the browser for the game's WebGL 2 context ahead of the renderer.
+ * getContext() returns quickly while the GPU process finishes creating the
+ * context in the background; requesting it early lets that overlap with
+ * model loading instead of blocking the first GL call for ~200 ms.
+ * @throws {WebGLUnavailableError} when WebGL 2 cannot be created
+ */
+export function requestWebGLContext(canvas) {
+  let context = null;
+  try {
+    context = canvas?.getContext?.('webgl2', WEBGL_CONTEXT_ATTRIBUTES) ?? null;
+  } catch (error) {
+    throw new WebGLUnavailableError(error);
+  }
+  if (!context) throw new WebGLUnavailableError(new Error('Error creating WebGL context.'));
+  return context;
+}
+
+const SHADER_WARMUP_POLL_MS = 32;
+const SHADER_TOUCH_SLICE_MS = 24;
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class Renderer {
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ context?: WebGL2RenderingContext|null }} [options] a context from requestWebGLContext(canvas)
+   */
+  constructor(canvas, { context = null } = {}) {
     this.canvas = canvas;
+    this._contextLostListeners = new Set();
+    this._contextRestoredListeners = new Set();
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xf6eaff, 0.0074);
     this.scene.background = new THREE.Color(0xf6eaff);
@@ -95,15 +154,24 @@ export class Renderer {
     this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.08, 200);
     this._initialCameraPositioned = false;
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-      stencil: false,
-      depth: true,
-      preserveDrawingBuffer: false,
-      logarithmicDepthBuffer: false,
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas,
+        context,
+        antialias: true,
+        powerPreference: 'high-performance',
+        stencil: false,
+        depth: true,
+        preserveDrawingBuffer: false,
+        logarithmicDepthBuffer: false,
+      });
+    } catch (error) {
+      throw new WebGLUnavailableError(error);
+    }
+    // With a supplied context three.js derives its default clear alpha from the
+    // context (alpha: true -> 0); restore the value it uses when it creates the
+    // context itself, so rendering stays identical.
+    if (context) this.renderer.setClearAlpha(1);
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     this._isMobileUserAgent = /Mobi|Android/i.test(globalThis.navigator?.userAgent ?? '');
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this._isMobileUserAgent ? 1.0 : 1.25));
@@ -327,13 +395,148 @@ export class Renderer {
   }
 
   _onContextLost(event) {
+    // preventDefault tells the browser we want the context back (webglcontextrestored).
     event.preventDefault();
     this._contextLost = true;
+    this._notifyContextListeners(this._contextLostListeners, event);
   }
 
-  _onContextRestored() {
+  _onContextRestored(event) {
     this._contextLost = false;
     this._scheduleResizeSync(2);
+    this._notifyContextListeners(this._contextRestoredListeners, event);
+  }
+
+  _notifyContextListeners(listeners, event) {
+    for (const listener of [...listeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+
+  /** Calls listener when the WebGL context is lost. Returns an unsubscribe function. */
+  onContextLost(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._contextLostListeners.add(listener);
+    return () => this._contextLostListeners.delete(listener);
+  }
+
+  /** Calls listener when a lost WebGL context comes back. Returns an unsubscribe function. */
+  onContextRestored(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._contextRestoredListeners.add(listener);
+    return () => this._contextRestoredListeners.delete(listener);
+  }
+
+  isContextLost() {
+    return this._contextLost || this.renderer?.getContext?.()?.isContextLost?.() === true;
+  }
+
+  /**
+   * Compiles every shader the current scene and the post-processing chain need
+   * before the first frame, without blocking the main thread.
+   *
+   * renderer.compileAsync() issues all compiles at once and polls
+   * KHR_parallel_shader_compile, so the driver compiles in the background
+   * while the page stays responsive. Scene materials are compiled for the
+   * composer's render target (tone mapping and sRGB output happen in the final
+   * pass), the final pass for the screen - the same variants the first
+   * composer.render() asks for. Afterwards each program is touched once, a few
+   * per task, so its first use does not stall the first frame either (this is
+   * also what spreads the work when the extension is missing).
+   *
+   * @param {{ onProgress?: (fraction: number) => void, yieldToBrowser?: () => Promise<void> }} [options]
+   * @returns {Promise<boolean>} false when the context was lost meanwhile
+   */
+  async warmUpShaders({ onProgress = null, yieldToBrowser = () => waitMs(0) } = {}) {
+    const renderer = this.renderer;
+    if (typeof renderer?.compileAsync !== 'function' || this.isContextLost()) return !this.isContextLost();
+
+    const previousTarget = renderer.getRenderTarget();
+    const pending = [];
+    try {
+      renderer.setRenderTarget(this._getSceneRenderTarget());
+      pending.push(renderer.compileAsync(this.scene, this.camera));
+      for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
+        renderer.setRenderTarget(toScreen ? null : this._composer.writeBuffer);
+        pending.push(renderer.compileAsync(new THREE.Mesh(geometry, material), this._getWarmUpQuadCamera()));
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+    }
+
+    let compiled = false;
+    const allCompiled = Promise.all(pending).then(() => {
+      compiled = true;
+    });
+    while (!compiled) {
+      if (this.isContextLost()) return false;
+      onProgress?.(this._getProgramReadiness() * 0.9);
+      await Promise.race([allCompiled, waitMs(SHADER_WARMUP_POLL_MS)]);
+    }
+
+    const programs = [...(renderer.info?.programs ?? [])];
+    let sliceStart = performance.now();
+    for (let i = 0; i < programs.length; i++) {
+      if (this.isContextLost()) return false;
+      programs[i].getUniforms?.();
+      if (performance.now() - sliceStart > SHADER_TOUCH_SLICE_MS) {
+        onProgress?.(0.9 + 0.1 * ((i + 1) / programs.length));
+        await yieldToBrowser();
+        sliceStart = performance.now();
+      }
+    }
+    onProgress?.(1);
+    return !this.isContextLost();
+  }
+
+  // Scene materials render into the composer's buffer, not to the screen.
+  _getSceneRenderTarget() {
+    return this._composer ? this._composer.readBuffer : null;
+  }
+
+  _getProgramReadiness() {
+    const programs = this.renderer.info?.programs ?? [];
+    if (programs.length === 0) return 1;
+    let ready = 0;
+    for (const program of programs) {
+      if (program.isReady?.() !== false) ready++;
+    }
+    return ready / programs.length;
+  }
+
+  _getWarmUpQuadCamera() {
+    this._warmUpQuadCamera ??= new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    return this._warmUpQuadCamera;
+  }
+
+  // Full-screen materials of the post-processing passes, with the quad geometry
+  // they are drawn with and whether they draw to the screen.
+  _collectPostProcessingMaterials() {
+    const composer = this._composer;
+    if (!composer?.passes) return [];
+    const entries = [];
+    composer.passes.forEach((pass, index) => {
+      if (!pass?.enabled || pass === this._renderPass) return;
+      const toScreen = composer.renderToScreen === true && composer.isLastEnabledPass?.(index) === true;
+      const fsQuad = pass._fsQuad ?? pass.fsQuad;
+      this._warmUpQuadGeometry ??= new THREE.PlaneGeometry(2, 2);
+      const geometry = fsQuad?._mesh?.geometry ?? this._warmUpQuadGeometry;
+      const offscreen = [
+        pass.materialHighPassFilter,
+        ...(Array.isArray(pass.separableBlurMaterials) ? pass.separableBlurMaterials : []),
+        pass.compositeMaterial,
+        pass.blendMaterial,
+      ];
+      for (const material of offscreen) {
+        if (material?.isMaterial) entries.push({ material, geometry, toScreen: false });
+      }
+      if (pass.material?.isMaterial) entries.push({ material: pass.material, geometry, toScreen });
+    });
+    return entries;
   }
 
   refreshAfterVisibilityReturn() {

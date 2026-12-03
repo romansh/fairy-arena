@@ -1,3 +1,5 @@
+import { getSafeLocalStorage } from '../utils/safeStorage.js';
+
 const STORAGE_KEY = 'fairy-arena-editor-map';
 const FILE_URL = '/arena-config.json';
 const SAVE_URL = '/__arena-config';
@@ -190,7 +192,7 @@ function safeParse(json) {
   }
 }
 
-function readStoredArenaConfigSource(storage = globalThis?.localStorage) {
+function readStoredArenaConfigSource(storage = getSafeLocalStorage()) {
   if (!storage?.getItem) return null;
   const value = safeParse(storage.getItem(STORAGE_KEY) || 'null');
   if (!value) return null;
@@ -222,7 +224,7 @@ function buildArenaConfigStoragePatch(value, baseValue = cachedFileArenaConfig ?
   return patch;
 }
 
-export function loadArenaConfigFromStorage(storage = globalThis?.localStorage, fallback = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
+export function loadArenaConfigFromStorage(storage = getSafeLocalStorage(), fallback = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
   const value = readStoredArenaConfigSource(storage);
   if (!value) return normalizeArenaConfig(fallback);
   if (value.version !== DEFAULT_ARENA_CONFIG.version) {
@@ -237,7 +239,7 @@ export function loadArenaConfigFromStorage(storage = globalThis?.localStorage, f
   });
 }
 
-export function saveArenaConfigToStorage(value, storage = globalThis?.localStorage, baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
+export function saveArenaConfigToStorage(value, storage = getSafeLocalStorage(), baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
   const normalized = normalizeArenaConfig(value);
   const patch = buildArenaConfigStoragePatch(normalized, baseValue);
   if (Object.keys(patch).length === 0) {

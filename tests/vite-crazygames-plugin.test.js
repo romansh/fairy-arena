@@ -25,12 +25,10 @@ describe('crazygames SDK vite plugin', () => {
     });
   }
 
-  it('the default index.html pulls in no portal SDK and no new external script', () => {
+  it('the default index.html pulls in no portal SDK and no external script at all', () => {
     expect(indexHtml).not.toContain('sdk.crazygames.com');
-    // The only external script of the plain page is the pre-existing vibej.am jam widget.
-    expect(externalScripts(indexHtml).map((tag) => tag.match(/https?:\/\/[^"'\s>]+|\/\/[^"'\s>]+/)[0])).toEqual([
-      'https://vibej.am/2026/widget.js',
-    ]);
+    expect(indexHtml).not.toContain('vibej.am');
+    expect(externalScripts(indexHtml)).toEqual([]);
   });
 
   it('injects the SDK script tag into <head> (prepended) in crazygames mode', () => {

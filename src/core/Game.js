@@ -48,6 +48,7 @@ import {
 } from '../constants.js';
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
+import { getSafeLocalStorage } from '../utils/safeStorage.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -164,18 +165,65 @@ export class Game {
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
     this._defaultArenaConfig = normalizeArenaConfig(getFileArenaConfigDefaults());
 
-    // core
-    this.renderer = new Renderer(canvas);
+    // Optional WebGL context requested early by the loader (see requestWebGLContext).
+    this._webglContext = options.webglContext ?? null;
+
+    // A loader passes stagedSetup and runs getSetupSteps() itself, yielding
+    // to the browser between steps; otherwise construction is synchronous.
+    if (options.stagedSetup === true) return;
+    for (const step of this.getSetupSteps()) step.run();
+  }
+
+  /**
+   * Construction in its original order, split into steps that each fit in one
+   * main-thread task. Steps marked needsModels create model instances, so the
+   * model library must be loaded before they run.
+   * @returns {{ id: string, needsModels: boolean, run: () => void }[]}
+   */
+  getSetupSteps() {
+    return [
+      { id: 'core', needsModels: false, run: () => this._setupCore() },
+      { id: 'preview', needsModels: false, run: () => this._setupPreview() },
+      { id: 'arena', needsModels: true, run: () => this._setupArena() },
+      { id: 'systems', needsModels: true, run: () => this._setupSystems() },
+      { id: 'ui', needsModels: false, run: () => this._setupUi() },
+      { id: 'state', needsModels: false, run: () => this._setupState() },
+    ];
+  }
+
+  _setupCore() {
+    const canvas = this.canvas;
+    // core (audio first: its worker synthesises the sounds while the rest loads)
+    this.audio = new Audio();
+    this.audio.prepare();
+    this.renderer = new Renderer(canvas, { context: this._webglContext });
     this.renderer.setArenaConfig(this.arenaConfig);
+    this.renderer.onContextLost?.(() => this._handleContextLost());
     this.input = new Input(canvas);
     this.physics = new Physics(this.arenaConfig);
-    this.audio = new Audio();
     this._masterVolume = this._loadMasterVolume();
     this.audio.setMasterVolume(this._masterVolume);
+    // Registered with the input itself so no first click is missed while the
+    // remaining steps are still pending.
+    this.input.onFirstInteraction(() => {
+      this.audio.init();
+      this.audio.resume();
+      this.audio.setMasterVolume(this._masterVolume);
+    });
+  }
 
+  _setupPreview() {
+    // The editor preview creates a second WebGL context, which can block for as
+    // long as the first one; it gets a task of its own.
+    this.arenaPreview = new ArenaPreview(this.renderer.scene);
+  }
+
+  _setupArena() {
     // arena
     this.arena = new Greenhouse(this.renderer.scene, this.arenaConfig);
+  }
 
+  _setupSystems() {
     // systems
     this.combat = new CombatSystem();
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
@@ -202,7 +250,9 @@ export class Game {
         this.arenaEditor?.setValue(config);
       },
     });
+  }
 
+  _setupUi() {
     // ui
     this.hud = new HUD(this.renderer);
     this.startFlow = new StartFlowController();
@@ -229,7 +279,6 @@ export class Game {
         await this.refreshRuntimeTuningFromFile();
       },
     );
-    this.arenaPreview = new ArenaPreview(this.renderer.scene);
     this.arenaEditor = new ArenaEditorPanel(this.arenaConfig, {
       onChange: (nextConfig) => {
         this.applyArenaConfig(nextConfig);
@@ -241,7 +290,9 @@ export class Game {
         }
       },
     });
+  }
 
+  _setupState() {
     // entities
     this.player = null;
     this.bots = [];
@@ -331,11 +382,6 @@ export class Game {
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
 
-    this.input.onFirstInteraction(() => {
-      this.audio.init();
-      this.audio.resume();
-      this.audio.setMasterVolume(this._masterVolume);
-    });
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
     });
@@ -356,14 +402,13 @@ export class Game {
     this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
     this._requestPointerLockFromUserGesture = this._requestPointerLockFromUserGesture.bind(this);
 
-    // P / Esc -> pause menu. Space (brake) and Tab are claimed by the game while it runs.
+    // Pause / brake state. The key listeners themselves are attached in _attachPauseListeners().
     this._pointerLockHeldThisRound = false; // pointer lock was held since the round started
     this._pointerLockLostPending = false; // lock lost while a pause was not allowed yet
     this._keyboardRound = false; // round started from the keyboard and no lock gained since
     this._awaitingRelockClick = false; // menu closed with Esc: frozen until a click re-locks the mouse
     this._brakeFactor = 1; // 1 = full speed, eased towards the brake factor while braking
-    window.addEventListener('keydown', this._handlePauseToggleKeyDown);
-    window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
+    this._pauseListenersAttached = false;
 
     // Losing the window (alt-tab, an ad, a click outside the embed) pauses an active round.
     window.addEventListener('blur', this._handleWindowBlur);
@@ -1074,7 +1119,7 @@ export class Game {
   _loadMasterVolume() {
     const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
     if (!this._allowStoredAudioOverrides) return fallback;
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
       const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
@@ -1085,7 +1130,7 @@ export class Game {
   }
 
   _persistMasterVolume(volume = this._masterVolume) {
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.setItem) return;
     try {
       storage.setItem(MASTER_VOLUME_STORAGE_KEY, `${volume}`);
@@ -1103,7 +1148,7 @@ export class Game {
 
   _loadShootAudioStyle() {
     const fallback = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
       const value = storage.getItem(SHOOT_AUDIO_STYLE_STORAGE_KEY);
@@ -1114,7 +1159,7 @@ export class Game {
   }
 
   _persistShootAudioStyle(style) {
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.setItem) return;
     try {
       storage.setItem(SHOOT_AUDIO_STYLE_STORAGE_KEY, style);
@@ -1304,11 +1349,19 @@ export class Game {
   }
 
   start() {
+    this.buildArena();
+    this.createActors();
+    this.startLoop();
+  }
+
+  buildArena() {
     // build arena
     this.arena.create();
     this.applyArenaConfig(this.arenaConfig);
     this.arena.setRuntimeTuning(this.runtimeTuning);
+  }
 
+  createActors() {
     // player created but not spawned until first click
     this.player = new Fairy(TEAM_COLORS[0]);
     this.player.type = 'player';
@@ -1320,18 +1373,68 @@ export class Game {
     this.allFairies.push(this.player);
     this.renderer.add(this.player.mesh);
 
-    // Queue bot creation instead of creating immediately to avoid frame stalls
+    // Queue bot creation instead of creating immediately to avoid frame stalls.
+    // A loader drains the queue with createQueuedBots() before the first frame;
+    // otherwise the game loop creates one bot per frame.
     const desiredBotCount = this._getDesiredBotCount();
     this._expectedBotCount = desiredBotCount;
     this._botCreationQueue = Array.from({ length: desiredBotCount }, (_, i) => i);
     this._resetCloudCatchSummary();
     this._syncLivesHud();
+  }
 
+  /**
+   * Creates up to maxCount queued bots right away (same path as the per-frame
+   * deferred creation). Returns how many are still queued.
+   */
+  createQueuedBots(maxCount = Infinity) {
+    let created = 0;
+    while (created < maxCount && this._botCreationQueue.length > 0) {
+      this._processDeferredBotCreation();
+      created++;
+    }
+    return this._botCreationQueue.length;
+  }
 
+  getQueuedBotCount() {
+    return this._botCreationQueue?.length ?? 0;
+  }
+
+  /**
+   * Compiles every shader the scene needs without blocking the main thread
+   * (see Renderer.warmUpShaders). Call before startLoop() so the first frame
+   * does not stall on shader compilation.
+   */
+  warmUpRendering(options = {}) {
+    return this.renderer.warmUpShaders(options);
+  }
+
+  startLoop() {
+    if (this._running) return;
+    this._attachPauseListeners();
     // start game loop
     this._running = true;
     this._lastTime = performance.now();
     this._update();
+  }
+
+  _attachPauseListeners() {
+    if (this._pauseListenersAttached) return;
+    this._pauseListenersAttached = true;
+    // P / Esc -> pause menu; Space (brake) and Tab are claimed by the game while it runs.
+    // Attached with the game loop so nothing opens over the loading screen.
+    window.addEventListener('keydown', this._handlePauseToggleKeyDown);
+    window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
+  }
+
+  _handleContextLost() {
+    // Stop the loop (the pending frame returns early) and silence the game;
+    // the loader shows the message and offers a reload.
+    this._running = false;
+    this.audio?.suspend?.();
+    if (globalThis.document?.pointerLockElement) {
+      globalThis.document.exitPointerLock?.();
+    }
   }
 
   _processDeferredBotCreation() {
@@ -1365,7 +1468,7 @@ export class Game {
   _loadPersistedCurrentTeamSize() {
     const fallback = this._getInitialTeamSize();
     const maxTeamSize = this._getProgressMaxTeamSize();
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
       const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
@@ -1379,7 +1482,7 @@ export class Game {
 
   _loadRoundClearCounts() {
     const roundLimit = this._getRoundLimit();
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.getItem) return Array.from({ length: roundLimit }, () => 0);
     try {
       const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
@@ -1422,7 +1525,7 @@ export class Game {
 
   _persistRoundProgress() {
     this._ensureRoundClearCountsLength();
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (storage?.setItem) {
       storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
         currentTeamSize: this._getCurrentTeamSize(),

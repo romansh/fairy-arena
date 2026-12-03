@@ -1,3 +1,5 @@
+import { getSafeLocalStorage } from '../utils/safeStorage.js';
+
 const STORAGE_KEY = 'fairy-arena-runtime-tuning';
 const FILE_URL = '/game-tuning.json';
 const SAVE_URL = '/__runtime-tuning';
@@ -85,7 +87,7 @@ function safeParse(json) {
   }
 }
 
-function readStoredRuntimeTuningSource(storage = globalThis?.localStorage) {
+function readStoredRuntimeTuningSource(storage = getSafeLocalStorage()) {
   if (!storage?.getItem) return null;
   const raw = safeParse(storage.getItem(STORAGE_KEY) || 'null');
   if (!raw) return null;
@@ -115,7 +117,7 @@ function buildRuntimeTuningStoragePatch(value, baseValue = cachedFileRuntimeTuni
   return patch;
 }
 
-function writeStoredRuntimeTuning(value, storage = globalThis?.localStorage, baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
+function writeStoredRuntimeTuning(value, storage = getSafeLocalStorage(), baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
   if (!storage?.setItem) return;
   const patch = buildRuntimeTuningStoragePatch(value, baseValue);
   if (Object.keys(patch).length === 0) {

@@ -1,8 +1,48 @@
+import {
+  ALL_SOUND_IDS,
+  DEFAULT_SYNTHESIS_SAMPLE_RATE,
+  isMusicSound,
+  isSynthesizedSound,
+  makeGameplayMusic,
+  makePauseMusic,
+  makeVictoryMarch,
+  normalizeSynthesisSampleRate,
+  synthesizeSound,
+} from './SoundSynthesis.js';
+import { getSafeLocalStorage } from '../utils/safeStorage.js';
+
+// The device sample rate is only known once an AudioContext exists (first
+// click). Sounds are synthesised during loading at the rate seen last time
+// (or 48 kHz); on a mismatch they play resampled until the worker delivers
+// copies at the exact device rate.
+const SAMPLE_RATE_STORAGE_KEY = 'fairy-arena-audio-sample-rate';
+const IDLE_SYNTHESIS_SLICE_MS = 8;
+
 function getAudioCtx() {
   if (typeof window !== 'undefined') {
     return window.AudioContext || window.webkitAudioContext;
   }
   return null;
+}
+
+function readStoredSampleRate() {
+  const raw = getSafeLocalStorage()?.getItem(SAMPLE_RATE_STORAGE_KEY);
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) && numeric >= 3000 && numeric <= 768000 ? Math.round(numeric) : null;
+}
+
+function storeSampleRate(sampleRate) {
+  if (readStoredSampleRate() === sampleRate) return;
+  getSafeLocalStorage()?.setItem(SAMPLE_RATE_STORAGE_KEY, `${sampleRate}`);
+}
+
+function createSynthesisWorker() {
+  if (typeof Worker !== 'function') return null;
+  try {
+    return new Worker(new URL('./SoundSynthesisWorker.js', import.meta.url), { type: 'module' });
+  } catch {
+    return null;
+  }
 }
 
 export class Audio {
@@ -12,14 +52,41 @@ export class Audio {
     this._masterVolume = 1.0;
     this._initialized = false;
     this._proceduralBuffers = {};
+    this._proceduralRates = {};
     this._assetBuffers = {};
     this._assetManifestPromise = null;
     this._loops = {};
     this._musicState = 'none';
-    this._deferredSoundQueue = [];
-    this._deferredSoundTimer = null;
+    this._musicVolumeScale = 1;
     this._fadeStopTimers = {};
     this._pendingReadyActions = [];
+
+    // Background synthesis (worker, or idle-time chunks when workers are unavailable).
+    this._synthesisStarted = false;
+    this._synthesisSampleRate = null;
+    this._synthesisPending = new Set(); // ids requested but not delivered yet
+    this._pendingSamples = {}; // id -> { data: Float32Array, sampleRate } waiting for an AudioContext
+    this._synthesisWorker = null;
+    this._synthesisWorkerFailed = false;
+    this._synthesisJobId = 0;
+    this._synthesisJobsInFlight = new Map(); // jobId -> { ids, sampleRate }
+    this._idleSynthesisQueue = [];
+    this._idleSynthesisHandle = null;
+  }
+
+  /**
+   * Starts synthesising every procedural sound in the background. Call it while
+   * the game loads; init() (first user gesture) then has nothing to generate.
+   * Safe to call more than once.
+   */
+  prepare({ sampleRate } = {}) {
+    if (this._synthesisStarted) return;
+    this._synthesisStarted = true;
+    const rate = normalizeSynthesisSampleRate(
+      sampleRate ?? this._ctx?.sampleRate ?? readStoredSampleRate() ?? DEFAULT_SYNTHESIS_SAMPLE_RATE,
+    );
+    this._synthesisSampleRate = rate;
+    this._requestSynthesis(ALL_SOUND_IDS, rate);
   }
 
   init() {
@@ -30,9 +97,20 @@ export class Audio {
     this._master = this._ctx.createGain();
     this._master.gain.value = this._masterVolume;
     this._master.connect(this._ctx.destination);
-    this._generateCoreSounds();
-    this._scheduleDeferredSoundGeneration();
     this._initialized = true;
+
+    // No synthesis here: this runs inside the first click. Buffers come from
+    // prepare(); anything missing is generated on first use.
+    const contextRate = normalizeSynthesisSampleRate(this._ctx.sampleRate);
+    storeSampleRate(contextRate);
+    if (!this._synthesisStarted) {
+      this.prepare({ sampleRate: contextRate });
+    } else if (this._synthesisSampleRate !== contextRate) {
+      this._synthesisSampleRate = contextRate;
+      this._requestSynthesis(ALL_SOUND_IDS, contextRate);
+    } else {
+      this._releaseIdleSynthesisWorker();
+    }
     this._assetManifestPromise = this.loadAssetManifest().catch(() => null);
   }
 
@@ -95,64 +173,201 @@ export class Audio {
     }
   }
 
-  _generateCoreSounds() {
-    this._proceduralBuffers.thrust = this._makeNoiseBurst(0.08, 2000, 4000);
-    this._proceduralBuffers.charge = this._makeSineSweep(0.3, 220, 880);
-    this._proceduralBuffers.shoot = this._makeShoot();
-    this._proceduralBuffers.shootSupport = this._makeShootSupport();
-    this._proceduralBuffers.shootFlak = this._makeShootFlak();
-    this._proceduralBuffers.glassRing = this._makeGlassRing();
-    this._proceduralBuffers.explosion = this._makeExplosion();
-    this._proceduralBuffers.hit = this._makeImpact(0.1, 800);
-    this._proceduralBuffers.damage = this._makeImpact(0.15, 300);
-    this._proceduralBuffers.pain = this._makePain();
-    this._proceduralBuffers.water = this._makeSizzle();
-    this._proceduralBuffers.nectar = this._makeChime();
-    this._proceduralBuffers.stall = this._makeStallBeep();
-    this._proceduralBuffers.kill = this._makeKillFanfare();
-    this._proceduralBuffers.cloudBeep = this._makeCloudBeep();
-    this._proceduralBuffers.cloudDrone = this._makeCloudDrone();
-    this._proceduralBuffers.cloudBreath = this._makeCloudBreath();
-    this._proceduralBuffers.capture = this._makeCaptureSound();
-    this._proceduralBuffers.uiWhoosh = this._makeUiWhoosh();
-    this._proceduralBuffers.uiClick = this._makeUiClick();
-    this._proceduralBuffers.uiPop = this._makeUiPop();
-    this._proceduralBuffers.music = null;
-    this._proceduralBuffers.musicGameplay = null;
-    this._proceduralBuffers.musicPause = null;
-    this._proceduralBuffers.musicVictory = null;
+  // --- Background synthesis ---
+
+  _requestSynthesis(ids, sampleRate) {
+    const requested = ids.filter((id) => isSynthesizedSound(id));
+    if (requested.length === 0) return;
+    for (const id of requested) {
+      if (!this._hasSoundData(id)) this._synthesisPending.add(id);
+    }
+
+    const worker = this._ensureSynthesisWorker();
+    if (worker) {
+      const jobId = ++this._synthesisJobId;
+      this._synthesisJobsInFlight.set(jobId, { ids: requested, sampleRate });
+      try {
+        worker.postMessage({ jobId, ids: requested, sampleRate });
+        return;
+      } catch {
+        this._synthesisJobsInFlight.delete(jobId);
+        this._handleSynthesisWorkerFailure();
+        return;
+      }
+    }
+    this._queueIdleSynthesis(requested, sampleRate);
   }
 
-  _scheduleDeferredSoundGeneration() {
-    if (typeof setTimeout !== 'function') {
-      this._ensureSoundBuffer('musicGameplay');
-      this._ensureSoundBuffer('musicPause');
-      this._ensureSoundBuffer('musicVictory');
-      return;
+  _ensureSynthesisWorker() {
+    if (this._synthesisWorker) return this._synthesisWorker;
+    if (this._synthesisWorkerFailed) return null;
+    const worker = createSynthesisWorker();
+    if (!worker) {
+      this._synthesisWorkerFailed = true;
+      return null;
     }
-
-    this._deferredSoundQueue = ['musicGameplay', 'musicPause', 'musicVictory'];
-    if (this._deferredSoundTimer) return;
-    this._deferredSoundTimer = setTimeout(() => this._drainDeferredSoundQueue(), 0);
+    worker.onmessage = (event) => this._handleSynthesisMessage(event?.data);
+    worker.onerror = (event) => {
+      event?.preventDefault?.();
+      this._handleSynthesisWorkerFailure();
+    };
+    worker.onmessageerror = () => this._handleSynthesisWorkerFailure();
+    this._synthesisWorker = worker;
+    return worker;
   }
 
-  _drainDeferredSoundQueue() {
-    this._deferredSoundTimer = null;
-    if (!this._ctx) {
-      this._deferredSoundQueue.length = 0;
+  _handleSynthesisMessage(message) {
+    if (!message || typeof message !== 'object') return;
+    if (message.type === 'sound') {
+      if (message.data instanceof Float32Array) {
+        this._acceptSynthesizedSamples(message.id, message.data, message.sampleRate);
+      }
       return;
     }
-    const nextId = this._deferredSoundQueue.shift();
-    if (!nextId) return;
-    this._ensureSoundBuffer(nextId);
-    if (this._deferredSoundQueue.length > 0 && typeof setTimeout === 'function') {
-      this._deferredSoundTimer = setTimeout(() => this._drainDeferredSoundQueue(), 0);
+    if (message.type === 'done') {
+      this._synthesisJobsInFlight.delete(message.jobId);
+      this._releaseIdleSynthesisWorker();
+      return;
     }
+    if (message.type === 'error') {
+      this._handleSynthesisWorkerFailure();
+    }
+  }
+
+  _handleSynthesisWorkerFailure() {
+    const worker = this._synthesisWorker;
+    this._synthesisWorker = null;
+    this._synthesisWorkerFailed = true;
+    try {
+      worker?.terminate?.();
+    } catch {
+      // Ignore: the worker is gone either way.
+    }
+    // Finish whatever the worker did not deliver on the main thread, in idle time.
+    const jobs = [...this._synthesisJobsInFlight.values()];
+    this._synthesisJobsInFlight.clear();
+    for (const job of jobs) {
+      this._queueIdleSynthesis(job.ids, job.sampleRate);
+    }
+  }
+
+  _releaseIdleSynthesisWorker() {
+    // Keep the worker until the AudioContext rate is known and every job is done.
+    if (!this._synthesisWorker || !this._ctx || this._synthesisJobsInFlight.size > 0) return;
+    try {
+      this._synthesisWorker.terminate?.();
+    } catch {
+      // Ignore.
+    }
+    this._synthesisWorker = null;
+  }
+
+  _queueIdleSynthesis(ids, sampleRate) {
+    for (const id of ids) {
+      if (this._idleSynthesisQueue.some((job) => job.id === id && job.sampleRate === sampleRate)) continue;
+      this._idleSynthesisQueue.push({ id, sampleRate });
+    }
+    this._scheduleIdleSynthesis();
+  }
+
+  _scheduleIdleSynthesis() {
+    if (this._idleSynthesisHandle || this._idleSynthesisQueue.length === 0) return;
+    const run = (deadline) => {
+      this._idleSynthesisHandle = null;
+      const startedAt = performance.now();
+      do {
+        const job = this._idleSynthesisQueue.shift();
+        if (!this._wantsSamples(job.id, job.sampleRate)) continue;
+        const data = synthesizeSound(job.id, job.sampleRate);
+        if (data) this._acceptSynthesizedSamples(job.id, data, job.sampleRate);
+      } while (
+        this._idleSynthesisQueue.length > 0
+        && (deadline?.timeRemaining ? deadline.timeRemaining() > 4 : performance.now() - startedAt < IDLE_SYNTHESIS_SLICE_MS)
+      );
+      this._scheduleIdleSynthesis();
+    };
+    if (typeof requestIdleCallback === 'function') {
+      this._idleSynthesisHandle = requestIdleCallback(run, { timeout: 400 });
+    } else if (typeof setTimeout === 'function') {
+      this._idleSynthesisHandle = setTimeout(() => run(null), 16);
+    }
+  }
+
+  _hasSoundData(id) {
+    return this._proceduralBuffers[id] != null || this._pendingSamples[id] != null;
+  }
+
+  _getSoundDataRate(id) {
+    return this._proceduralRates[id] ?? this._pendingSamples[id]?.sampleRate ?? null;
+  }
+
+  // True when samples at this rate would be new or better than what we hold.
+  _wantsSamples(id, sampleRate) {
+    if (!this._hasSoundData(id)) return true;
+    const preferredRate = this._ctx ? normalizeSynthesisSampleRate(this._ctx.sampleRate) : null;
+    return preferredRate !== null && sampleRate === preferredRate && this._getSoundDataRate(id) !== preferredRate;
+  }
+
+  _acceptSynthesizedSamples(id, data, sampleRate) {
+    if (!isSynthesizedSound(id)) return;
+    this._synthesisPending.delete(id);
+    if (!this._wantsSamples(id, sampleRate)) return;
+    this._pendingSamples[id] = { data, sampleRate };
+    if (this._proceduralBuffers[id]) {
+      // Replace a resampled buffer with the exact-rate one (loops already playing keep the old one).
+      this._adoptSamples(id);
+    }
+    if (isMusicSound(id)) this._startMusicIfWaiting(id);
+  }
+
+  // Turns pending samples into an AudioBuffer once an AudioContext exists.
+  _adoptSamples(id) {
+    const pending = this._pendingSamples[id];
+    if (!pending || !this._ctx || typeof this._ctx.createBuffer !== 'function') return null;
+    const buffer = this._ctx.createBuffer(1, pending.data.length, pending.sampleRate);
+    if (typeof buffer.copyToChannel === 'function') {
+      buffer.copyToChannel(pending.data, 0);
+    } else {
+      buffer.getChannelData(0).set(pending.data);
+    }
+    delete this._pendingSamples[id];
+    this._proceduralBuffers[id] = buffer;
+    this._proceduralRates[id] = pending.sampleRate;
+    if (id === 'musicGameplay') this._proceduralBuffers.music = buffer;
+    return buffer;
+  }
+
+  // Lazy fallback for a short effect requested before background synthesis delivered it.
+  _synthesizeOnDemand(id) {
+    if (!this._ctx || isMusicSound(id) || !isSynthesizedSound(id)) return null;
+    if (typeof this._ctx.createBuffer !== 'function') return null;
+    const sampleRate = normalizeSynthesisSampleRate(this._ctx.sampleRate);
+    const data = synthesizeSound(id, sampleRate);
+    if (!data) return null;
+    this._synthesisPending.delete(id);
+    this._pendingSamples[id] = { data, sampleRate };
+    return this._adoptSamples(id);
+  }
+
+  // Music may arrive after the game switched music state: start the loop now.
+  _startMusicIfWaiting(id) {
+    if (!this.isReady || this._loops[id]) return;
+    if (this._resolveMusicLoopId(this._musicState) !== id) return;
+    this.playLoop(id, 0.0001);
+    const loop = this._loops[id];
+    if (!loop?.gain?.gain) return;
+    const now = this._ctx.currentTime;
+    const targetVolume = this._getMusicVolumeForState(this._musicState, this._musicVolumeScale);
+    loop.gain.gain.cancelScheduledValues(now);
+    loop.gain.gain.setValueAtTime(0.0001, now);
+    loop.gain.gain.linearRampToValueAtTime(targetVolume, now + 0.2);
   }
 
   _ensureSoundBuffer(id) {
     if (this._resolveBuffer(id)) return true;
     if (!this._ctx) return false;
+    // Background synthesis will deliver it; music starts when it arrives.
+    if (this._synthesisPending.has(id)) return false;
 
     if (id === 'musicGameplay') {
       this._proceduralBuffers.musicGameplay = this._makeGameplayMusic();
@@ -171,7 +386,7 @@ export class Audio {
   }
 
   _resolveBuffer(id) {
-    return this._assetBuffers[id] ?? this._proceduralBuffers[id] ?? null;
+    return this._assetBuffers[id] ?? this._proceduralBuffers[id] ?? this._adoptSamples(id) ?? null;
   }
 
   _resolveAssetUrl(rawUrl, manifestUrl = '/audio/manifest.json') {
@@ -265,8 +480,9 @@ export class Audio {
   }
 
   play(id, volume = 1) {
-    const buffer = this._resolveBuffer(id);
-    if (!this._ctx || !buffer) return;
+    if (!this._ctx) return;
+    const buffer = this._resolveBuffer(id) ?? this._synthesizeOnDemand(id);
+    if (!buffer) return;
     this._runWhenReady(() => {
       const readyBuffer = this._resolveBuffer(id);
       if (!this.isReady || !readyBuffer) return;
@@ -328,8 +544,9 @@ export class Audio {
   }
 
   playLoop(id, volume = 0.3) {
-    const buffer = this._resolveBuffer(id);
-    if (!this._ctx || !buffer) return;
+    if (!this._ctx) return;
+    const buffer = this._resolveBuffer(id) ?? this._synthesizeOnDemand(id);
+    if (!buffer) return;
     this._runWhenReady(() => {
       const readyBuffer = this._resolveBuffer(id);
       if (!this.isReady || !readyBuffer || this._loops[id]) return;
@@ -371,6 +588,7 @@ export class Audio {
     const nextState = state === 'gameplay' || state === 'pause' || state === 'victory' ? state : 'none';
     const fadeTime = Math.max(0, Number.isFinite(options.fadeTime) ? options.fadeTime : 0.2);
     const volumeScale = Number.isFinite(options.volumeScale) ? options.volumeScale : 1;
+    this._musicVolumeScale = volumeScale;
 
     if (!this._ctx) {
       this._musicState = nextState;
@@ -470,453 +688,32 @@ export class Audio {
   }
 
   // --- Sound generators ---
+  // The synthesis code lives in SoundSynthesis.js (shared with the worker).
+  // These wrappers serve the synchronous fallback in _ensureSoundBuffer().
 
-  _createBuffer(duration, fn) {
-    const sr = this._ctx.sampleRate;
-    const length = Math.floor(sr * duration);
-    const buf = this._ctx.createBuffer(1, length, sr);
-    const data = buf.getChannelData(0);
-    fn(data, sr, length);
+  _samplesToBuffer(data, sampleRate) {
+    const buf = this._ctx.createBuffer(1, data.length, sampleRate);
+    buf.getChannelData(0).set(data);
     return buf;
   }
 
-  _makeNoiseBurst(dur, loFreq, hiFreq) {
-    return this._createBuffer(dur, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        d[i] = (Math.random() * 2 - 1) * (1 - t) * 0.5;
-      }
-    });
-  }
-
-  _makeSineSweep(dur, f1, f2) {
-    return this._createBuffer(dur, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const freq = f1 + (f2 - f1) * t;
-        d[i] = Math.sin(2 * Math.PI * freq * i / sr) * (1 - t * 0.5) * 0.3;
-      }
-    });
-  }
-
-  _makeShoot() {
-    return this._createBuffer(0.2, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const env = Math.exp(-t * 4.8);
-        const attack = t < 0.03 ? (t / 0.03) : 1;
-        const freq = 620 - 420 * t;
-        const brightBody = Math.sin(2 * Math.PI * freq * i / sr) * 0.34 * env;
-        const lowThunk = Math.sin(2 * Math.PI * (96 - 28 * t) * i / sr) * 0.3 * attack * Math.exp(-t * 10.2);
-        const noise = (Math.random() * 2 - 1) * 0.24 * Math.exp(-t * 7.4);
-        const sample = brightBody + lowThunk + noise;
-        d[i] = Math.max(-1, Math.min(1, sample));
-      }
-    });
-  }
-
-  _makeShootSupport() {
-    return this._createBuffer(0.14, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const attack = t < 0.032 ? (t / 0.032) : 1;
-        const thunk = Math.sin(2 * Math.PI * (78 - 22 * t) * i / sr) * 0.56 * attack * Math.exp(-t * 8.9);
-        const body = Math.sin(2 * Math.PI * (112 - 38 * t) * i / sr) * 0.34 * Math.exp(-t * 5.3);
-        const sub = Math.sin(2 * Math.PI * (55 - 17 * t) * i / sr) * 0.26 * Math.exp(-t * 6.4);
-        const click = Math.sin(2 * Math.PI * (640 - 120 * t) * i / sr) * 0.05 * Math.exp(-t * 14);
-        const sample = thunk + body + sub + click;
-        d[i] = Math.max(-1, Math.min(1, sample));
-      }
-    });
-  }
-
-  _makeShootFlak() {
-    return this._createBuffer(0.16, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const attack = t < 0.028 ? (t / 0.028) : 1;
-        const env = Math.exp(-t * 6.9);
-        const transient = (Math.random() * 2 - 1) * 0.22 * attack * Math.exp(-t * 16);
-        const sub = Math.sin(2 * Math.PI * (92 - t * 16) * i / sr) * 0.22 * Math.exp(-t * 5.8);
-        const lowThunk = Math.sin(2 * Math.PI * (118 - t * 28) * i / sr) * 0.44 * env;
-        const lowBody = Math.sin(2 * Math.PI * (176 - t * 42) * i / sr) * 0.32 * env;
-        const clangA = Math.sin(2 * Math.PI * (316 - t * 28) * i / sr) * 0.18 * Math.exp(-t * 5.9);
-        const clangB = Math.sin(2 * Math.PI * (476 - t * 52) * i / sr) * 0.15 * Math.exp(-t * 6.1);
-        const metalRingA = Math.sin(2 * Math.PI * (682 - t * 80) * i / sr) * 0.11 * Math.exp(-t * 7.8);
-        const metalRingB = Math.sin(2 * Math.PI * (1040 - t * 170) * i / sr) * 0.08 * Math.exp(-t * 8.8);
-        const clickA = Math.sin(2 * Math.PI * (2740 - t * 420) * i / sr) * 0.04 * Math.exp(-t * 19);
-        const clickB = Math.sin(2 * Math.PI * (3960 - t * 620) * i / sr) * 0.028 * Math.exp(-t * 22);
-        const tailNoise = (Math.random() * 2 - 1) * 0.04 * Math.exp(-t * 3.4);
-        const sample = transient + sub + lowThunk + lowBody + clangA + clangB + metalRingA + metalRingB + clickA + clickB + tailNoise;
-        d[i] = Math.max(-1, Math.min(1, sample));
-      }
-    });
-  }
-
-  _makeGlassRing() {
-    return this._createBuffer(0.22, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const attack = t < 0.004 ? (t / 0.004) : 1;
-        const transient = (Math.random() * 2 - 1) * 0.12 * attack * Math.exp(-t * 60);
-        // inharmonic metallic partials — classic glass/bell zing
-        const r1 = Math.sin(2 * Math.PI * 1740 * i / sr) * 0.22 * Math.exp(-t * 9.5);
-        const r2 = Math.sin(2 * Math.PI * 2630 * i / sr) * 0.18 * Math.exp(-t * 11.2);
-        const r3 = Math.sin(2 * Math.PI * 3810 * i / sr) * 0.12 * Math.exp(-t * 14.0);
-        const r4 = Math.sin(2 * Math.PI * 5290 * i / sr) * 0.07 * Math.exp(-t * 18.0);
-        const r5 = Math.sin(2 * Math.PI * 7140 * i / sr) * 0.04 * Math.exp(-t * 24.0);
-        // low body click
-        const body = Math.sin(2 * Math.PI * (480 - t * 60) * i / sr) * 0.14 * Math.exp(-t * 7.2);
-        const sample = transient + body + r1 + r2 + r3 + r4 + r5;
-        d[i] = Math.max(-1, Math.min(1, sample));
-      }
-    });
-  }
-
-  _makeExplosion() {
-    return this._createBuffer(0.5, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const noise = (Math.random() * 2 - 1);
-        const low = Math.sin(2 * Math.PI * 80 * i / sr) * 0.6;
-        const env = Math.exp(-t * 5);
-        d[i] = (noise * 0.5 + low) * env * 0.7;
-      }
-    });
-  }
-
-  _makeImpact(dur, freq) {
-    return this._createBuffer(dur, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        d[i] = Math.sin(2 * Math.PI * freq * i / sr) * (1 - t) * 0.5;
-      }
-    });
-  }
-
-  _makePain() {
-    return this._createBuffer(0.22, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const tone = Math.sin(2 * Math.PI * (420 - t * 130) * i / sr) * 0.28;
-        const overtone = Math.sin(2 * Math.PI * (760 - t * 200) * i / sr) * 0.12;
-        const rasp = (Math.random() * 2 - 1) * 0.06 * (1 - t);
-        d[i] = (tone + overtone + rasp) * Math.exp(-t * 3.8);
-      }
-    });
-  }
-
-  _makeSizzle() {
-    return this._createBuffer(0.3, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const noise = (Math.random() * 2 - 1) * 0.3;
-        const hi = Math.sin(2 * Math.PI * 6000 * i / sr) * 0.1 * (1 - t);
-        d[i] = (noise + hi) * (1 - t * 0.7);
-      }
-    });
-  }
-
-  _makeChime() {
-    return this._createBuffer(0.4, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const f1 = Math.sin(2 * Math.PI * 1200 * i / sr) * 0.3;
-        const f2 = Math.sin(2 * Math.PI * 1800 * i / sr) * 0.2;
-        const f3 = Math.sin(2 * Math.PI * 2400 * i / sr) * 0.1;
-        d[i] = (f1 + f2 + f3) * Math.exp(-t * 4);
-      }
-    });
-  }
-
-  _makeStallBeep() {
-    return this._createBuffer(0.15, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        // square wave
-        d[i] = (Math.sin(2 * Math.PI * 1000 * i / sr) > 0 ? 0.3 : -0.3) * (t < 0.9 ? 1 : (1 - (t - 0.9) / 0.1));
-      }
-    });
-  }
-
-  _makeKillFanfare() {
-    return this._createBuffer(0.5, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const note1 = Math.sin(2 * Math.PI * 523 * i / sr) * 0.3;
-        const note2 = Math.sin(2 * Math.PI * 659 * i / sr) * 0.25;
-        const note3 = Math.sin(2 * Math.PI * 784 * i / sr) * 0.2;
-        const env = t < 0.1 ? t / 0.1 : Math.exp(-(t - 0.1) * 3);
-        d[i] = (note1 + note2 + note3) * env;
-      }
-    });
-  }
-
   _makeGameplayMusic() {
-    const dur = 8;
-    return this._createBuffer(dur, (d, sr, len) => {
-      const bpm = 166;
-      const beatLen = sr * 60 / bpm;
-      const sixteenth = beatLen / 4;
-      const halfBeat = beatLen / 2;
-      const kickPattern =  [1,0,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,0];
-      const snarePattern = [0,0,0,0, 1,0,0,0, 0,0,0,0, 1,0,0,0];
-      const hatPattern =   [0,1,1,0, 0,1,1,0, 0,1,1,0, 0,1,1,1];
-      const ghostPattern = [0,0,0,1, 0,0,1,0, 0,0,0,1, 0,1,0,0];
-      const bassNotes = [55, 55, 58.27, 55, 46.25, 46.25, 49, 49,
-                         55, 55, 58.27, 55, 61.74, 61.74, 49, 49,
-                         55, 55, 58.27, 58.27, 46.25, 46.25, 49, 49,
-                         55, 55, 61.74, 61.74, 65.41, 58.27, 55, 49];
-      const stabNotes = [261.63, 311.13, 392.0, 466.16];
-      const stabPattern = [0,0,0,0, 0,0,1,0, 0,0,0,0, 0,0,1,0,
-                           0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,1];
-
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const sampleInBar = i % (beatLen * 4);
-        const stepIdx = Math.floor(sampleInBar / sixteenth) % 16;
-        const stepPhase = (sampleInBar % sixteenth) / sixteenth;
-        const barIdx = Math.floor(i / (beatLen * 4)) % 4;
-        const globalStep = barIdx * 16 + stepIdx;
-        const bassIdx = globalStep % bassNotes.length;
-        const localStepTime = sampleInBar % sixteenth;
-
-        let sample = 0;
-
-        if (kickPattern[stepIdx]) {
-          const kickT = stepPhase;
-          const kickFreq = 138 - 92 * kickT;
-          const kickEnv = Math.exp(-kickT * 15);
-          sample += Math.sin(2 * Math.PI * kickFreq * localStepTime / sr) * 0.23 * kickEnv;
-          sample += Math.sin(2 * Math.PI * 48 * localStepTime / sr) * 0.14 * Math.exp(-kickT * 7.2);
-        }
-
-        if (snarePattern[stepIdx]) {
-          const snareT = stepPhase;
-          const snareEnv = Math.exp(-snareT * 10.5);
-          const noise = (Math.random() * 2 - 1) * 0.13 * snareEnv;
-          const snareBody = Math.sin(2 * Math.PI * 198 * localStepTime / sr) * 0.11 * snareEnv;
-          const snap = Math.sin(2 * Math.PI * 1420 * localStepTime / sr) * 0.035 * Math.exp(-snareT * 24);
-          sample += noise + snareBody + snap;
-        }
-
-        if (ghostPattern[stepIdx]) {
-          const gT = stepPhase;
-          const gEnv = Math.exp(-gT * 18);
-          sample += (Math.random() * 2 - 1) * 0.045 * gEnv;
-          sample += Math.sin(2 * Math.PI * 200 * localStepTime / sr) * 0.03 * gEnv;
-        }
-
-        if (hatPattern[stepIdx]) {
-          const hatT = stepPhase;
-          const hatEnv = Math.exp(-hatT * (stepIdx % 4 === 1 ? 22 : 30));
-          sample += (Math.random() * 2 - 1) * 0.055 * hatEnv;
-        }
-
-        if (stepIdx % 2 === 1) {
-          const shuffleT = ((sampleInBar + halfBeat * 0.18) % halfBeat) / halfBeat;
-          sample += (Math.random() * 2 - 1) * 0.018 * Math.exp(-shuffleT * 20);
-        }
-
-        const bassFreq = bassNotes[bassIdx];
-        const bassPhaseVal = (bassFreq * i / sr) % 1;
-        const bassSaw = (bassPhaseVal * 2 - 1);
-        const bassSub = Math.sin(2 * Math.PI * bassFreq * 0.5 * i / sr);
-        const bassEnvStep = 0.72 + 0.28 * Math.exp(-stepPhase * 3.2);
-        sample += (bassSaw * 0.038 + bassSub * 0.085) * bassEnvStep;
-
-        const padFreq1 = 174.61;
-        const padFreq2 = 233.08;
-        const padFreq3 = 261.63;
-        const padSwell = 0.52 + 0.48 * Math.sin(t * Math.PI * 2 / dur);
-        const pad = (
-          Math.sin(2 * Math.PI * padFreq1 * i / sr) * 0.01 +
-          Math.sin(2 * Math.PI * (padFreq2 + Math.sin(t * 1.4) * 1.4) * i / sr) * 0.008 +
-          Math.sin(2 * Math.PI * (padFreq3 - Math.cos(t * 1.1) * 1.2) * i / sr) * 0.006
-        ) * padSwell;
-        sample += pad;
-
-        const stabIdx = globalStep % stabPattern.length;
-        if (stabPattern[stabIdx]) {
-          const stabT = stepPhase;
-          const stabEnv = Math.exp(-stabT * 7.5) * 0.42;
-          for (const freq of stabNotes) {
-            sample += Math.sin(2 * Math.PI * freq * localStepTime / sr + freq * 0.003) * 0.028 * stabEnv;
-          }
-        }
-
-        d[i] = Math.tanh(sample * 1.38) * 0.74;
-      }
-    });
+    const sampleRate = this._ctx.sampleRate;
+    return this._samplesToBuffer(makeGameplayMusic(sampleRate), sampleRate);
   }
 
   _makePauseMusic() {
-    const dur = 8;
-    return this._createBuffer(dur, (d, sr, len) => {
-      const bpm = 122;
-      const beatLen = sr * 60 / bpm;
-      const eighth = beatLen / 2;
-      const chordRoots = [130.81, 155.56, 174.61, 196.0];
-
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const barPhase = (i % (beatLen * 4)) / (beatLen * 4);
-        const step = Math.floor((i % (beatLen * 4)) / eighth) % 8;
-        const chord = chordRoots[Math.floor(i / (beatLen * 8)) % chordRoots.length];
-        const pulse = Math.exp(-((i % eighth) / eighth) * 7.5);
-
-        const square = Math.sign(Math.sin(2 * Math.PI * chord * t)) * 0.032;
-        const triangle = (2 / Math.PI) * Math.asin(Math.sin(2 * Math.PI * (chord * 0.5) * t)) * 0.048;
-        const pad = Math.sin(2 * Math.PI * (chord * 1.5 + Math.sin(t * 0.8) * 0.8) * t) * 0.022;
-        const pluck = step % 2 === 0
-          ? Math.sin(2 * Math.PI * chord * 2 * t) * pulse * 0.05
-          : 0;
-        const shimmer = (Math.random() * 2 - 1) * 0.008 * (0.45 + 0.55 * Math.sin(barPhase * Math.PI * 2));
-
-        const sample = square + triangle + pad + pluck + shimmer;
-        d[i] = Math.tanh(sample * 1.08) * 0.56;
-      }
-    });
+    const sampleRate = this._ctx.sampleRate;
+    return this._samplesToBuffer(makePauseMusic(sampleRate), sampleRate);
   }
 
   _makeVictoryMarch() {
-    const dur = 6;
-    return this._createBuffer(dur, (d, sr, len) => {
-      const bpm = 148;
-      const beatLen = sr * 60 / bpm;
-      const sixteenth = beatLen / 4;
-      const marchNotes = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 261.63];
-      const bassNotes = [130.81, 146.83, 164.81, 196.0, 174.61, 164.81, 146.83, 130.81];
-
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const step = Math.floor(i / sixteenth) % marchNotes.length;
-        const localT = (i % sixteenth) / sixteenth;
-        const beatPhase = (i % beatLen) / beatLen;
-
-        const leadFreq = marchNotes[step];
-        const bassFreq = bassNotes[step];
-        const leadEnv = Math.exp(-localT * 6.4);
-        const bassEnv = Math.exp(-localT * 3.4);
-
-        const leadSquare = Math.sign(Math.sin(2 * Math.PI * leadFreq * t)) * 0.14 * leadEnv;
-        const leadHarmonic = Math.sin(2 * Math.PI * leadFreq * 2 * t) * 0.06 * leadEnv;
-        const bassSaw = (((bassFreq * t) % 1) * 2 - 1) * 0.08 * bassEnv;
-        const bassSub = Math.sin(2 * Math.PI * bassFreq * 0.5 * t) * 0.12 * bassEnv;
-
-        const snareHit = beatPhase > 0.48 && beatPhase < 0.56
-          ? (Math.random() * 2 - 1) * 0.06 * Math.exp(-Math.abs(beatPhase - 0.5) * 55)
-          : 0;
-        const kick = beatPhase < 0.15
-          ? Math.sin(2 * Math.PI * (86 - beatPhase * 44) * (i % beatLen) / sr) * 0.16 * Math.exp(-beatPhase * 14)
-          : 0;
-
-        const sample = leadSquare + leadHarmonic + bassSaw + bassSub + snareHit + kick;
-        d[i] = Math.tanh(sample * 1.26) * 0.72;
-      }
-    });
+    const sampleRate = this._ctx.sampleRate;
+    return this._samplesToBuffer(makeVictoryMarch(sampleRate), sampleRate);
   }
 
   _makeMusic() {
     // Backward compatibility alias for legacy callers.
     return this._makeGameplayMusic();
-  }
-
-  _makeCloudBeep() {
-    // Softer cockpit-style caution chirp: less abrasive than the stall horn.
-    return this._createBuffer(0.16, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const pulseA = t < 0.28 ? 1 : 0;
-        const pulseB = t > 0.42 && t < 0.72 ? 0.85 : 0;
-        const env = (pulseA + pulseB) * Math.max(0, 1 - t * 1.15);
-        const toneA = Math.sin(2 * Math.PI * 760 * i / sr);
-        const toneB = Math.sin(2 * Math.PI * 980 * i / sr) * 0.32;
-        d[i] = (toneA + toneB) * 0.22 * env;
-      }
-    });
-  }
-
-  _makeCloudDrone() {
-    return this._createBuffer(2.0, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / sr;
-        const base = Math.sin(2 * Math.PI * 60 * t) * 0.16;
-        const overtone = Math.sin(2 * Math.PI * 120 * t) * 0.06;
-        const motion = Math.sin(2 * Math.PI * 3 * t) * 0.015;
-        d[i] = (base + overtone + motion) * 0.9;
-      }
-    });
-  }
-
-  _makeCloudBreath() {
-    return this._createBuffer(0.48, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const env = Math.sin(Math.min(1, t) * Math.PI) * Math.exp(-t * 1.8);
-        const noise = (Math.random() * 2 - 1) * 0.22;
-        const body = Math.sin(2 * Math.PI * (120 - t * 18) * i / sr) * 0.06;
-        d[i] = (noise + body) * env;
-      }
-    });
-  }
-
-  _makeCaptureSound() {
-    // "sh-sh-sh" fading white noise, then a low moan
-    return this._createBuffer(1.2, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        // First 0.4s: fading sh-sh-sh (amplitude-modulated noise)
-        if (t < 0.35) {
-          const localT = t / 0.35;
-          const mod = Math.abs(Math.sin(localT * Math.PI * 6)) * (1 - localT);
-          d[i] = (Math.random() * 2 - 1) * 0.32 * mod;
-        }
-        // 0.35-1.0: low moan with slight vibrato
-        if (t > 0.25) {
-          const moanT = (t - 0.25) / 0.75;
-          const moanEnv = Math.sin(moanT * Math.PI) * 0.25;
-          const vibrato = Math.sin(moanT * 22) * 8;
-          d[i] += Math.sin(2 * Math.PI * (180 + vibrato) * i / sr) * moanEnv;
-        }
-      }
-    });
-  }
-
-  _makeUiWhoosh() {
-    return this._createBuffer(0.12, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const env = Math.exp(-t * 7.8);
-        const noise = (Math.random() * 2 - 1) * 0.24 * env;
-        const body = Math.sin(2 * Math.PI * (620 + t * 120) * i / sr) * 0.06 * env;
-        d[i] = Math.max(-1, Math.min(1, noise + body));
-      }
-    });
-  }
-
-  _makeUiClick() {
-    return this._createBuffer(0.1, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const attack = t < 0.02 ? t / 0.02 : 1;
-        const env = attack * Math.exp(-t * 12);
-        const click = Math.sin(2 * Math.PI * (1400 - t * 520) * i / sr) * 0.2 * env;
-        const low = Math.sin(2 * Math.PI * (180 - t * 40) * i / sr) * 0.12 * env;
-        d[i] = Math.max(-1, Math.min(1, click + low));
-      }
-    });
-  }
-
-  _makeUiPop() {
-    return this._createBuffer(0.11, (d, sr, len) => {
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        const env = Math.exp(-t * 9.5);
-        const thump = Math.sin(2 * Math.PI * (190 - t * 55) * i / sr) * 0.26 * env;
-        const pop = Math.sin(2 * Math.PI * (820 - t * 260) * i / sr) * 0.08 * env;
-        d[i] = Math.max(-1, Math.min(1, thump + pop));
-      }
-    });
   }
 }
