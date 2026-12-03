@@ -1,10 +1,14 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { CloudMonster } from '../src/entities/CloudMonster.js';
 import { Fairy } from '../src/entities/Fairy.js';
 import { CombatSystem } from '../src/systems/CombatSystem.js';
 import { ARENA_HEIGHT } from '../src/constants.js';
 import { createCloudMesh } from '../src/utils/ProceduralModels.js';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe('CloudMonster targeting', () => {
   it('builds head and segment cloud meshes with runtime animation handles', () => {
@@ -21,9 +25,10 @@ describe('CloudMonster targeting', () => {
   });
 
   it('keeps the cloud face anchored while pupils track the nearest target', () => {
-    // The cloud sways with the wall clock, which moves the pupil offset around the 0.01 threshold
-    // below. Pin the clock so the test does not depend on when it runs.
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(12000);
+    // The cloud's swirl/wave steering reads performance.now(); with a free-running clock
+    // this test failed for most clock values late in a long run. Pin it (and the blink RNG).
+    vi.spyOn(performance, 'now').mockReturnValue(800);
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
@@ -56,7 +61,6 @@ describe('CloudMonster targeting', () => {
     expect(Math.abs(cloud._facePivot.rotation.y)).toBeLessThan(0.01);
     expect(Math.abs(cloud._facePivot.rotation.x)).toBeLessThan(0.01);
     expect(Math.abs(pupilL.position.x - baseX)).toBeGreaterThan(0.01);
-    clock.mockRestore();
   });
 
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {

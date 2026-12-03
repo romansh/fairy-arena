@@ -61,6 +61,10 @@ export const DEW_DAMAGE_PER_SEC = 3;
 
 // === SPAWN ===
 export const SPAWN_PROTECTION_DURATION = 1500;
+// The player gets a longer shield than bots so a newcomer can orient before the cloud matters.
+export const PLAYER_SPAWN_PROTECTION_DURATION = 4000;
+// Preferred minimum distance (units) between a player spawn point and the cloud head/tail.
+export const PLAYER_SAFE_SPAWN_DISTANCE = 18;
 export const RESPAWN_DELAY = 2000;
 export const SPAWN_POINTS_COUNT = 8;
 

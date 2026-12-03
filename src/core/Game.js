@@ -33,7 +33,10 @@ import {
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize, getFileRuntimeTuningDefaults } from './RuntimeTuning.js';
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
-import { getArenaFloorY } from './Physics.js';
+import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
+import { computeCloudDifficulty, applyCloudDifficulty } from './Difficulty.js';
+import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
+import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { SpatialGrid } from '../utils/SpatialGrid.js';
 import { PLAYER_SCOOP_BONUS, PLAYER_SCOOP_CREDIT_WINDOW_MS } from '../constants.js';
@@ -1222,7 +1225,7 @@ export class Game {
       const bot = this._createBot(index);
       // Respawn the bot immediately after creation
       bot.teamId = this._getBotTeam(index);
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
       const spawnPos = this.arena.spawnSystem.selectSpawn(
         this.allFairies.filter((entity) => entity !== this.player),
         [],
@@ -1520,12 +1523,47 @@ export class Game {
     }
   }
 
+  // Per-round flight speed growth. Applies to bots only (see _getBotFlightSpeed).
   _getRoundFlightSpeedMultiplier() {
     return 1 + this._getRoundIndex() * ROUND_SPEED_STEP;
   }
 
+  // Player flight speed: the tuning value as is. It no longer grows per round;
+  // the difficulty curve comes from the cloud (Difficulty.js) and faster bots.
   _getEffectiveFlightSpeed(baseMultiplier = 1) {
-    return baseMultiplier * this._getRoundFlightSpeedMultiplier();
+    return baseMultiplier;
+  }
+
+  _getBotFlightSpeed() {
+    return (this.runtimeTuning?.botFlightSpeed ?? 1) * this._getRoundFlightSpeedMultiplier();
+  }
+
+  // Pushes this round's cloud values (round curve, mercy rule, overtime) to the cloud.
+  // runtimeTuning keeps the file values, which describe the final round; nothing is persisted.
+  _applyRoundDifficulty() {
+    const difficulty = computeCloudDifficulty({
+      roundIndex: this._getRoundIndex(),
+      roundLimit: this._getRoundLimit(),
+      consecutiveLosses: this._consecutiveRoundLosses ?? 0,
+      tuning: this.runtimeTuning,
+      overtime: this._overtimeTriggered === true,
+    });
+    this._roundDifficulty = difficulty;
+    this.cloud?.setRuntimeTuning?.(applyCloudDifficulty(this.runtimeTuning, difficulty));
+    return difficulty;
+  }
+
+  // Called at every round (re)start.
+  _startRoundDifficulty() {
+    this._roundOutcomeNoted = false;
+    return this._applyRoundDifficulty();
+  }
+
+  // Counts consecutive lost rounds for the mercy rule. Only the first outcome of a round counts.
+  _noteRoundOutcome(playerWon) {
+    if (this._roundOutcomeNoted) return;
+    this._roundOutcomeNoted = true;
+    this._consecutiveRoundLosses = playerWon ? 0 : (this._consecutiveRoundLosses ?? 0) + 1;
   }
 
   _getDesiredBotCount() {
@@ -2134,6 +2172,7 @@ export class Game {
     const firstEmptySlotBeforeWin = clearCountsBeforeWin.findIndex((count) => Math.max(0, Math.round(count ?? 0)) === 0);
     const awardedRoundIndex = this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
+    this._noteRoundOutcome(teamId === 1); // mercy rule: enemy team captured = player won
     if (teamId === 1) {
       const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
       const reachedMastery = completedAfterWin >= roundLimit;
@@ -2299,7 +2338,7 @@ export class Game {
     const teamIdx = this._getBotTeam(index);
     const bot = new Bot(TEAM_COLORS[teamIdx], botDifficulties[index % botDifficulties.length]);
     bot.teamId = teamIdx;
-    bot.setSpeedMultiplier(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+    bot.setSpeedMultiplier(this._getBotFlightSpeed());
     this.renderer.add(bot.mesh);
     this.bots.push(bot);
     this.allFairies.push(bot);
@@ -2329,7 +2368,7 @@ export class Game {
       const bot = this.bots[i];
       this._respawnTimers.delete(bot.id);
       bot.teamId = this._getBotTeam(i);
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
       const spawnPos = this.arena.spawnSystem.selectSpawn(
         this.allFairies.filter((entity) => entity !== this.player),
         [],
@@ -2371,14 +2410,15 @@ export class Game {
     } else {
       this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, this._getProgressMaxTeamSize());
     }
-    this.cloud.setRuntimeTuning(this.runtimeTuning);
+    // The cloud gets this round's values; runtimeTuning (and the TuningPanel) keep the file values.
+    this._applyRoundDifficulty();
     this.arena.setRuntimeTuning(this.runtimeTuning);
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.tuningPanel?.setValue(this.runtimeTuning);
     this.player?.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning.playerFlightSpeed ?? 1));
     for (const bot of this.bots) {
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
     }
     this._persistRoundProgress();
 
@@ -2820,6 +2860,9 @@ export class Game {
     if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
     else if (steer.x !== 0 || steer.y !== 0) this._keySteering = true;
 
+    // Wall assist: near the arena wall the heading eases along it instead of into it.
+    this._targetFacingYaw = applyWallSteerAssist(this.player, this._targetFacingYaw, dt, lookDelta.x !== 0 || steer.x !== 0);
+
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
       const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
       
@@ -2892,17 +2935,41 @@ export class Game {
   }
 
   _spawnPlayer() {
-    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena);
+    const spawnOptions = this._getPlayerSpawnOptions();
+    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena, spawnOptions);
     this.player.respawn(spawnPos);
-    this.player.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
-    this.player.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
-    this.player.lookPitch = -0.12;
-    // Steering continues from the spawn heading; without this the fairy swings back
-    // to wherever the previous life was pointing, often straight into the wall.
-    this._targetFacingYaw = this.player.facingYaw;
+    this._applyPlayerSpawnState(spawnPos, spawnOptions);
     this.renderer.setCameraMode('follow');
     this.renderer.startFlyIn(1.4);
     this._setPointerUnlockGrace(1600);
+  }
+
+  // Cloud head + tail, so the player spawns away from them and flies off sideways.
+  _getPlayerSpawnOptions() {
+    const cloudActive = this.cloud?.isActive?.() === true;
+    return {
+      dangerNodes: cloudActive ? (this.cloud.getDangerNodes?.() ?? []) : [],
+      dangerVelocity: cloudActive ? (this.cloud.velocity ?? null) : null,
+    };
+  }
+
+  // Shared by first spawn and respawn: long shield, heading along the arena tangent
+  // (the side that stays clear of the cloud), level flight.
+  _applyPlayerSpawnState(spawnPos, spawnOptions = {}) {
+    const player = this.player;
+    const speedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
+    player.setInvulnerable?.(PLAYER_SPAWN_PROTECTION_DURATION);
+    player.setSpeedMultiplier?.(speedMul);
+    player.facingYaw = chooseSpawnHeading(spawnPos, {
+      dangerNodes: spawnOptions.dangerNodes ?? [],
+      dangerVelocity: spawnOptions.dangerVelocity ?? null,
+      speed: (FORWARD_SPEED + 3.8) * speedMul,
+    });
+    player.lookPitch = 0;
+    // Steering continues from the spawn heading; without this the fairy swings back
+    // to wherever the previous life was pointing, often straight into the wall.
+    this._targetFacingYaw = player.facingYaw;
+    this._targetLookPitch = 0;
   }
 
   _handleRejoinRequest() {
@@ -3311,22 +3378,22 @@ export class Game {
 
   _doRespawn(entity, options = {}) {
     const { spawnFx = true } = options;
+    const isPlayer = entity === this.player;
+    // Only the player avoids the cloud when spawning; bots keep the plain selection.
+    const spawnOptions = isPlayer ? this._getPlayerSpawnOptions() : undefined;
     const spawnPos = this.arena.spawnSystem.selectSpawn(
       this.allFairies.filter(f => f !== entity),
       this.combat.recentExplosions,
       this.arena,
+      spawnOptions,
     );
     entity.isObjective = false;
     entity.respawn(spawnPos);
     this._countedCloudCaptureBotIds?.delete?.(entity.id);
     entity.setSpeedMultiplier?.(entity.type === 'bot'
-      ? this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1)
+      ? this._getBotFlightSpeed()
       : this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
-    if (entity === this.player) {
-      entity.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
-      entity.lookPitch = -0.12;
-      this._targetFacingYaw = entity.facingYaw; // see _spawnPlayer
-    }
+    if (isPlayer) this._applyPlayerSpawnState(spawnPos, spawnOptions);
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     if (spawnFx) this.particles.emit('spawnShimmer', entity.position, { count: 10 });
     if (entity === this.player) {
@@ -3341,6 +3408,7 @@ export class Game {
   }
 
   _onPlayerCaughtByCloud() {
+    this._noteRoundOutcome(false); // mercy rule; ignored if the round was already decided
     this._registerTeamCloudCapture(0);
     this.cloud?.setFaceCalm?.(3.6);
     this.player.onDeath();
@@ -3438,6 +3506,8 @@ export class Game {
       this._persistRoundProgress();
     }
 
+    this._startRoundDifficulty();
+
     if (resetScore) {
       this.scoring?.resetSession?.();
     } else {
@@ -3478,7 +3548,7 @@ export class Game {
         const _bot = this.bots[_i];
         this._respawnTimers.delete(_bot.id);
         _bot.teamId = this._getBotTeam(_i);
-        _bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+        _bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
         const _sp = this.arena?.spawnSystem?.selectSpawn(
           this.allFairies.filter((f) => f !== _bot),
           [],

@@ -14,6 +14,30 @@ const _tmpCeilingLateral = new THREE.Vector3();
 const ARENA_WALL_MARGIN = 1.0;
 let _arenaConfig = normalizeArenaConfig(DEFAULT_ARENA_CONFIG);
 
+// Wall steering assist for the player (see applyWallSteerAssist).
+// Distance from the wall (units) at which the assist starts.
+export const WALL_ASSIST_RANGE = 6;
+// Heading turn rate (rad/s) when flying straight into the wall right next to it.
+export const WALL_ASSIST_MAX_TURN_RATE = 3.6;
+// Share of the assist that remains while the pilot is actively steering.
+export const WALL_ASSIST_MANUAL_SCALE = 0.35;
+// Player wall contact: share of the along-wall speed kept on a pure grazing touch.
+// A head-on hit keeps the original (lower) retention; angles in between blend.
+const PLAYER_WALL_GRAZE_RETENTION = 1;
+
+function wrapAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+// 0 for a head-on wall hit, 1 for a pure grazing touch. Only the player outside knockback
+// slides along the side wall; bots and knocked-back fairies keep the original bounce.
+function getPlayerWallGraze(entity, outwardSpeed, knockback) {
+  if (knockback || entity?.type !== 'player') return 0;
+  const planarSpeed = Math.hypot(entity.velocity.x, entity.velocity.z);
+  if (planarSpeed < 0.001) return 0;
+  return 1 - THREE.MathUtils.clamp(outwardSpeed / planarSpeed, 0, 1);
+}
+
 function getConfig(config = _arenaConfig) {
   return normalizeArenaConfig(config);
 }
@@ -78,6 +102,79 @@ export function getArenaNormalizedDistance(x, y, z, entityRadius = 0, config = _
 
 export function isArenaPointInsideBounds(x, y, z, entityRadius = 0, config = _arenaConfig) {
   return getArenaNormalizedDistance(x, y, z, entityRadius, config) <= 1;
+}
+
+// Planar distance to the side wall (for an entity of the given radius) and the wall's
+// outward normal at the nearest point. Distance is negative when already past the wall.
+export function getArenaWallProximity(position, entityRadius = 0, config = _arenaConfig) {
+  const normalized = getConfig(config);
+  const offset = normalized.collisionOffset;
+  const localX = position.x - offset.x;
+  const localY = position.y - offset.y;
+  const localZ = position.z - offset.z;
+  const { halfWidth, halfDepth } = getArenaLocalHalfExtentsAtHeight(localY, entityRadius, normalized);
+
+  if (normalized.shape === 'rectangular') {
+    const gapX = halfWidth - Math.abs(localX);
+    const gapZ = halfDepth - Math.abs(localZ);
+    if (gapX <= gapZ) return { distance: gapX, normalX: Math.sign(localX) || 1, normalZ: 0 };
+    return { distance: gapZ, normalX: 0, normalZ: Math.sign(localZ) || 1 };
+  }
+
+  const planar = Math.hypot(localX, localZ);
+  if (planar < 0.0001) {
+    return { distance: Math.min(halfWidth, halfDepth), normalX: 1, normalZ: 0 };
+  }
+  const metric = Math.sqrt(
+    (localX * localX) / (halfWidth * halfWidth)
+    + (localZ * localZ) / (halfDepth * halfDepth)
+  );
+  // Measured along the ray from the centre; exact for circular arenas.
+  const distance = planar * (1 / metric - 1);
+  let normalX = localX / (halfWidth * halfWidth);
+  let normalZ = localZ / (halfDepth * halfDepth);
+  const normalLength = Math.hypot(normalX, normalZ) || 1;
+  normalX /= normalLength;
+  normalZ /= normalLength;
+  return { distance, normalX, normalZ };
+}
+
+// Gentle steering assist near the side wall. Returns a new target yaw (Fairy convention:
+// forward = (sin yaw, cos yaw)) turned toward the wall tangent. The turn rate grows as
+// the fairy gets closer (from WALL_ASSIST_RANGE in) and the more directly it heads into
+// the wall; headings that are already along or away from the wall are left alone, and
+// the assist is scaled down while the pilot steers.
+export function applyWallSteerAssist(entity, targetYaw, dt, manualSteering = false, options = {}) {
+  if (!entity?.position || !Number.isFinite(targetYaw) || !(dt > 0)) return targetYaw;
+  if (entity.isDead || (entity.gameState && entity.gameState !== 'active')) return targetYaw;
+
+  const range = options.range ?? WALL_ASSIST_RANGE;
+  const radius = entity.getStaticCollisionRadius?.() ?? entity.radius ?? 0;
+  const wall = getArenaWallProximity(entity.position, radius, options.config ?? _arenaConfig);
+  if (!(wall.distance < range)) return targetYaw;
+
+  const headingX = Math.sin(targetYaw);
+  const headingZ = Math.cos(targetYaw);
+  const into = headingX * wall.normalX + headingZ * wall.normalZ;
+  if (into <= 0) return targetYaw;
+
+  const proximity = THREE.MathUtils.clamp(1 - wall.distance / range, 0, 1);
+  // Turn toward the tangent on the side the fairy is already drifting to.
+  const tangentX = -wall.normalZ;
+  const tangentZ = wall.normalX;
+  let side = headingX * tangentX + headingZ * tangentZ;
+  if (Math.abs(side) < 0.001) {
+    side = (entity.velocity?.x ?? 0) * tangentX + (entity.velocity?.z ?? 0) * tangentZ;
+  }
+  const sign = side >= 0 ? 1 : -1;
+  const goalYaw = Math.atan2(tangentX * sign, tangentZ * sign);
+
+  const manualScale = manualSteering ? WALL_ASSIST_MANUAL_SCALE : 1;
+  const maxTurnRate = options.maxTurnRate ?? WALL_ASSIST_MAX_TURN_RATE;
+  const turnRate = maxTurnRate * proximity * into * manualScale;
+  const maxStep = turnRate * dt;
+  const delta = wrapAngle(goalYaw - targetYaw);
+  return targetYaw + THREE.MathUtils.clamp(delta, -maxStep, maxStep);
 }
 
 export function sampleArenaPointAtHeight(y, entityRadius = 0, config = _arenaConfig, random = Math.random) {
@@ -528,20 +625,21 @@ export class Physics {
         const outwardSpeed = entity.velocity.dot(normal);
         if (outwardSpeed > 0) {
           const knockback = entity.knockbackTimer > 0;
+          const graze = getPlayerWallGraze(entity, outwardSpeed, knockback);
           const bounceScale = knockback ? 1.72 : 1.24;
           entity.velocity.addScaledVector(normal, -outwardSpeed * bounceScale);
 
           const tangentX = -normal.z;
           const tangentZ = normal.x;
           const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
-          const tangentRetention = knockback ? 0.42 : 0.58;
+          const tangentRetention = THREE.MathUtils.lerp(knockback ? 0.42 : 0.58, PLAYER_WALL_GRAZE_RETENTION, graze);
           const inwardSpeed = Math.abs(outwardSpeed) * (knockback ? 0.78 : 0.46);
           entity.velocity.x = -normal.x * inwardSpeed + tangentX * tangentSpeed * tangentRetention;
           entity.velocity.z = -normal.z * inwardSpeed + tangentZ * tangentSpeed * tangentRetention;
 
           const verticalSeed = Math.sin((localX * 0.19) + (localZ * 0.23) + (localY * 0.17));
           const verticalBias = localY > config.height * 0.56 ? -0.26 : 0.24;
-          entity.velocity.y += (verticalBias + verticalSeed * 0.22) * Math.max(0.55, Math.abs(outwardSpeed) * 0.22);
+          entity.velocity.y += (verticalBias + verticalSeed * 0.22) * Math.max(0.55, Math.abs(outwardSpeed) * 0.22) * (1 - graze);
         }
       }
       return;
@@ -564,20 +662,24 @@ export class Physics {
       const outwardSpeed = entity.velocity.dot(normal);
       if (outwardSpeed > 0) {
         const knockback = entity.knockbackTimer > 0;
+        const graze = getPlayerWallGraze(entity, outwardSpeed, knockback);
         const bounceScale = knockback ? 1.84 : (1.24 - roofEdgeBlend * 0.1);
         entity.velocity.addScaledVector(normal, -outwardSpeed * bounceScale);
 
         const tangentX = -normal.z;
         const tangentZ = normal.x;
         const tangentSpeed = entity.velocity.x * tangentX + entity.velocity.z * tangentZ;
-        const tangentRetention = knockback ? 0.38 : (0.54 + roofEdgeBlend * 0.08);
+        const baseTangentRetention = knockback ? 0.38 : (0.54 + roofEdgeBlend * 0.08);
+        const tangentRetention = THREE.MathUtils.lerp(baseTangentRetention, PLAYER_WALL_GRAZE_RETENTION, graze);
         const inwardSpeed = Math.abs(outwardSpeed) * (knockback ? 0.82 : (0.48 + roofEdgeBlend * 0.14));
         entity.velocity.x = -normal.x * inwardSpeed + tangentX * tangentSpeed * tangentRetention;
         entity.velocity.z = -normal.z * inwardSpeed + tangentZ * tangentSpeed * tangentRetention;
 
         const verticalSeed = Math.sin((localX * 0.17) + (localZ * 0.21) + (localY * 0.13));
         const verticalBias = localY > config.roundingStartHeight ? -0.28 : 0.26;
-        entity.velocity.y += (verticalBias + verticalSeed * 0.22) * Math.max(0.52, Math.abs(outwardSpeed) * (knockback ? 0.26 : 0.17));
+        entity.velocity.y += (verticalBias + verticalSeed * 0.22)
+          * Math.max(0.52, Math.abs(outwardSpeed) * (knockback ? 0.26 : 0.17))
+          * (1 - graze);
       }
     }
   }
