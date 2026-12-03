@@ -136,3 +136,10 @@ export const TEAM_COLORS = [
   0x5ef0ff,
   0xffc65e,
 ];
+
+// === TEAM BALANCE (allies assist, the player carries the round) ===
+export const PLAYER_KNOCKBACK_MAX_TIME = 0.6; // s, cap on the player's loss of control after a push (bots keep 1.45-1.9 s)
+export const ALLY_BOT_PUSH_FACTOR = 0.5; // share of the normal push strength that allied bots (team 0) apply
+export const ALLY_BOT_FIRE_RATE_FACTOR = 0.6; // share of the normal fire rate of allied bots (about 40% fewer bursts)
+export const PLAYER_SCOOP_CREDIT_WINDOW_MS = 6000; // a cloud capture this soon after a player hit counts as the player's scoop
+export const PLAYER_SCOOP_BONUS = 10; // objective score for an enemy the player pushed into the cloud

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { CloudMonster } from '../src/entities/CloudMonster.js';
 import { Fairy } from '../src/entities/Fairy.js';
@@ -21,6 +21,9 @@ describe('CloudMonster targeting', () => {
   });
 
   it('keeps the cloud face anchored while pupils track the nearest target', () => {
+    // The cloud sways with the wall clock, which moves the pupil offset around the 0.01 threshold
+    // below. Pin the clock so the test does not depend on when it runs.
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(12000);
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
@@ -53,6 +56,7 @@ describe('CloudMonster targeting', () => {
     expect(Math.abs(cloud._facePivot.rotation.y)).toBeLessThan(0.01);
     expect(Math.abs(cloud._facePivot.rotation.x)).toBeLessThan(0.01);
     expect(Math.abs(pupilL.position.x - baseX)).toBeGreaterThan(0.01);
+    clock.mockRestore();
   });
 
   it('ignores invulnerable freshly spawned fairies as capture candidates', () => {

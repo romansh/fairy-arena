@@ -3,7 +3,7 @@ import { Fairy } from './Fairy.js';
 import {
   BOT_EASY_REACTION, BOT_MEDIUM_REACTION, BOT_HARD_REACTION,
   BOT_DIFFICULTY_KILLS_MEDIUM, BOT_DIFFICULTY_KILLS_HARD,
-  THRUST_FORCE, STALL_SPEED
+  THRUST_FORCE, STALL_SPEED, ALLY_BOT_FIRE_RATE_FACTOR
 } from '../constants.js';
 import { randRange, dist } from '../utils/math.js';
 
@@ -769,15 +769,16 @@ export class Bot extends Fairy {
     this.momentum += 2.0;
   }
 
+  /** Allied bots (the player's team) fire less often than enemy bots; enemies keep the full rate. */
+  _getFireRateFactor() {
+    return inferTeamId(this) === 0 ? ALLY_BOT_FIRE_RATE_FACTOR : 1;
+  }
+
   canFire() {
     if (this.aiState === 'support') {
-      if (!isSupportableTarget(this, this.targetEntity)) return false;
-      if (this._supportThreatGap > 5.6) return false;
-      if ((this.targetEntity.health ?? 100) <= 35) return false;
-      const supportDistance = dist(this.position, this.targetEntity.position);
-      if (supportDistance < 3.6 || supportDistance > this._supportRange) return false;
-      if (performance.now() - this.lastFireTime < this._botFireCooldown * 0.82) return false;
-      return super.canFire();
+      // Support used to fire a rescue shot at the endangered teammate to push it away from the
+      // cloud. Shots now pass through teammates, so such a shot would push nobody: hold fire.
+      return false;
     }
 
     if (!isEnemyTarget(this, this.targetEntity)) return false;
@@ -786,7 +787,7 @@ export class Bot extends Fairy {
     const maxRange = this._engageRange * THREE.MathUtils.clamp(1.0 + (aggressionMul - 1.0) * 0.8, 0.88, 1.35);
     const minRange = THREE.MathUtils.lerp(4.6, 3.6, THREE.MathUtils.clamp((aggressionMul - 0.85) / 0.6, 0, 1));
     if (distance < minRange || distance > maxRange) return false;
-    const fireCooldown = this._botFireCooldown / THREE.MathUtils.clamp(aggressionMul, 1, 1.35);
+    const fireCooldown = this._botFireCooldown / THREE.MathUtils.clamp(aggressionMul, 1, 1.35) / this._getFireRateFactor();
     if (performance.now() - this.lastFireTime < fireCooldown) return false;
     return super.canFire();
   }

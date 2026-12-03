@@ -6,6 +6,7 @@ import {
   AUTO_FIRE_RANGE, AUTO_FIRE_FRAME_MARGIN, AUTO_FIRE_BURST_COOLDOWN, AUTO_FIRE_SCAN_INTERVAL,
 } from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds } from '../core/Physics.js';
+import { getFairyTeamId } from './CombatSystem.js';
 
 const _spawnPos = new THREE.Vector3();
 const _tmpTargets = [];
@@ -120,9 +121,12 @@ export function getPlayerShotDirection(origin, camera, fallbackDirection, target
   camera.getWorldDirection(_cameraAimDir).normalize();
   let hitDistance = maxRange;
   let hitFound = false;
+  // Shots fly through teammates, so the aim point must not converge on one either.
+  const ownerTeam = getFairyTeamId(owner);
 
   for (const entity of targets) {
     if (!entity || entity === owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+    if (ownerTeam !== null && getFairyTeamId(entity) === ownerTeam) continue;
     const aimRadius = Math.max(
       getEntityAimRadius(entity, camera.position),
       getEntityAimRadius(entity, origin),
@@ -359,7 +363,7 @@ export class MomentumWeapon {
       _autoDir.subVectors(candidate.position, origin);
       if (_autoDir.lengthSq() < 1e-6) continue;
       _autoDir.normalize();
-      // Only lock on when the shot would really land: no tree, wall, cloud or ally in between.
+      // Only lock on when the shot would really land: no tree, wall or cloud in between (allies are shot through).
       if (this._traceShot(owner, origin, _autoDir, fairies, cloud, spatialGrid).hit === candidate) {
         state.target = candidate;
         break;
@@ -458,9 +462,13 @@ export class MomentumWeapon {
       ? (spatialGrid.queryRayInto(origin, dir, LASER_RANGE, _rayCandidates), _rayCandidates)
       : fairies;
 
+    // No friendly fire: shots fly through teammates.
+    const shooterTeam = getFairyTeamId(fairy);
+
     for (let i = 0; i < hitCandidates.length; i++) {
       const target = hitCandidates[i];
       if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
+      if (shooterTeam !== null && getFairyTeamId(target) === shooterTeam) continue;
 
       const distance = intersectRayMovingSphere(
         origin,
@@ -800,8 +808,10 @@ export class MomentumWeapon {
       let hitEntity = null;
       let hitCloud = false;
       let hitDistance = step + 1;
+      const boltTeam = getFairyTeamId(bolt.owner);
       for (const entity of fairies) {
         if (entity === bolt.owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+        if (boltTeam !== null && getFairyTeamId(entity) === boltTeam) continue;
         const distance = this._intersectSegmentMovingSphere(
           bolt.previousPosition,
           bolt.position,
@@ -1158,8 +1168,10 @@ export class MomentumWeapon {
       if (r.hasExploded) continue;
 
       let proximityHit = false;
+      const rocketTeam = getFairyTeamId(r.owner);
       for (const e of entities) {
         if (e.isDead || e === r.owner || e.type === 'rocket') continue;
+        if (rocketTeam !== null && getFairyTeamId(e) === rocketTeam) continue;
         const aimRadius = getEntityAimRadius(e, r.position);
 
         const sweptHit = this._intersectSegmentMovingSphere(

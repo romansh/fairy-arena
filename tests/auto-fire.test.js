@@ -155,7 +155,7 @@ describe('player auto-fire', () => {
     expect(shots[0].hitEntity).toBe(visible);
   });
 
-  it('does not shoot through a teammate standing in the line of fire', () => {
+  it('shoots through a teammate and hits the enemy behind', () => {
     const weapon = new MomentumWeapon();
     const player = createPlayer();
     const ally = createBot(2, new THREE.Vector3(0, 5, -6), { teamId: 0 });
@@ -164,8 +164,9 @@ describe('player auto-fire', () => {
     at(1000);
     const shots = weapon.update([player, ally, enemy], 1 / 60, scene, createArena(), null, createCamera());
 
-    expect(shots).toHaveLength(0);
-    expect(weapon.getAutoFireTarget()).toBeNull();
+    expect(weapon.getAutoFireTarget()).toBe(enemy);
+    expect(shots).toHaveLength(1);
+    expect(shots[0].hitEntity).toBe(enemy);
   });
 
   it('paces bursts with the auto-fire cooldown, and a click cannot shorten it', () => {

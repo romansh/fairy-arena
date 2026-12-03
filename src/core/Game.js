@@ -36,6 +36,7 @@ import { clamp } from '../utils/math.js';
 import { getArenaFloorY } from './Physics.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { SpatialGrid } from '../utils/SpatialGrid.js';
+import { PLAYER_SCOOP_BONUS, PLAYER_SCOOP_CREDIT_WINDOW_MS } from '../constants.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -1874,15 +1875,21 @@ export class Game {
     );
   }
 
-  _showCloudCaptureAlert(bot) {
+  /** `creditedToPlayer`: the player pushed this enemy into the cloud (see `_consumePlayerScoopCredit`). */
+  _showCloudCaptureAlert(bot, creditedToPlayer = false) {
     if (!bot || !this.hud) return;
     const isPlayerTeam = bot.teamId === 0;
     const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
     const remaining = this._getTeamActiveCount(bot.teamId);
-    const remainingLabel = isPlayerTeam
-      ? (remaining === 1 ? 'ally still in' : 'allies still in')
-      : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
-    const message = `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    let message;
+    if (creditedToPlayer && !isPlayerTeam) {
+      message = `You scooped ${label}! ${remaining} ${remaining === 1 ? 'enemy' : 'enemies'} left.`;
+    } else {
+      const remainingLabel = isPlayerTeam
+        ? (remaining === 1 ? 'ally still in' : 'allies still in')
+        : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
+      message = `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    }
     this.hud.showCaptureAlert(message, this._getTeamColorHex(bot), 'capture');
   }
 
@@ -2024,6 +2031,8 @@ export class Game {
 
   _applyPlayerHitScore(target, worldPos = null) {
     if (!target || target.type !== 'bot') return 0;
+    // Shots pass through teammates, so there is no friendly-fire penalty any more.
+    if (this._isPlayerTeam(target)) return 0;
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
     return delta;
@@ -2045,6 +2054,17 @@ export class Game {
     this._addObjectiveScore(25, target.position, 'Target hit +25');
   }
 
+  /**
+   * Did the player push this enemy into the cloud? True when the player hit it within the
+   * last PLAYER_SCOOP_CREDIT_WINDOW_MS (stamped in `_onPlasmaImpact`). The stamp is spent either way.
+   */
+  _consumePlayerScoopCredit(bot) {
+    const stamp = bot?.lastPlayerHitAt;
+    if (bot) bot.lastPlayerHitAt = null;
+    if (!Number.isFinite(stamp) || this._isPlayerTeam(bot)) return false;
+    return performance.now() - stamp <= PLAYER_SCOOP_CREDIT_WINDOW_MS;
+  }
+
   _registerCloudCapture(botId) {
     const bot = this.bots.find((entity) => entity.id === botId);
     if (!bot) return;
@@ -2064,8 +2084,12 @@ export class Game {
     } else {
       this.audio.play('capture', 0.45);
     }
-    this._showCloudCaptureAlert(bot);
+    const creditedToPlayer = this._consumePlayerScoopCredit(bot);
+    this._showCloudCaptureAlert(bot, creditedToPlayer);
     this.scoring.onBotCapturedByCloud(botId);
+    if (creditedToPlayer) {
+      this._addObjectiveScore(PLAYER_SCOOP_BONUS, bot.position, `Scoop +${PLAYER_SCOOP_BONUS}`);
+    }
     this._updateTeamObjectivesUI();
     if (this._isTeamFullyCaptured(bot.teamId)) {
       this._handleFullTeamCapture(bot.teamId);
@@ -2885,6 +2909,8 @@ export class Game {
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
+        // Remember who pushed it: a cloud capture soon after counts as the player's scoop.
+        if (!this._isPlayerTeam(hit.entity)) hit.entity.lastPlayerHitAt = performance.now();
       }
       this._awardObjectiveHitBonus(hit.entity, shot.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
