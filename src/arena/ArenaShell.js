@@ -844,6 +844,24 @@ function addInstancedCeilingStripeMeshes(root, instances, buildGeometry, neonEna
   }
 }
 
+// Opaque meshes with the same geometry and identical material parameters render the same pixels
+// whatever their draw order, so they can share one instanced draw. Transparent decor is left as
+// separate meshes on purpose: every transparent mesh owns a depth-sorted slot among the other
+// transparent objects (glass wall, ceiling, trees), and merging would move that slot.
+function createOpaqueInstances(geometry, material, placements) {
+  const mesh = new THREE.InstancedMesh(geometry, material, placements.length);
+  const dummy = new THREE.Object3D();
+  placements.forEach((placement, index) => {
+    dummy.position.copy(placement.position);
+    dummy.quaternion.identity();
+    if (placement.lookAt) dummy.lookAt(placement.lookAt);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(index, dummy.matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
 function tagAccentMesh(mesh, role, neonEnabled, axis = 'none') {
   mesh.userData = {
     ...(mesh.userData ?? {}),
@@ -946,6 +964,26 @@ function addCylindricalAccents(root, config) {
     { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
   );
 
+  if (!dividerNeonEnabled) {
+    const placements = [];
+    for (let index = 0; index < ribCount; index++) {
+      const angle = (index / ribCount) * Math.PI * 2;
+      const position = new THREE.Vector3(Math.cos(angle) * (radius - 0.3), config.height * 0.5, Math.sin(angle) * (radius - 0.3));
+      placements.push({ position, lookAt: new THREE.Vector3(0, position.y, 0) });
+    }
+    root.add(tagAccentMesh(
+      createOpaqueInstances(
+        new THREE.BoxGeometry(0.06, config.height - 2.4, 0.06),
+        createStripeMaterial(getLedColor(0), false, { emissiveIntensity: 0.36, opacity: 0.8, transparent: true, depthWrite: false }),
+        placements,
+      ),
+      'divider-stripe',
+      false,
+      'radial',
+    ));
+    return;
+  }
+
   for (let index = 0; index < ribCount; index++) {
     const ledColor = getLedColor(index);
     const light = tagAccentMesh(
@@ -980,11 +1018,25 @@ function addRectangularAccents(root, config) {
     [halfWidth - 0.45, -halfDepth + 0.45],
   ];
 
-  for (const [x, z] of cornerPositions) {
-    const column = new THREE.Mesh(new THREE.BoxGeometry(0.42, config.height - 0.4, 0.42), ribMat);
-    column.position.set(x, config.height * 0.5, z);
-    root.add(column);
+  const cornerPlacements = cornerPositions.map(([x, z]) => ({ position: new THREE.Vector3(x, config.height * 0.5, z) }));
+  const cornerColumns = createOpaqueInstances(new THREE.BoxGeometry(0.42, config.height - 0.4, 0.42), ribMat, cornerPlacements);
+  cornerColumns.name = 'arena-corner-columns';
+  root.add(cornerColumns);
 
+  if (!dividerNeonEnabled) {
+    root.add(tagAccentMesh(
+      createOpaqueInstances(
+        new THREE.BoxGeometry(0.08, config.height - 1.2, 0.08),
+        createStripeMaterial(ARENA_ROLE_COLORS.accent, false, { emissiveIntensity: 0.3, opacity: 0.82, transparent: true }),
+        cornerPlacements,
+      ),
+      'divider-stripe',
+      false,
+      'corner',
+    ));
+  }
+
+  for (const [x, z] of dividerNeonEnabled ? cornerPositions : []) {
     const strip = tagAccentMesh(
       new THREE.Mesh(
         new THREE.BoxGeometry(0.08, config.height - 1.2, 0.08),
@@ -1040,6 +1092,24 @@ function addRectangularAccents(root, config) {
   const dividerHeight = Math.max(2.2, config.height - 1.6);
   const dividerY = dividerHeight * 0.5 + 0.4;
   const dividerGeometry = new THREE.BoxGeometry(0.08, dividerHeight, 0.08);
+
+  if (!dividerNeonEnabled) {
+    // Without glow every divider gets the same opaque structural material.
+    const dividerMat = createStripeMaterial(getLedColor(0), false, { emissiveIntensity: 0.28, opacity: 0.78, transparent: true, depthWrite: false });
+    const xPlacements = widthLayout.centers.flatMap((x) => [
+      { position: new THREE.Vector3(x, dividerY, -halfDepth + 0.2) },
+      { position: new THREE.Vector3(x, dividerY, halfDepth - 0.2) },
+    ]);
+    const zPlacements = depthLayout.centers.flatMap((z) => [
+      { position: new THREE.Vector3(-halfWidth + 0.2, dividerY, z) },
+      { position: new THREE.Vector3(halfWidth - 0.2, dividerY, z) },
+    ]);
+    root.add(
+      tagAccentMesh(createOpaqueInstances(dividerGeometry, dividerMat, xPlacements), 'divider-stripe', false, 'x'),
+      tagAccentMesh(createOpaqueInstances(dividerGeometry, dividerMat, zPlacements), 'divider-stripe', false, 'z'),
+    );
+    return;
+  }
 
   for (let index = 0; index < widthLayout.centers.length; index++) {
     const ledColor = getLedColor(index + depthLayout.centers.length * 2);
