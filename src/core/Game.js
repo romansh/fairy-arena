@@ -40,6 +40,7 @@ import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { SpatialGrid } from '../utils/SpatialGrid.js';
 import { PLAYER_SCOOP_BONUS, PLAYER_SCOOP_CREDIT_WINDOW_MS } from '../constants.js';
+import { getPlatform, getAnalytics } from '../platform/index.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -146,6 +147,11 @@ export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this._allowStoredAudioOverrides = options.allowStoredAudioOverrides !== false;
+    // Portal SDK facade + funnel analytics: shared with main.js, injectable for tests, no-ops without the SDK.
+    this.platform = options.platform ?? getPlatform();
+    this.analytics = options.analytics ?? getAnalytics();
+    this.platform.init?.();
+    this.analytics.attachLifecycle?.();
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
     this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
@@ -582,6 +588,56 @@ export class Game {
     this._pointerLockLostPending = false;
     this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main', auto: true });
     return this.pauseMenu?.isPaused === true;
+  }
+
+  // --- portal SDK / funnel hooks (no-ops while this.platform / this.analytics are missing) ---
+
+  /**
+   * Called every frame with the frozen state. A pause that interrupts a live round is a gameplay
+   * break for the portal; the matching resume starts gameplay again. A pause over the attract
+   * screen or a round overlay is not (the round was not live). `_platformLive` is the live state
+   * of the last running frame.
+   */
+  _notePlatformPause(paused) {
+    if (paused) {
+      if (this._platformPaused) return;
+      this._platformPaused = true;
+      if (!this._platformLive) return;
+      this.platform?.gameplayStop?.();
+      this.analytics?.track?.('pause_opened', { round: this._getRoundNumber() });
+      return;
+    }
+    const wasPaused = this._platformPaused === true;
+    this._platformPaused = false;
+    this._platformLive = this.platform ? this._isAutoPauseEligible() : false;
+    if (wasPaused && this._platformLive) this.platform?.gameplayStart?.();
+  }
+
+  /**
+   * A round becomes interactive when the start flow enters its handoff: the attract-screen click,
+   * the automatic start of the next round and the rejoin after a death all go through it.
+   */
+  _notePlatformRoundStart() {
+    const handoff = this.startFlow?.isHandoff?.() === true;
+    const started = handoff && this._platformHandoffSeen !== true;
+    this._platformHandoffSeen = handoff;
+    if (!started) return;
+    this._platformLive = true;
+    this.platform?.gameplayStart?.();
+    this.analytics?.trackOnce?.('play_clicked');
+    this.analytics?.track?.('round_start', { round: this._getRoundNumber() });
+  }
+
+  /** The player's team won the round. `completedRounds` already counts this win. */
+  _notePlatformRoundWin(completedRounds, roundLimit, reachedMastery) {
+    this._platformLive = false;
+    this.platform?.gameplayStop?.();
+    const seconds = Math.max(0, (this._roundDurationSec ?? 0) - (this._roundTimeRemainingSec ?? 0));
+    this.analytics?.track?.('round_win', { round: this._getRoundNumber(), seconds: Math.round(seconds), overtime: this._overtimeTriggered === true });
+    if (roundLimit > 0) this.platform?.reportProgress?.((completedRounds / roundLimit) * 100);
+    if (!reachedMastery) return;
+    this.platform?.happyTime?.();
+    this.analytics?.track?.('game_complete');
   }
 
   /** Shows the on-screen pause button only while a pause is possible (not in attract / overlays). */
@@ -2188,6 +2244,7 @@ export class Game {
       const reachedMastery = completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
       this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
+      this._notePlatformRoundWin(completedAfterWin, roundLimit, reachedMastery);
       this._spawnTreeFireworks();
       const fallbackSlot = Math.max(0, completedAfterWin - 1);
       const awardSlot = Number.isFinite(awardedRoundIndex) ? awardedRoundIndex : (firstEmptySlotBeforeWin >= 0 ? firstEmptySlotBeforeWin : fallbackSlot);
@@ -2261,6 +2318,7 @@ export class Game {
     if (!target || target.type !== 'bot') return 0;
     // Shots pass through teammates, so there is no friendly-fire penalty any more.
     if (this._isPlayerTeam(target)) return 0;
+    this.analytics?.trackOnce?.('first_hit');
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
     this.hud.showScorePopup?.(delta, worldPos ?? target.position);
@@ -2460,6 +2518,8 @@ export class Game {
     if (!this._running) return;
     requestAnimationFrame(this._update);
 
+    this._notePlatformPause(this._isGamePaused());
+
     // Skip game logic when paused
     if (this._isGamePaused()) {
       this.hud?.show?.();
@@ -2501,6 +2561,7 @@ export class Game {
       this._resetCombatLoop({ rebuildBots: true });
     }
     this.startFlow.update(rawDt, this.input);
+    this._notePlatformRoundStart();
     this.respawnFlow.update(rawDt, this.input);
     const roundInteractive = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
@@ -3010,6 +3071,7 @@ export class Game {
       this.combat.applyRecoil(shot.owner, shot.direction, shot.power * 2.8);
       emitLauncherBackblast(this.particles, shot.owner, shot.direction);
       if (shot.owner === this.player) {
+        this.analytics?.trackOnce?.('first_shot');
         this.juice?.addScreenShake?.(0.03);
         this.hud?.pulseCrosshairFire?.(120);
       }
