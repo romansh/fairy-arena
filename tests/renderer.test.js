@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Renderer, buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
+import { FOLLOW_CAMERA_OFFSET, Renderer, buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
 
 describe('Renderer follow camera', () => {
   it('uses an over-the-shoulder follow pose instead of a centered chase pose', () => {
@@ -17,6 +17,34 @@ describe('Renderer follow camera', () => {
     expect(pose.desiredPos.x).toBeGreaterThan(0.8);
     expect(pose.desiredPos.z).toBeLessThan(-3);
     expect(pose.lookAt.y).toBeGreaterThan(3);
+  });
+
+  it('pulls the default follow camera back and up by roughly 15-20% from the old pose', () => {
+    const previous = new THREE.Vector3(0.88, 1.88, 3.2);
+    const current = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
+    const ratio = current.length() / previous.length();
+    expect(ratio).toBeGreaterThan(1.15);
+    expect(ratio).toBeLessThan(1.2);
+    expect(current.z).toBeGreaterThan(previous.z * 1.15);
+    expect(current.y).toBeGreaterThan(previous.y * 1.15);
+  });
+
+  it('places the default camera behind and above a fairy that looks along +Z', () => {
+    const target = {
+      position: new THREE.Vector3(0, 2, 0),
+      velocity: new THREE.Vector3(),
+      getLookDirection(out) {
+        return out.set(0, 0, 1);
+      },
+    };
+    const pose = buildFollowCameraPose(
+      target,
+      new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z),
+    );
+    expect(pose.desiredPos.z).toBeCloseTo(-FOLLOW_CAMERA_OFFSET.z, 5);
+    expect(pose.desiredPos.y).toBeCloseTo(2 + FOLLOW_CAMERA_OFFSET.y, 5);
+    expect(pose.desiredPos.x).toBeGreaterThan(0.9);
+    expect(pose.lookAt.z).toBeGreaterThan(10);
   });
 
   it('keeps a normalized forward direction for free spectator-style yaw and pitch', () => {

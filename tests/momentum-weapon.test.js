@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { MomentumWeapon, getRocketSpawnPosition, getPlayerShotDirection, getPlayerVisualOrigin } from '../src/systems/MomentumWeapon.js';
-import { buildFollowCameraPose } from '../src/core/Renderer.js';
+import { buildFollowCameraPose, FOLLOW_CAMERA_OFFSET } from '../src/core/Renderer.js';
 import { Rocket } from '../src/entities/Rocket.js';
 import { FAIRY_AIM_COLLISION_RADIUS } from '../src/constants.js';
 import { getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
@@ -141,7 +141,7 @@ describe('MomentumWeapon ricochets', () => {
         return out.set(0, 0, 1);
       },
     };
-    const pose = buildFollowCameraPose(fairy, new THREE.Vector3(0.88, 1.88, 3.2));
+    const pose = buildFollowCameraPose(fairy, new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z));
     const camera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
     camera.position.copy(pose.desiredPos);
     camera.lookAt(pose.lookAt);
@@ -452,7 +452,7 @@ describe('MomentumWeapon ricochets', () => {
     staleCamera.lookAt(new THREE.Vector3(0, 2.22, 12));
     staleCamera.updateMatrixWorld(true);
 
-    const freshPose = buildFollowCameraPose(fairy, new THREE.Vector3(0.88, 1.88, 3.2));
+    const freshPose = buildFollowCameraPose(fairy, new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z));
     const freshCamera = new THREE.PerspectiveCamera(75, 1, 0.1, 200);
     freshCamera.position.copy(freshPose.desiredPos);
     freshCamera.lookAt(freshPose.lookAt);

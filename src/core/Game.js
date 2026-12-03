@@ -2030,6 +2030,16 @@ export class Game {
     });
   }
 
+  /** Active enemies for the HUD's off-screen arrow; the array is reused every frame. */
+  _collectHudEnemies() {
+    const list = this._hudEnemyList ?? (this._hudEnemyList = []);
+    list.length = 0;
+    for (const bot of this.bots) {
+      if (this._isEnemyForCrosshair(bot)) list.push(bot);
+    }
+    return list;
+  }
+
   _syncObjectiveFlags() {
     for (const bot of this.bots) {
       bot.isObjective = false;
@@ -2253,12 +2263,14 @@ export class Game {
     if (this._isPlayerTeam(target)) return 0;
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+    this.hud.showScorePopup?.(delta, worldPos ?? target.position);
     return delta;
   }
 
   _addObjectiveScore(points, worldPos, label = null) {
     this.scoring.score += points;
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+    this.hud.showScorePopup?.(points, worldPos);
     if (worldPos) {
       this.particles.emit('chargeGlow', worldPos, { count: 8, scale: 1.2, color: 0xffd766 });
     }
@@ -2304,7 +2316,10 @@ export class Game {
     }
     const creditedToPlayer = this._consumePlayerScoopCredit(bot);
     this._showCloudCaptureAlert(bot, creditedToPlayer);
-    this.scoring.onBotCapturedByCloud(botId);
+    const scoreBeforeScoop = this.scoring.score;
+    if (this.scoring.onBotCapturedByCloud(botId)) {
+      this.hud?.showScorePopup?.(this.scoring.score - scoreBeforeScoop, bot.position);
+    }
     if (creditedToPlayer) {
       this._addObjectiveScore(PLAYER_SCOOP_BONUS, bot.position, `Scoop +${PLAYER_SCOOP_BONUS}`);
     }
@@ -2481,6 +2496,8 @@ export class Game {
     const celebrationActive = this._finalVictoryCelebration?.active === true;
 
     if (this.startFlow?.shouldSpectate?.() && this.input.wasClicked) {
+      // The player's round starts here: demo-battle alerts must not leak into it.
+      this.hud?.clearAlerts?.();
       this._resetCombatLoop({ rebuildBots: true });
     }
     this.startFlow.update(rawDt, this.input);
@@ -2814,7 +2831,7 @@ export class Game {
 
     if ((this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate()) && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
-      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
+      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring, this._collectHudEnemies());
       if (this.startFlow.isGameplayActive()) this._refreshPointerLockHint();
       else this.hud.hidePointerLockHint?.();
     } else {

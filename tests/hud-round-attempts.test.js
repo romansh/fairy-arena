@@ -11,7 +11,7 @@ describe('HUD round attempts', () => {
 
     HUD.prototype.updateRoundProgress.call(hud, 2, 4, [3, 2, 1, 0]);
 
-    expect(hud._totalAttemptsBadge.textContent).toBe('Total: 6');
+    expect(hud._totalAttemptsBadge.textContent).toBe('Attempts: 6');
   });
 
   it('keeps the current round highlighted and visible even when attempts are zero', () => {

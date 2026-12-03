@@ -39,6 +39,11 @@ export function getSpectatorFocusPoint(allEntities = [], arenaConfig = DEFAULT_A
   return target;
 }
 
+// Over-the-shoulder follow camera offset: x = sideways, y = up, z = behind the fairy.
+// Pulled back and up by about 18% from the original (0.88, 1.88, 3.2) so the player's own
+// fairy covers clearly less of the screen centre.
+export const FOLLOW_CAMERA_OFFSET = Object.freeze({ x: 1.04, y: 2.22, z: 3.78 });
+
 export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   const forward = reusable.forward ?? new THREE.Vector3();
   const side = reusable.side ?? new THREE.Vector3();
@@ -191,8 +196,8 @@ export class Renderer {
     // camera state
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
-    this._cameraOffset = new THREE.Vector3(0.88, 1.88, 3.2);
-    this._baseFollowOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._cameraOffset = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
+    this._baseFollowOffset = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
     this._baseCameraFov = 75;
 
     // reusable vectors to avoid per-frame allocations
