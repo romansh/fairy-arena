@@ -465,9 +465,11 @@ export class HUD {
     const pick = (m, c, n, l = n) => (mobile ? m : compact ? c : large ? l : n);
     const margin = pick(10, 14, 18, 22);
 
-    // Round progress chip, top right.
+    // Round progress chip, top right, to the left of the pause button that owns the corner
+    // (#pause-button in index.html: 40 px wide, 46 px on touch, 12 px from the edge, 8 px on narrow screens).
+    const pauseButtonReserve = (width <= 760 ? 8 : 12) + 46 + 8;
     this._roundProgress.style.top = `${margin}px`;
-    this._roundProgress.style.right = `${margin}px`;
+    this._roundProgress.style.right = `${pauseButtonReserve}px`;
     this._roundProgress.style.padding = mobile ? '5px 9px 6px' : '6px 12px 7px';
     this._roundProgress.style.gap = mobile ? '4px' : '5px';
     if (this._roundLabelEl) {
