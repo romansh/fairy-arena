@@ -270,6 +270,40 @@ describe('Input pointer-lock policy', () => {
     expect(input.isPointerLockUnavailable).toBe(true);
   });
 
+  it('a timer that fires late (busy page) waits once more for the answer queued behind it', () => {
+    vi.useFakeTimers();
+    let clock = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const refused = vi.fn();
+    input.onPointerLockRefused(refused);
+    click();
+    clock += 1900; // the page was stuck: the 800 ms timer only runs now
+    vi.advanceTimersByTime(800);
+    expect(refused).not.toHaveBeenCalled();
+    expect(input.isLockRequestPending).toBe(true);
+    lockCanvas(input, canvas); // the grant was queued right behind the timer
+    vi.advanceTimersByTime(2000);
+    expect(refused).not.toHaveBeenCalled();
+    expect(input.controlMode).toBe('locked');
+    nowSpy.mockRestore();
+  });
+
+  it('a late timer still gives up when no answer follows', () => {
+    vi.useFakeTimers();
+    let clock = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const refused = vi.fn();
+    input.onPointerLockRefused(refused);
+    click();
+    clock += 1900;
+    vi.advanceTimersByTime(800);
+    clock += 3000; // stuck again: the grace is not extended a second time
+    vi.advanceTimersByTime(400);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(input.isLockRequestPending).toBe(false);
+    nowSpy.mockRestore();
+  });
+
   it('a granted lock cancels the timeout', () => {
     vi.useFakeTimers();
     const refused = vi.fn();

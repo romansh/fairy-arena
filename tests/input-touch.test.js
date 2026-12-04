@@ -245,6 +245,32 @@ describe('Input touch controls', () => {
     });
   });
 
+  it('a tap on the UI above the canvas also switches to touch controls', () => {
+    expect(input.inputMode).toBe('mouse');
+    input._onAnyTouch();
+    expect(input.inputMode).toBe('touch');
+    expect(input.wantsPointerLock).toBe(false);
+  });
+
+  it('the emulated mouse events that follow a UI tap are not taken for a real mouse', () => {
+    input._onAnyTouch();
+    input._onMove({ clientX: 100, clientY: 100 });
+    input._onMove({ clientX: 180, clientY: 140 });
+    input._onDown({ button: 0, preventDefault() {} });
+    expect(input.inputMode).toBe('touch');
+    expect(input.wasClicked).toBe(false);
+  });
+
+  it('listens for touches on the whole page, passively, so UI buttons keep their clicks', () => {
+    const added = [];
+    mountDom({ addEventListener: (type, handler, options) => added.push({ type, options }) });
+    const pageInput = new Input(createFakeCanvas());
+    const pageTouch = added.filter((entry) => entry.type === 'touchstart' || entry.type === 'touchend');
+    expect(pageTouch.map((entry) => entry.type).sort()).toEqual(['touchend', 'touchstart']);
+    for (const entry of pageTouch) expect(entry.options).toMatchObject({ capture: true, passive: true });
+    pageInput.destroy();
+  });
+
   it('never asks for the pointer lock on touch', () => {
     const canvas = createFakeCanvas({ requestPointerLock: vi.fn(() => Promise.resolve()) });
     const touchInput = new Input(canvas);

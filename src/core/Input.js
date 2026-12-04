@@ -10,6 +10,10 @@ const STEER_KEYS = new Set([...ARROW_KEYS, 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
 // A pointer-lock request that has neither succeeded nor failed after this long counts as refused.
 const LOCK_REQUEST_TIMEOUT_MS = 800;
+// When that timer itself fires this late, the page was busy (first frames after the click on a
+// slow machine) and the browser's answer may be queued right behind it: wait this much longer once.
+const LOCK_TIMEOUT_STALL_MS = 200;
+const LOCK_TIMEOUT_GRACE_MS = 350;
 // Mouse events this soon after a touch are the browser's emulation of that touch, not a mouse.
 const TOUCH_MOUSE_GRACE_MS = 800;
 // The cursor has to really move (px) before it takes steering back from the keys: browsers
@@ -121,6 +125,7 @@ export class Input {
     this._onTouchMove = this._onTouchMove.bind(this);
     this._onTouchEnd = this._onTouchEnd.bind(this);
     this._onTouchCancel = this._onTouchCancel.bind(this);
+    this._onAnyTouch = this._onAnyTouch.bind(this);
     this._onKeyDown = this._onKeyDown.bind(this);
     this._onKeyUp = this._onKeyUp.bind(this);
     this._onBlur = this._onBlur.bind(this);
@@ -132,6 +137,10 @@ export class Input {
     canvas.addEventListener('touchmove', this._onTouchMove, { passive: false });
     canvas.addEventListener('touchend', this._onTouchEnd, { passive: false });
     canvas.addEventListener('touchcancel', this._onTouchCancel);
+    // Taps on the UI above the canvas (PLAY, the pause button, overlays) never reach the canvas
+    // listeners, yet the browser follows them with emulated mouse events all the same.
+    window.addEventListener('touchstart', this._onAnyTouch, { capture: true, passive: true });
+    window.addEventListener('touchend', this._onAnyTouch, { capture: true, passive: true });
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
     document.addEventListener('pointerlockerror', this._onPointerLockError);
     window.addEventListener('keydown', this._onKeyDown);
@@ -220,6 +229,16 @@ export class Input {
   }
 
   // --- Touch: relative virtual stick + second-finger brake ---
+
+  /**
+   * Any touch anywhere on the page, including the UI above the canvas. It only notes that the
+   * player is on a touch screen (touch controls and copy, no pointer lock) and when, so the
+   * emulated mouse events that follow a tap are not taken for a real mouse.
+   */
+  _onAnyTouch() {
+    this._lastTouchAt = now();
+    this.setInputMode('touch');
+  }
 
   _onTouchStart(e) {
     // No scrolling, zooming or long-press menu on the canvas.
@@ -421,11 +440,19 @@ export class Input {
     if (result && typeof result.catch === 'function') {
       result.catch(() => this._handleLockRefused(requestId));
     }
-    this._lockTimeout = setTimeout(() => {
-      this._lockTimeout = null;
-      this._handleLockRefused(requestId);
-    }, LOCK_REQUEST_TIMEOUT_MS);
+    this._lockTimeout = setTimeout(() => this._onLockTimeout(requestId, false), LOCK_REQUEST_TIMEOUT_MS);
     return true;
+  }
+
+  _onLockTimeout(requestId, graceUsed) {
+    this._lockTimeout = null;
+    if (requestId !== this._lockRequestId || this._lockRequestedAt === -Infinity || this._pointerLocked) return;
+    const lateMs = now() - this._lockRequestedAt - LOCK_REQUEST_TIMEOUT_MS;
+    if (!graceUsed && lateMs > LOCK_TIMEOUT_STALL_MS) {
+      this._lockTimeout = setTimeout(() => this._onLockTimeout(requestId, true), LOCK_TIMEOUT_GRACE_MS);
+      return;
+    }
+    this._handleLockRefused(requestId);
   }
 
   /** Player preference "Mouse capture". Off: clicks never ask for the pointer lock. */
@@ -450,7 +477,8 @@ export class Input {
   }
 
   get isLockRequestPending() {
-    return !this._pointerLocked && now() - this._lockRequestedAt < LOCK_REQUEST_TIMEOUT_MS;
+    // _lockRequestedAt is reset as soon as the request is answered or given up on.
+    return !this._pointerLocked && this._lockRequestedAt !== -Infinity;
   }
 
   /** 'touch' | 'locked' | 'cursor' (see the class comment). */
@@ -688,6 +716,8 @@ export class Input {
     this._canvas.removeEventListener('touchmove', this._onTouchMove);
     this._canvas.removeEventListener('touchend', this._onTouchEnd);
     this._canvas.removeEventListener('touchcancel', this._onTouchCancel);
+    window.removeEventListener('touchstart', this._onAnyTouch, { capture: true });
+    window.removeEventListener('touchend', this._onAnyTouch, { capture: true });
     document.removeEventListener('pointerlockchange', this._onPointerLockChange);
     document.removeEventListener('pointerlockerror', this._onPointerLockError);
     window.removeEventListener('keydown', this._onKeyDown);
