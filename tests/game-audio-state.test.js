@@ -647,6 +647,34 @@ describe('developer controls', () => {
     }
   });
 
+  it('RESTART and MAIN MENU undo the pause state themselves, so the title screen is shown again', () => {
+    // The menu closes itself after these two, and a closed menu no longer runs the resume path.
+    for (const action of ['onMainMenu', 'restart']) {
+      const game = createGame();
+      game.arenaConfig = { shape: 'spherical', width: 48, depth: 48, height: 25, roundCount: 10 };
+      game.runtimeTuning = { initialTeamSize: 3 };
+      game._getCurrentTeamSize = () => 3;
+      game._updateTeamObjectivesUI = vi.fn();
+      game._getCompletedRoundCount = () => 0;
+      game._getRoundLimit = () => 10;
+      game._roundClearCounts = [];
+      game._setPointerLockHintMessage = vi.fn();
+      game._setRoundOverlaySuppressedForPause = vi.fn();
+      game._syncPauseButton = vi.fn();
+      const order = [];
+      game._finalizePauseResume = vi.fn(() => order.push('finalize'));
+      game._resetRound = vi.fn(() => order.push('reset'));
+      game._openPauseMenu({ toggle: false, releasePointerLock: false, defaultView: 'main' });
+      const [, onRestart, , options] = game.pauseMenu.pause.mock.calls[0];
+      if (action === 'restart') onRestart();
+      else options.onMainMenu();
+      expect(order).toEqual(['finalize', 'reset']);
+      expect(game._resetRound.mock.calls[0][0]).toMatchObject(
+        action === 'restart' ? { resetScore: true, resetTeamSize: true } : { rebuildBots: true },
+      );
+    }
+  });
+
   it('developer sliders from a (hand-made) message are ignored for players', () => {
     const game = createGame({ overrides: { _devTools: false } });
     game.runtimeTuning = { initialTeamSize: 3 };

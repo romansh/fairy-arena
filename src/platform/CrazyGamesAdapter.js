@@ -88,8 +88,8 @@ export class CrazyGamesAdapter {
   }
 
   /**
-   * Raw device type from the SDK's system info. UNVERIFIED against the docs: the field path
-   * (SDK.user.systemInfo.device.type) is a best guess; the facade validates the value.
+   * Device type from the SDK's system info, a synchronous property documented at
+   * docs.crazygames.com/sdk/user: "desktop" | "tablet" | "mobile". The facade validates the value.
    */
   getDeviceType() {
     return this.sdk.user?.systemInfo?.device?.type;

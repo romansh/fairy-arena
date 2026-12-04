@@ -536,11 +536,18 @@ export class Game {
     const onResume = () => {
       this._requestPauseResume();
     };
+    // RESTART and MAIN MENU close the menu themselves afterwards, and a closed menu no longer
+    // runs the resume path: undo here what opening it changed (pause HUD, hidden title screen
+    // and round overlay), or the title screen would stay hidden with no PLAY button.
     // The pause menu asks "Restart from round 1?" before it calls this.
-    const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
+    const onRestart = () => {
+      this._finalizePauseResume();
+      this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true });
+    };
     // Back to the title screen: the round in play is dropped, the round progress and score stay.
     const onMainMenu = () => {
       this.hud?.clearAlerts?.();
+      this._finalizePauseResume();
       this._resetRound({ rebuildBots: true });
     };
     const onExit = () => {
