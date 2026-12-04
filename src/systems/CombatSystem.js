@@ -1,10 +1,40 @@
 import * as THREE from 'three';
-import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER, HIT_EFFECT_RADIUS, FAIRY_RADIUS, LASER_DAMAGE, LASER_CLOUD_DAMAGE, LASER_PUSH_FORCE, LASER_SIDE_FORCE } from '../constants.js';
+import { ROCKET_SPLASH_RADIUS, SELF_DAMAGE_MIN, SELF_DAMAGE_MAX, RECOIL_FORCE_MULTIPLIER, HIT_EFFECT_RADIUS, FAIRY_RADIUS, LASER_DAMAGE, LASER_CLOUD_DAMAGE, LASER_PUSH_FORCE, LASER_SIDE_FORCE, PLAYER_KNOCKBACK_MAX_TIME, ALLY_BOT_PUSH_FACTOR } from '../constants.js';
 
 const _pushDir = new THREE.Vector3();
 const _recoilDir = new THREE.Vector3();
 const _sideDir = new THREE.Vector3();
 const _impactOffset = new THREE.Vector3();
+
+/**
+ * Team of a fairy: the explicit `teamId`, else 0 for the player (who carries no
+ * teamId of its own), else null when the fairy belongs to no team.
+ */
+export function getFairyTeamId(entity) {
+  if (Number.isFinite(entity?.teamId)) return entity.teamId;
+  if (entity?.type === 'player') return 0;
+  return null;
+}
+
+/** True when both fairies are on the same team (fairies without a team are nobody's teammates). */
+export function areTeammates(a, b) {
+  const teamA = getFairyTeamId(a);
+  return teamA !== null && teamA === getFairyTeamId(b);
+}
+
+/** Share of the normal push strength that shots from `owner` apply. Allied bots are weaker. */
+export function getShotPushScale(owner) {
+  return owner?.type === 'bot' && getFairyTeamId(owner) === 0 ? ALLY_BOT_PUSH_FACTOR : 1;
+}
+
+/**
+ * Loss of control after a push. The player is capped at PLAYER_KNOCKBACK_MAX_TIME so
+ * a hit never leaves them helpless; bots keep the full time. Never shortens a running timer.
+ */
+export function applyKnockbackTimer(target, seconds) {
+  const time = target.type === 'player' ? Math.min(seconds, PLAYER_KNOCKBACK_MAX_TIME) : seconds;
+  target.knockbackTimer = Math.max(target.knockbackTimer || 0, time);
+}
 
 // Default freeze duration on hit (seconds) — overridden by runtime tuning
 let _freezeDuration = 1.0;
@@ -43,6 +73,8 @@ export class CombatSystem {
 
     for (const e of entities) {
       if (e.isDead || e.type === 'rocket') continue;
+      // No friendly fire: teammates are not caught in the blast (self damage still applies).
+      if (e !== rocket.owner && areTeammates(e, rocket.owner)) continue;
 
       const distance = pos.distanceTo(e.position);
       if (distance > effectRadius) continue;
@@ -102,11 +134,11 @@ export class CombatSystem {
         let pushForce = maxForce * Math.max(0.5, rocket.power * _shotPowerMultiplier) * proximityFactor;
         pushForce = Math.max(minForce, Math.min(pushForce, maxForce));
         
-        e.velocity.addScaledVector(_pushDir, pushForce);
-        
         // Disable flight controls and clamping briefly based on force
         const kbTime = pushForce / maxForce * 0.8 + 0.2;
-        e.knockbackTimer = Math.max(e.knockbackTimer || 0, kbTime);
+
+        e.velocity.addScaledVector(_pushDir, pushForce * getShotPushScale(rocket.owner));
+        applyKnockbackTimer(e, kbTime);
       }
     }
 
@@ -143,6 +175,8 @@ export class CombatSystem {
     const target = shot.hitEntity;
     if (!target || target.isDead) return results;
     if (target.isInvulnerable) return results;
+    // No friendly fire. Shots are filtered at the trace already; this keeps stray hits harmless.
+    if (areTeammates(target, shot.owner)) return results;
 
     results.hits.push({ entity: target, damage: 0 });
 
@@ -186,8 +220,8 @@ export class CombatSystem {
       }
     }
     _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power * _shotPowerMultiplier;
-    target.velocity.add(_pushDir);
-    target.knockbackTimer = Math.max(target.knockbackTimer || 0, 1.45 + closeRangeBlend * 0.45);
+    target.velocity.addScaledVector(_pushDir, getShotPushScale(shot.owner));
+    applyKnockbackTimer(target, 1.45 + closeRangeBlend * 0.45);
 
     return results;
   }

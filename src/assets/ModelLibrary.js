@@ -151,10 +151,16 @@ function attachRuntimeHandles(key, root) {
   return root;
 }
 
-export async function preloadModelLibrary(keys = DEFAULT_PRELOAD_KEYS) {
+// options.onProgress(fraction) is called as each model finishes (loaded or failed).
+export async function preloadModelLibrary(keys = DEFAULT_PRELOAD_KEYS, options = {}) {
   if (preloadPromise) return preloadPromise;
 
   const requestedKeys = Array.isArray(keys) ? keys.filter((key) => MODEL_URLS[key]) : DEFAULT_PRELOAD_KEYS;
+  let settledCount = 0;
+  const reportSettled = () => {
+    settledCount++;
+    options?.onProgress?.(settledCount / requestedKeys.length);
+  };
   preloadPromise = Promise.all(requestedKeys.map(async (key) => {
     const url = MODEL_URLS[key];
     try {
@@ -165,6 +171,7 @@ export async function preloadModelLibrary(keys = DEFAULT_PRELOAD_KEYS) {
     } catch (error) {
       console.warn(`[ModelLibrary] Failed to load ${key} from ${url}`, error);
     }
+    reportSettled();
   }));
 
   return preloadPromise;
@@ -181,4 +188,11 @@ export function createModelInstance(key) {
 
 export function hasModelInstance(key) {
   return templates.has(key);
+}
+
+// Registers an already parsed model scene as a template (Node tests parse the
+// GLB themselves because there is no fetch for relative model URLs).
+export function registerModelTemplate(key, template) {
+  applyShadowProfile(key, template);
+  templates.set(key, template);
 }

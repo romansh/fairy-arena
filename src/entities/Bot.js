@@ -3,7 +3,8 @@ import { Fairy } from './Fairy.js';
 import {
   BOT_EASY_REACTION, BOT_MEDIUM_REACTION, BOT_HARD_REACTION,
   BOT_DIFFICULTY_KILLS_MEDIUM, BOT_DIFFICULTY_KILLS_HARD,
-  THRUST_FORCE, STALL_SPEED
+  THRUST_FORCE, STALL_SPEED, ALLY_BOT_FIRE_RATE_FACTOR,
+  PLAYER_AIM_MAX_CROSSING_RATE, PLAYER_AIM_SETTLE_SEC, PLAYER_AIM_UNSETTLE_RATE, PLAYER_INCOMING_BURST_GAP_MS,
 } from '../constants.js';
 import { randRange, dist } from '../utils/math.js';
 
@@ -16,6 +17,15 @@ const _botAimDirection = new THREE.Vector3();
 const _botTargetVelocity = new THREE.Vector3();
 const _botAimPoint = new THREE.Vector3();
 const _tmpAltBounds = { minY: 1.9, maxY: 16.8 };
+const _playerLine = new THREE.Vector3();
+// When the next enemy burst at the player may start: one clock for all bots (see PLAYER_INCOMING_BURST_GAP_MS).
+const _playerPressure = { nextBurstAt: 0 };
+const PLAYER_BURST_GAP_MAX_MS = Math.max(...Object.values(PLAYER_INCOMING_BURST_GAP_MS));
+
+/** Opens the shared pause between enemy bursts at the player (a new round, tests). */
+export function resetPlayerPressure() {
+  _playerPressure.nextBurstAt = 0;
+}
 const ALTITUDE_LANES = [-4.2, -2.1, 0, 2.4, 4.6];
 const BOT_PERSONALITY_PROFILES = Object.freeze([
   { name: 'aggressive', weight: 0.3, accuracyTier: 'hard', safeCloudDistance: 4.8, fireCooldownMul: 0.9 },
@@ -138,6 +148,7 @@ export class Bot extends Fairy {
     this._altitudePhase = Math.random() * Math.PI * 2;
     this._nextAltitudeRetargetAt = 0;
     this._supportThreatGap = Infinity;
+    this._playerAimSettle = 0; // seconds of steady line on the player (see _updatePlayerAim)
     this._supportCloudPosition = null;
     this._lastGameState = null;
     this._contextAggression = 1;
@@ -167,6 +178,7 @@ export class Bot extends Fairy {
     this.reactionTimer -= dt * 1000;
     this._thrustCooldown -= dt * 1000;
     this._aimProfileTimer -= dt * 1000;
+    this._updatePlayerAim(dt);
 
     const now = performance.now();
     if (now < this.nextDecisionTime) {
@@ -769,15 +781,58 @@ export class Bot extends Fairy {
     this.momentum += 2.0;
   }
 
+  /** Allied bots (the player's team) fire less often than enemy bots; enemies keep the full rate. */
+  _getFireRateFactor() {
+    return inferTeamId(this) === 0 ? ALLY_BOT_FIRE_RATE_FACTOR : 1;
+  }
+
+  /**
+   * Tracks how long this bot has had a steady line on the player it is targeting. Only the
+   * player's own motion counts (its speed across the line of sight, as an angle per second seen
+   * from here), so it is the player who breaks the aim by cutting sideways, and who invites the
+   * burst by flying straight at the bot or straight away from it. Close up, a small sidestep is
+   * enough; from far away it takes a real turn.
+   */
+  _updatePlayerAim(dt) {
+    const target = this.targetEntity;
+    if (target?.type !== 'player' || !target.velocity || !isEnemyTarget(this, target)) {
+      this._playerAimSettle = 0;
+      return;
+    }
+    _playerLine.subVectors(target.position, this.position);
+    const distance = Math.max(0.5, _playerLine.length());
+    _playerLine.multiplyScalar(1 / distance);
+    const along = target.velocity.dot(_playerLine);
+    const crossingRate = Math.sqrt(Math.max(0, target.velocity.lengthSq() - along * along)) / distance;
+    if (crossingRate <= PLAYER_AIM_MAX_CROSSING_RATE) {
+      this._playerAimSettle = Math.min(2, this._playerAimSettle + dt);
+    } else {
+      this._playerAimSettle = Math.max(0, this._playerAimSettle - dt * PLAYER_AIM_UNSETTLE_RATE);
+    }
+  }
+
+  /** Extra conditions for a burst at the player: a settled aim and the pause all enemies share. */
+  _mayFireAtPlayer(now) {
+    const settleSec = PLAYER_AIM_SETTLE_SEC[this.difficulty] ?? PLAYER_AIM_SETTLE_SEC.easy;
+    if (this._playerAimSettle < settleSec) return false;
+    const wait = _playerPressure.nextBurstAt - now;
+    // (a wait longer than any pause means the clock was restarted: treat it as open)
+    return wait <= 0 || wait > PLAYER_BURST_GAP_MAX_MS;
+  }
+
+  onFire() {
+    super.onFire();
+    if (this.targetEntity?.type === 'player') {
+      const gap = PLAYER_INCOMING_BURST_GAP_MS[this.difficulty] ?? PLAYER_INCOMING_BURST_GAP_MS.easy;
+      _playerPressure.nextBurstAt = performance.now() + gap;
+    }
+  }
+
   canFire() {
     if (this.aiState === 'support') {
-      if (!isSupportableTarget(this, this.targetEntity)) return false;
-      if (this._supportThreatGap > 5.6) return false;
-      if ((this.targetEntity.health ?? 100) <= 35) return false;
-      const supportDistance = dist(this.position, this.targetEntity.position);
-      if (supportDistance < 3.6 || supportDistance > this._supportRange) return false;
-      if (performance.now() - this.lastFireTime < this._botFireCooldown * 0.82) return false;
-      return super.canFire();
+      // Support used to fire a rescue shot at the endangered teammate to push it away from the
+      // cloud. Shots now pass through teammates, so such a shot would push nobody: hold fire.
+      return false;
     }
 
     if (!isEnemyTarget(this, this.targetEntity)) return false;
@@ -786,8 +841,10 @@ export class Bot extends Fairy {
     const maxRange = this._engageRange * THREE.MathUtils.clamp(1.0 + (aggressionMul - 1.0) * 0.8, 0.88, 1.35);
     const minRange = THREE.MathUtils.lerp(4.6, 3.6, THREE.MathUtils.clamp((aggressionMul - 0.85) / 0.6, 0, 1));
     if (distance < minRange || distance > maxRange) return false;
-    const fireCooldown = this._botFireCooldown / THREE.MathUtils.clamp(aggressionMul, 1, 1.35);
-    if (performance.now() - this.lastFireTime < fireCooldown) return false;
+    const fireCooldown = this._botFireCooldown / THREE.MathUtils.clamp(aggressionMul, 1, 1.35) / this._getFireRateFactor();
+    const now = performance.now();
+    if (now - this.lastFireTime < fireCooldown) return false;
+    if (this.targetEntity.type === 'player' && !this._mayFireAtPlayer(now)) return false;
     return super.canFire();
   }
 

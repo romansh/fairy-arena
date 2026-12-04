@@ -3,7 +3,7 @@
   "cloudCaptureDiameter": 4,
   "cloudSpeedPercent": 90,
   "fanLift": 8,
-  "playerFlightSpeed": 1.65,
+  "playerFlightSpeed": 1.45,
   "botFlightSpeed": 1.65,
   "pointBlankPushRadii": 50,
   "shotPower": 20,

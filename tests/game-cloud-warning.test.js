@@ -48,8 +48,10 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.play).toHaveBeenCalledTimes(1);
     const [, volume] = game.audio.play.mock.calls[0];
-    expect(volume).toBeGreaterThan(0.24);
-    expect(game._cloudBeepCooldown).toBeLessThan(520);
+    expect(volume).toBeGreaterThan(0.2);
+    // quicker than at the edge of the range (1.6 s), but never faster than every 0.7 s
+    expect(game._cloudBeepCooldown).toBeLessThan(1400);
+    expect(game._cloudBeepCooldown).toBeGreaterThanOrEqual(700);
   });
 
   it('stays quiet when the cloud is still far away', () => {
@@ -103,18 +105,9 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.play).toHaveBeenCalledWith('capture', 0.9);
     expect(game.audio.play).toHaveBeenCalledWith('explosion', 0.28);
-    expect(game._scheduleRoundReset).toHaveBeenCalledWith(
-      'Caught by the Cloud!',
-      '',
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
-      null,
-      {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
-      },
-    );
+    // With lives left the touch costs a life; the round goes on.
+    expect(game._scheduleRoundReset).not.toHaveBeenCalled();
+    expect(game._lives.lives).toBe(2);
   });
 
   it('plays the cloud capture sound when a bot fairy is captured too', () => {
@@ -251,7 +244,7 @@ describe('Game cloud warning', () => {
     expect(roundTen).toContain('Final chaos state');
   });
 
-  it('schedules a two-stage mastery cycle overlay and transparent no-blur reset', () => {
+  it('schedules the mastery celebration, then continues with the first endless round', () => {
     const game = Object.create(Game.prototype);
     game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn(), playCoinAward: vi.fn() };
     game._roundClearCounts = Array.from({ length: 10 }, () => 0);
@@ -272,13 +265,27 @@ describe('Game cloud warning', () => {
     game._handleFullTeamCapture(1);
 
     expect(game._startFinalVictoryCelebration).toHaveBeenCalledWith(expect.any(Number));
+    // Round 11 follows (endless), with the team size kept; the overlay also shows the round's Fairy Dust.
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
       'All rounds completed!',
-      'Your team wins!',
+      expect.stringMatching(/^Your team wins!.*Fairy Dust/),
       expect.any(Number),
-      { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: false },
+      { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
       expect.any(Function),
       { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
+    );
+
+    // The second stage asks for a click to start round 11 (no "New Cycle" back to round 1).
+    game._roundResetPending = true;
+    game._showRoundOverlay = vi.fn();
+    const swap = globalThis.setTimeout.mock.calls.find(([, ms]) => ms === 3600)[0];
+    swap();
+    expect(game._roundResetClickOnly).toBe(true);
+    expect(game._showRoundOverlay).toHaveBeenCalledWith(
+      'ROUND 11',
+      expect.stringContaining('Endless rounds'),
+      null,
+      expect.objectContaining({ showClickHint: true, allowClickSkip: true }),
     );
 
     globalThis.setTimeout = prevSetTimeout;
@@ -297,23 +304,18 @@ describe('Game cloud warning', () => {
     game._handleFullTeamCapture(0);
 
     expect(game._roundClearCounts[4]).toBe(1);
-    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith(
-      'Caught by the Cloud!',
-      '#ff88aa',
-      'capture',
-    );
+    // Same loss screen as the player's last life: no score reset, no click needed.
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
-      'Caught by the Cloud!',
-      expect.any(String),
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
+      'Your team got scooped',
+      expect.stringContaining('Next try in 3'),
+      0,
+      { rebuildBots: true, resetScore: false, autoStartRound: true },
       null,
-      {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
-      },
+      expect.objectContaining({ autoContinueSec: expect.any(Number) }),
     );
+    const options = game._scheduleRoundReset.mock.calls[0][5];
+    expect(options.requireClickToContinue).toBeUndefined();
+    expect(options.releasePointerLockForClick).toBeUndefined();
   });
 
   it('does not schedule duplicate round-loss overlay when reset is already pending', () => {

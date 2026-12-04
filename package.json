@@ -13,6 +13,8 @@
     "compress-models": "node scripts/compress-models.mjs",
     "regen-models": "npm run generate-models",
     "build": "vite build",
+    "build:crazygames": "vite build --mode crazygames",
+    "dev:crazygames": "vite --mode crazygames",
     "preview": "vite preview",
     "test": "vitest --run"
   },

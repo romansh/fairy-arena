@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { Rocket } from '../entities/Rocket.js';
-import { MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE, LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME } from '../constants.js';
+import {
+  MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE,
+  LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME,
+  AUTO_FIRE_RANGE, AUTO_FIRE_LOCK_RADIUS, AUTO_FIRE_RELEASE_RADIUS, AUTO_FIRE_LOCK_DELAY, AUTO_FIRE_BURST_COOLDOWN, AUTO_FIRE_SCAN_INTERVAL,
+} from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds } from '../core/Physics.js';
+import { getFairyTeamId } from './CombatSystem.js';
 
 const _spawnPos = new THREE.Vector3();
 const _tmpTargets = [];
@@ -33,16 +38,34 @@ const _beamVisDir = new THREE.Vector3();
 const _beamSlugPos = new THREE.Vector3();
 const _beamUp = new THREE.Vector3(0, 1, 0);
 const _beamQuat = new THREE.Quaternion();
-// Geometry and material caches — keyed by rounded slug length / color
+// Shared beam/bolt geometry caches. Keyed by shape (type, radius, rounded length), so the set of
+// entries stays small and bounded. Geometries are shared by every pooled beam and are never
+// disposed while the game runs: re-creating them on every shot re-uploads their GPU buffers.
 const _beamGeoCache = new Map();
-const _beamMatCache = new Map();
+const _plasmaGeoCache = new Map();
 const _rayCandidates = []; // reusable buffer for spatial-grid ray queries
+const _autoViewPos = new THREE.Vector3();
+const _autoOrigin = new THREE.Vector3();
+const _autoDir = new THREE.Vector3();
+const _autoCandidates = []; // reusable { entity, score } list for the auto-fire scan
+const _noTargets = [];
+const _trace = { hit: null, hitCloud: false, hitDistance: 0, staticHit: null };
 const BURST_SHOT_COUNT = 4;
 const BURST_INTERVAL_MS = 52;
+const AUTO_FIRE_MAX_SIGHT_CHECKS = 3; // line-of-sight traces per scan, best candidates first
+
+// Pooled beam visuals. Live beams are capped so a burst of fire cannot grow the pool (and the
+// scene) without bound; when the cap is reached the oldest beam is recycled for the new shot.
+const BEAM_POOL_MAX = 48;
+// A beam is a wide dim glow plus a thin bright streak, both fading with the beam's remaining life.
+// (A third "core" capsule used to be built too, but its opacity was always written as 0 by the old
+// fade code, so it never showed; it is not created at all now. The look is unchanged.)
+const BEAM_GLOW_OPACITY = 0.36;
+const BEAM_TRAIL_OPACITY = 0.95;
 
 function _getBeamGeo(typeKey, r, len, segH, segV) {
   const roundedLen = Math.round(len * 10) / 10;
-  const key = `${typeKey}-${roundedLen}`;
+  const key = `${typeKey}-${r.toFixed(3)}-${roundedLen}`;
   let geo = _beamGeoCache.get(key);
   if (!geo) {
     geo = new THREE.CapsuleGeometry(r, roundedLen, segH, segV);
@@ -51,20 +74,32 @@ function _getBeamGeo(typeKey, r, len, segH, segV) {
   return geo;
 }
 
-function _getBeamMat(typeKey, colorHex, opacity) {
-  const key = `${typeKey}-${colorHex}`;
-  let mat = _beamMatCache.get(key);
-  if (!mat) {
-    mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    _beamMatCache.set(key, mat);
+function _getPlasmaGeo(radius) {
+  const key = radius.toFixed(3);
+  let geo = _plasmaGeoCache.get(key);
+  if (!geo) {
+    geo = new THREE.SphereGeometry(radius, 10, 10);
+    _plasmaGeoCache.set(key, geo);
   }
-  return mat;
+  return geo;
+}
+
+function _disposeSharedGeometryCaches() {
+  for (const geo of _beamGeoCache.values()) geo.dispose();
+  _beamGeoCache.clear();
+  for (const geo of _plasmaGeoCache.values()) geo.dispose();
+  _plasmaGeoCache.clear();
+}
+
+/** Each pooled beam owns its materials, so its fade never affects any other beam. */
+function _createBeamMaterial(opacity) {
+  return new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
 }
 
 const CLOSE_RANGE_AIM_FALLOFF = 2.9;
@@ -109,9 +144,12 @@ export function getPlayerShotDirection(origin, camera, fallbackDirection, target
   camera.getWorldDirection(_cameraAimDir).normalize();
   let hitDistance = maxRange;
   let hitFound = false;
+  // Shots fly through teammates, so the aim point must not converge on one either.
+  const ownerTeam = getFairyTeamId(owner);
 
   for (const entity of targets) {
     if (!entity || entity === owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+    if (ownerTeam !== null && getFairyTeamId(entity) === ownerTeam) continue;
     const aimRadius = Math.max(
       getEntityAimRadius(entity, camera.position),
       getEntityAimRadius(entity, origin),
@@ -256,39 +294,161 @@ export class MomentumWeapon {
     this._rockets = [];
     this._plasmaBolts = [];
     this._resolvedShots = [];
-    this._beamLines = [];
+    this._beamLines = []; // live pooled beams, oldest first
+    this._beamPool = []; // idle pooled beams ready for reuse
     this._hitscanHits = []; // hitscan beam visuals
     this._arena = null;
     this._burstStates = new WeakMap();
+    this._autoFire = { isEnemy: null, target: null, nextScanAt: 0, lockedAt: 0 };
   }
 
   _getBurstState(fairy) {
     let state = this._burstStates.get(fairy);
     if (!state) {
-      state = { remaining: 0, nextShotAt: 0, burstId: 0 };
+      state = { remaining: 0, nextShotAt: 0, burstId: 0, aimTarget: null, clicked: false };
       this._burstStates.set(fairy, state);
     }
     return state;
   }
 
+  /**
+   * Auto-fire applies to a non-bot fairy with `autoFire === true`: while an enemy
+   * is inside the lock zone around the screen centre, in range and not hidden behind
+   * something, bursts start by themselves and are aimed at that enemy.
+   * `isEnemy(entity, owner)` decides who counts as an enemy; without it, anyone on
+   * another team does.
+   */
+  setAutoFireFilter(isEnemy) {
+    this._autoFire.isEnemy = typeof isEnemy === 'function' ? isEnemy : null;
+  }
+
+  /** The enemy auto-fire is currently locked on, or null. */
+  getAutoFireTarget() {
+    return this._autoFire.target;
+  }
+
+  _isAutoFireEnemy(owner, entity) {
+    if (!entity || entity === owner || entity.isDead || entity.isInvulnerable) return false;
+    if (entity.type === 'rocket' || entity.gameState !== 'active') return false;
+    const isEnemy = this._autoFire.isEnemy;
+    if (isEnemy) return isEnemy(entity, owner) === true;
+    return owner.teamId == null || entity.teamId !== owner.teamId;
+  }
+
+  /**
+   * How far from the screen centre the entity is drawn, squared, in shares of the shorter
+   * half-side of the screen (lower is better, range breaks ties), or -1 when it is outside
+   * `maxRadius`, behind the shooter or out of range.
+   */
+  _scoreAutoFireCandidate(owner, entity, camera, minDepth, maxRadius = AUTO_FIRE_LOCK_RADIUS) {
+    const range = owner.position.distanceTo(entity.position);
+    if (range > AUTO_FIRE_RANGE) return -1;
+    _autoViewPos.copy(entity.position).applyMatrix4(camera.matrixWorldInverse);
+    if (-_autoViewPos.z <= minDepth) return -1;
+    _autoViewPos.applyMatrix4(camera.projectionMatrix);
+    // NDC measures each axis against its own half-side: rescale to the shorter one, so the
+    // zone is a circle on screen whatever the aspect ratio.
+    const projection = camera.projectionMatrix.elements;
+    const aspect = projection[0] > 0 && projection[5] > 0 ? projection[5] / projection[0] : 1;
+    const x = aspect >= 1 ? _autoViewPos.x * aspect : _autoViewPos.x;
+    const y = aspect >= 1 ? _autoViewPos.y : _autoViewPos.y / aspect;
+    const offCentreSq = x * x + y * y;
+    if (offCentreSq > maxRadius * maxRadius) return -1;
+    return offCentreSq + (range / AUTO_FIRE_RANGE) * 0.1;
+  }
+
+  _updateAutoFireTarget(owner, fairies, cloud, camera, spatialGrid, now) {
+    const state = this._autoFire;
+    if (!camera?.matrixWorldInverse || !camera.projectionMatrix) {
+      state.target = null;
+      return null;
+    }
+    camera.updateMatrixWorld?.();
+    // Enemies between the camera and the shooter are on screen but behind its back.
+    _autoViewPos.copy(owner.position).applyMatrix4(camera.matrixWorldInverse);
+    const minDepth = Math.max(camera.near ?? 0, -_autoViewPos.z);
+
+    // A lock is kept out to the release radius and dropped the moment the enemy is past it.
+    if (state.target && (!this._isAutoFireEnemy(owner, state.target)
+      || this._scoreAutoFireCandidate(owner, state.target, camera, minDepth, AUTO_FIRE_RELEASE_RADIUS) < 0)) {
+      state.target = null;
+    }
+    if (now < state.nextScanAt) return state.target;
+    state.nextScanAt = now + AUTO_FIRE_SCAN_INTERVAL;
+
+    const previous = state.target;
+    _autoCandidates.length = 0;
+    for (let i = 0; i < fairies.length; i++) {
+      const entity = fairies[i];
+      if (!this._isAutoFireEnemy(owner, entity)) continue;
+      // New enemies have to be inside the lock radius; the current one may sit in the outer band.
+      const maxRadius = entity === previous ? AUTO_FIRE_RELEASE_RADIUS : AUTO_FIRE_LOCK_RADIUS;
+      const score = this._scoreAutoFireCandidate(owner, entity, camera, minDepth, maxRadius);
+      if (score >= 0) _autoCandidates.push({ entity, score });
+    }
+    _autoCandidates.sort((a, b) => a.score - b.score);
+
+    state.target = null;
+    const checks = Math.min(_autoCandidates.length, AUTO_FIRE_MAX_SIGHT_CHECKS);
+    const origin = checks > 0 ? getRocketSpawnPosition(owner, owner.getAimDirection(_noTargets), _autoOrigin) : null;
+    for (let i = 0; i < checks; i++) {
+      const candidate = _autoCandidates[i].entity;
+      _autoDir.subVectors(candidate.position, origin);
+      if (_autoDir.lengthSq() < 1e-6) continue;
+      _autoDir.normalize();
+      // Only lock on when the shot would really land: no tree, wall or cloud in between (allies are shot through).
+      if (this._traceShot(owner, origin, _autoDir, fairies, cloud, spatialGrid).hit === candidate) {
+        state.target = candidate;
+        break;
+      }
+    }
+    _autoCandidates.length = 0;
+    if (state.target && state.target !== previous) state.lockedAt = now;
+    return state.target;
+  }
+
+  /** A fresh lock fires only after the enemy stayed in the zone for a moment. */
+  _isAutoFireLockReady(now) {
+    return this._autoFire.target !== null && now - this._autoFire.lockedAt >= AUTO_FIRE_LOCK_DELAY;
+  }
+
   update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
     const newShots = [];
     this._arena = arena ?? null;
+    this._lastStepDt = dt;
     const now = performance.now();
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
     this._updateBeamLines(dt, scene);
 
+    let autoFireSeen = false;
     for (const fairy of fairies) {
       if (fairy.isDead) continue;
+
+      const autoFire = fairy.autoFire === true && fairy.type !== 'bot';
+      const autoTarget = autoFire
+        ? this._updateAutoFireTarget(fairy, fairies, cloud, camera, spatialGrid, now)
+        : null;
+      if (autoFire) autoFireSeen = true;
 
       const burstState = this._getBurstState(fairy);
       if (burstState.remaining > 0) {
         if (now >= burstState.nextShotAt) {
+          if (autoFire) {
+            // The burst stays on the enemy it started on only while that enemy is still the
+            // lock. Once it slipped out of the zone (or was thrown out of reach by a hit) an
+            // automatic burst stops instead of chasing it; a clicked one goes on along the crosshair.
+            if (burstState.aimTarget !== autoTarget) burstState.aimTarget = null;
+            if (!burstState.aimTarget && !burstState.clicked) {
+              burstState.remaining = 0;
+              continue;
+            }
+          }
           const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
             burstIndex: BURST_SHOT_COUNT - burstState.remaining,
             burstSize: BURST_SHOT_COUNT,
             burstId: burstState.burstId,
+            aimTarget: autoFire ? burstState.aimTarget : null,
           });
           if (shot) newShots.push(shot);
           burstState.remaining -= 1;
@@ -298,19 +458,27 @@ export class MomentumWeapon {
       }
 
       if (fairy.canFire()) {
-        if (fairy.type !== 'bot' && !fairy.intentToFire) continue;
+        // An automatic burst needs a lock that has settled; a click fires at once.
+        const lockReady = autoTarget !== null && this._isAutoFireLockReady(now);
+        if (fairy.type !== 'bot' && !fairy.intentToFire && !lockReady) continue;
+        // One cadence for automatic and clicked bursts, so clicking never out-shoots auto-fire.
+        if (autoFire && now - (fairy.lastFireTime ?? 0) < AUTO_FIRE_BURST_COOLDOWN) continue;
         fairy.onFire();
         burstState.burstId += 1;
         burstState.remaining = BURST_SHOT_COUNT - 1;
         burstState.nextShotAt = now + BURST_INTERVAL_MS;
+        burstState.aimTarget = autoTarget;
+        burstState.clicked = fairy.intentToFire === true;
         const shot = this._emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, {
           burstIndex: 0,
           burstSize: BURST_SHOT_COUNT,
           burstId: burstState.burstId,
+          aimTarget: autoTarget,
         });
         if (shot) newShots.push(shot);
       }
     }
+    if (!autoFireSeen) this._autoFire.target = null;
 
     // update active rockets — mark expired ones but don't remove yet
     for (const r of this._rockets) {
@@ -324,18 +492,11 @@ export class MomentumWeapon {
     return newShots;
   }
 
-  _emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, { burstIndex = 0, burstSize = 1, burstId = 0 } = {}) {
-    _tmpTargets.length = 0;
-    for (let i = 0; i < fairies.length; i++) {
-      if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
-    }
-    const fallbackDir = fairy.getAimDirection(_tmpTargets);
-    const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
-    const power = 1.0;
-    const dir = fairy.type === 'player'
-      ? getPlayerShotDirection(origin, camera, fallbackDir, fairies, fairy, cloud, LASER_RANGE, _playerAimDir)
-      : fallbackDir;
-
+  /**
+   * What a shot from `origin` along `dir` runs into first: a fairy, the cloud or
+   * arena decor. The returned object is reused, so read it before the next trace.
+   */
+  _traceShot(fairy, origin, dir, fairies, cloud, spatialGrid) {
     let hit = null;
     let hitCloud = false;
     let hitDistance = LASER_RANGE;
@@ -344,9 +505,13 @@ export class MomentumWeapon {
       ? (spatialGrid.queryRayInto(origin, dir, LASER_RANGE, _rayCandidates), _rayCandidates)
       : fairies;
 
+    // No friendly fire: shots fly through teammates.
+    const shooterTeam = getFairyTeamId(fairy);
+
     for (let i = 0; i < hitCandidates.length; i++) {
       const target = hitCandidates[i];
       if (target === fairy || target.isDead || target.type === 'rocket' || target.gameState !== 'active') continue;
+      if (shooterTeam !== null && getFairyTeamId(target) === shooterTeam) continue;
 
       const distance = intersectRayMovingSphere(
         origin,
@@ -379,6 +544,35 @@ export class MomentumWeapon {
       hitCloud = false;
     }
 
+    _trace.hit = hit;
+    _trace.hitCloud = hitCloud;
+    _trace.hitDistance = hitDistance;
+    _trace.staticHit = staticHit;
+    return _trace;
+  }
+
+  _emitBurstShot(fairy, fairies, cloud, camera, spatialGrid, scene, { burstIndex = 0, burstSize = 1, burstId = 0, aimTarget = null } = {}) {
+    _tmpTargets.length = 0;
+    for (let i = 0; i < fairies.length; i++) {
+      if (fairies[i] !== fairy && !fairies[i].isDead) _tmpTargets.push(fairies[i]);
+    }
+    const fallbackDir = fairy.getAimDirection(_tmpTargets);
+    const origin = getRocketSpawnPosition(fairy, fallbackDir, _spawnPos);
+    const power = 1.0;
+    let dir = null;
+    if (aimTarget) {
+      // Auto-fire: straight at the locked enemy instead of along the camera centre.
+      _playerAimDir.subVectors(aimTarget.position, origin);
+      if (_playerAimDir.lengthSq() > 1e-6) dir = _playerAimDir.normalize();
+    }
+    if (!dir) {
+      dir = fairy.type === 'player'
+        ? getPlayerShotDirection(origin, camera, fallbackDir, fairies, fairy, cloud, LASER_RANGE, _playerAimDir)
+        : fallbackDir;
+    }
+
+    const { hit, hitCloud, hitDistance, staticHit } = this._traceShot(fairy, origin, dir, fairies, cloud, spatialGrid);
+
     if (hit || hitCloud) {
       _beamHitPoint.copy(origin).addScaledVector(dir, hitDistance);
       const hitPointStored = _beamHitPoint.clone();
@@ -404,7 +598,7 @@ export class MomentumWeapon {
       : origin;
     _beamVisStart.copy(visualStart);
     _beamVisEnd.copy(visualStart).addScaledVector(dir, hitDistance);
-    this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.color);
+    this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.shotColor ?? fairy.color);
 
     return {
       owner: fairy,
@@ -417,7 +611,7 @@ export class MomentumWeapon {
       velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
       shooterId: fairy.id,
       power,
-      color: fairy.color,
+      color: fairy.shotColor ?? fairy.color,
       isPlayer: fairy.type === 'player',
       distance: hitDistance,
       burstIndex,
@@ -430,7 +624,7 @@ export class MomentumWeapon {
     const sideVector = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
     const sideSign = Math.sign(sideVector.x + sideVector.z) || 1;
 
-    const mesh = this._createPlasmaMesh(power, fairy.color || 0x00ffff);
+    const mesh = this._createPlasmaMesh(power, fairy.shotColor ?? (fairy.color || 0x00ffff));
     mesh.position.copy(origin);
     scene.add(mesh);
     this._plasmaBolts.push({
@@ -464,8 +658,9 @@ export class MomentumWeapon {
     tmpColor.getHSL(hsl);
     const coreColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.6), Math.min(1, hsl.l * 0.5 + 0.5));
     const glowColor = new THREE.Color().setHSL(hsl.h, Math.min(1, hsl.s * 0.8), Math.min(1, hsl.l * 0.3 + 0.35));
+    // Geometry is shared through _getPlasmaGeo; only the (colour-specific) materials belong to the bolt.
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(0.11 + power * 0.04, 10, 10),
+      _getPlasmaGeo(0.11 + power * 0.04),
       new THREE.MeshBasicMaterial({
         color: coreColor,
         transparent: true,
@@ -475,7 +670,7 @@ export class MomentumWeapon {
       }),
     );
     const glow = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24 + power * 0.05, 10, 10),
+      _getPlasmaGeo(0.24 + power * 0.05),
       new THREE.MeshBasicMaterial({
         color: glowColor,
         transparent: true,
@@ -571,63 +766,74 @@ export class MomentumWeapon {
     const slugLen = Math.min(1.8, Math.max(0.95, len * 0.22));
     _beamSlugPos.copy(from).addScaledVector(_beamVisDir, Math.min(len * 0.28, 1.2));
 
-    const group = new THREE.Group();
-    group.position.copy(_beamSlugPos);
     _beamQuat.setFromUnitVectors(_beamUp, _beamVisDir);
-    group.setRotationFromQuaternion(_beamQuat);
 
-    const cColor = colorHex || 0x88eeff;
-    const gColor = colorHex || 0x44ddff;
-    const core = new THREE.Mesh(
-      _getBeamGeo('c', 0.1 + power * 0.03, slugLen, 5, 10),
-      _getBeamMat('c', cColor, 1),
-    );
-    const glow = new THREE.Mesh(
-      _getBeamGeo('g', 0.22 + power * 0.04, slugLen * 1.05, 5, 10),
-      _getBeamMat('g', gColor, 0.5),
-    );
-    const trail = new THREE.Mesh(
-      _getBeamGeo('t', 0.06 + power * 0.02, slugLen * 1.4, 4, 8),
-      _getBeamMat('t', cColor, 0.16),
-    );
-    trail.position.z += slugLen * 0.18;
-    group.add(glow);
-    group.add(trail);
-    group.add(core);
-    scene.add(group);
+    const glowGeo = _getBeamGeo('g', 0.22 + power * 0.04, slugLen * 1.05, 5, 10);
+    const trailGeo = _getBeamGeo('t', 0.06 + power * 0.02, slugLen * 1.4, 4, 8);
+    const b = this._acquireBeam(glowGeo, trailGeo);
 
-    this._beamLines.push({ line: null, beam: group, life: LASER_BEAM_TIME, maxLife: LASER_BEAM_TIME, scene });
+    b.beam.position.copy(_beamSlugPos);
+    b.beam.setRotationFromQuaternion(_beamQuat);
+    b.trail.position.z = slugLen * 0.18;
+    b.glowMat.color.setHex(colorHex || 0x44ddff);
+    b.trailMat.color.setHex(colorHex || 0x88eeff);
+    b.glowMat.opacity = BEAM_GLOW_OPACITY;
+    b.trailMat.opacity = BEAM_TRAIL_OPACITY;
+    b.life = LASER_BEAM_TIME;
+    b.maxLife = LASER_BEAM_TIME;
+    b.scene = scene;
+    // A recycled beam is still in the scene; an idle pooled one was removed when it expired.
+    if (b.beam.parent !== scene) scene.add(b.beam);
+    this._beamLines.push(b);
   }
 
-  _updateBeamLines(dt, scene) {
+  /**
+   * Hands out a beam object: an idle pooled one if there is one, a freshly built one while the pool
+   * is below its cap, otherwise the oldest live beam (taken over mid-fade, it is the closest to gone).
+   * Nothing is allocated once the pool has grown to the number of beams alive at the same time.
+   */
+  _acquireBeam(glowGeo, trailGeo) {
+    let b = this._beamPool.pop();
+    if (!b && this._beamLines.length >= BEAM_POOL_MAX) {
+      b = this._beamLines.shift();
+    }
+    if (!b) {
+      const beam = new THREE.Group();
+      const glowMat = _createBeamMaterial(BEAM_GLOW_OPACITY);
+      const trailMat = _createBeamMaterial(BEAM_TRAIL_OPACITY);
+      const glow = new THREE.Mesh(glowGeo, glowMat);
+      const trail = new THREE.Mesh(trailGeo, trailMat);
+      beam.add(glow);
+      beam.add(trail);
+      return { beam, glow, trail, glowMat, trailMat, life: 0, maxLife: LASER_BEAM_TIME, scene: null };
+    }
+    // The shared geometry depends on the shot length, so a reused beam swaps it. That costs no GPU
+    // work: cached geometries are uploaded once, on their first draw, and then stay alive.
+    if (b.glow.geometry !== glowGeo) b.glow.geometry = glowGeo;
+    if (b.trail.geometry !== trailGeo) b.trail.geometry = trailGeo;
+    return b;
+  }
+
+  /** Takes a beam out of its scene and back into the idle pool. Geometry and materials stay alive. */
+  _releaseBeam(b) {
+    b.scene?.remove(b.beam);
+    b.scene = null;
+    this._beamPool.push(b);
+  }
+
+  _updateBeamLines(dt) {
     let write = 0;
     for (let i = 0; i < this._beamLines.length; i++) {
       const b = this._beamLines[i];
       b.life -= dt;
       if (b.life <= 0) {
-        if (b.line) b.scene.remove(b.line);
-        b.scene.remove(b.beam);
-        b.line?.geometry?.dispose?.();
-        b.line?.material?.dispose?.();
-        b.beam?.traverse?.((child) => {
-          child.geometry?.dispose?.();
-          child.material?.dispose?.();
-        });
+        this._releaseBeam(b);
         continue;
       }
+      // Each beam fades through its own materials, so beams fade independently of one another.
       const alpha = b.life / b.maxLife;
-      if (b.line?.material) b.line.material.opacity = alpha * 0.9;
-      if (b.beam) {
-        b.beam.traverse((child) => {
-          if (child.material) child.material.opacity *= 0;
-        });
-        const materials = [];
-        b.beam.traverse((child) => {
-          if (child.material) materials.push(child.material);
-        });
-        if (materials[0]) materials[0].opacity = alpha * 0.36;
-        if (materials[1]) materials[1].opacity = alpha * 0.95;
-      }
+      b.glowMat.opacity = alpha * BEAM_GLOW_OPACITY;
+      b.trailMat.opacity = alpha * BEAM_TRAIL_OPACITY;
       this._beamLines[write++] = b;
     }
     this._beamLines.length = write;
@@ -657,8 +863,10 @@ export class MomentumWeapon {
       let hitEntity = null;
       let hitCloud = false;
       let hitDistance = step + 1;
+      const boltTeam = getFairyTeamId(bolt.owner);
       for (const entity of fairies) {
         if (entity === bolt.owner || entity.isDead || entity.type === 'rocket' || entity.gameState !== 'active') continue;
+        if (boltTeam !== null && getFairyTeamId(entity) === boltTeam) continue;
         const distance = this._intersectSegmentMovingSphere(
           bolt.previousPosition,
           bolt.position,
@@ -1015,8 +1223,10 @@ export class MomentumWeapon {
       if (r.hasExploded) continue;
 
       let proximityHit = false;
+      const rocketTeam = getFairyTeamId(r.owner);
       for (const e of entities) {
         if (e.isDead || e === r.owner || e.type === 'rocket') continue;
+        if (rocketTeam !== null && getFairyTeamId(e) === rocketTeam) continue;
         const aimRadius = getEntityAimRadius(e, r.position);
 
         const sweptHit = this._intersectSegmentMovingSphere(
@@ -1034,7 +1244,10 @@ export class MomentumWeapon {
           // Slight homing / attraction within 2 radii
           const currentSpeed = r.velocity.length();
           _spawnPos.subVectors(e.position, r.position).normalize().multiplyScalar(currentSpeed);
-          r.velocity.lerp(_spawnPos, 0.40); // 0.4 lerp makes it noticeably turn and pull towards target
+          // 0.4 per 60 Hz frame makes it noticeably turn towards the target; scaled by the
+          // frame time so the pull is the same at 30 fps and at 144 Hz.
+          const stepDt = Number.isFinite(this._lastStepDt) && this._lastStepDt > 0 ? this._lastStepDt : 1 / 60;
+          r.velocity.lerp(_spawnPos, 1 - Math.pow(0.6, Math.min(stepDt * 60, 6)));
           r.direction.copy(r.velocity).normalize();
         }
       }
@@ -1089,11 +1302,42 @@ export class MomentumWeapon {
       scene.remove(r.mesh);
     }
     this._rockets = [];
+    // Live beams go back to the idle pool (out of the scene) so a following round reuses them.
     for (const b of this._beamLines) {
-      if (b.line) scene.remove(b.line);
       scene.remove(b.beam);
+      b.scene = null;
+      this._beamPool.push(b);
     }
     this._beamLines = [];
+  }
+
+  /**
+   * Final teardown: takes every beam and bolt out of the scene and frees everything this weapon
+   * created for them. Beam materials are owned by their pooled beam and are disposed here; the
+   * cached beam/bolt geometries are shared module-wide and are disposed here too (only teardown
+   * does this, never a shot expiring). Safe to keep using the weapon afterwards: the pool and the
+   * geometry cache simply refill on the next shot.
+   */
+  dispose(scene = null) {
+    for (const b of this._beamLines) {
+      (b.scene ?? scene)?.remove(b.beam);
+    }
+    for (const bolt of this._plasmaBolts) {
+      scene?.remove(bolt.mesh);
+      bolt.mesh.traverse?.((child) => child.material?.dispose?.());
+    }
+    this._plasmaBolts = [];
+    for (const b of this._beamLines) {
+      b.glowMat.dispose();
+      b.trailMat.dispose();
+    }
+    for (const b of this._beamPool) {
+      b.glowMat.dispose();
+      b.trailMat.dispose();
+    }
+    this._beamLines = [];
+    this._beamPool = [];
+    _disposeSharedGeometryCaches();
   }
 }
 

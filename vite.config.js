@@ -17,7 +17,34 @@ async function loadJsonString(filePath, fallbackObject) {
   }
 }
 
-export default defineConfig(({ command }) => ({
+export const CRAZYGAMES_SDK_URL = 'https://sdk.crazygames.com/crazygames-sdk-v3.js';
+
+/**
+ * `--mode crazygames` builds / serves the portal flavour: the CrazyGames SDK script is added to
+ * <head> (it must load before the game code) and the vibej.am jam widget is left out, because
+ * the portal allows no external requests other than the SDK. Every other mode leaves the HTML
+ * untouched, so the default build and dev server request nothing from the network.
+ * The game finds the SDK at runtime through window.CrazyGames, so no other switch is needed.
+ */
+export function crazyGamesSdkPlugin(mode) {
+  return {
+    name: 'crazygames-sdk',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (mode !== 'crazygames') return html;
+        const withoutJamWidget = html.replace(/[ \t]*<script\b[^>]*\bsrc=["']https?:\/\/vibej\.am\/[^"']*["'][^>]*>\s*<\/script>[ \t]*\r?\n?/gi, '');
+        return {
+          html: withoutJamWidget,
+          // 'head-prepend': a classic blocking script in <head>, before the module script of the game
+          tags: [{ tag: 'script', attrs: { src: CRAZYGAMES_SDK_URL }, injectTo: 'head-prepend' }],
+        };
+      },
+    },
+  };
+}
+
+export default defineConfig(({ command, mode }) => ({
   root: '.',
   publicDir: 'public',
   build: {
@@ -40,6 +67,7 @@ export default defineConfig(({ command }) => ({
       headers: {},
     },
   plugins: [
+    crazyGamesSdkPlugin(mode),
     {
       name: 'inline-startup-config',
       transformIndexHtml: {

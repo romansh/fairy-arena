@@ -25,17 +25,64 @@ import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import { RespawnController } from '../ui/RespawnController.js';
+import { TouchStickView } from '../ui/TouchStickView.js';
+import { getControlCopy, getOnboardingHint } from '../ui/controlCopy.js';
+import { Onboarding, markOnboarded, parseOnboardingOverride, shouldRunOnboarding } from '../ui/Onboarding.js';
 import { EnvironmentBuilder } from '../arena/EnvironmentBuilder.js';
 import {
-  TEAM_COLORS, THRUST_FORCE,
+  TEAM_COLORS, THRUST_FORCE, GRAVITY,
   STALL_SPEED, FORWARD_SPEED,
 } from '../constants.js';
 import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize, getFileRuntimeTuningDefaults } from './RuntimeTuning.js';
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
-import { getArenaFloorY } from './Physics.js';
+import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
+import { createKeyRamp, updateKeyRamp } from './steering.js';
+import { computeCloudDifficulty, applyCloudDifficulty, getRoundBotSpeedMultiplier } from './Difficulty.js';
+import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
+import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { SpatialGrid } from '../utils/SpatialGrid.js';
+import { PLAYER_SCOOP_BONUS, PLAYER_SCOOP_CREDIT_WINDOW_MS } from '../constants.js';
+import { getPlatform, getAnalytics } from '../platform/index.js';
+import {
+  PLAYER_DEATH_BEAT_SEC,
+  LOSS_SCREEN_AUTO_CONTINUE_SEC,
+  LOSS_SCREEN_MIN_SHOW_SEC,
+} from '../constants.js';
+import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
+import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
+import { createAdBreaks } from '../systems/AdBreaks.js';
+import {
+  REWARDED_PLACEMENTS,
+  REVIVE_OFFER_COUNTDOWN_SEC,
+  REVIVE_DECLINED_MIN_COUNTDOWN_SEC,
+  DOUBLE_REWARD_OFFER_SHOW_MS,
+  DOUBLE_REWARD_RESULT_SHOW_MS,
+} from '../systems/AdPlacements.js';
+import {
+  buildRewardedOfferButton,
+  buildRewardedOfferNote,
+  buildRewardedOfferSlot,
+  REWARDED_OFFER_BUTTON_ROLE,
+  REWARDED_OFFER_SLOT_ROLE,
+  REVIVE_OFFER_ID,
+  REVIVE_OFFER_LABEL,
+} from '../ui/rewardedOffer.js';
+import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
+import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
+import { META_EVENTS, MetaProgress } from '../meta/MetaProgress.js';
+import { readWithLegacyCopy } from '../meta/Profile.js';
+import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
+import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
+import {
+  buildRoundRewardLine,
+  buildRoundRewardInner,
+  ROUND_REWARD_ROLE,
+  DOUBLE_REWARD_OFFER_ID,
+  formatDoubleRewardLabel,
+} from '../ui/roundReward.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -58,10 +105,73 @@ const _muzzleSide = new THREE.Vector3();
 const _muzzleAuxPosA = new THREE.Vector3();
 const _muzzleAuxPosB = new THREE.Vector3();
 const _tracerPos = new THREE.Vector3();
+const _crosshairTargetNdc = new THREE.Vector3();
+const _noSteer = { x: 0, y: 0 };
 
-const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
+// Analog steering (cursor-follow, touch stick): rates and angles at full deflection, scaled by
+// the -1..1 command.
+const KEY_STEER_YAW_RATE = 2.3; // rad/s at full left / right
+const KEY_STEER_PITCH_RATE = 2.4; // rad/s the nose moves towards the pitch below
+const KEY_STEER_CLIMB_PITCH = 0.36; // nose-up angle at full up
+const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle at full down
+// Keyboard steering (arrow keys / WASD), on top of the mouse. A key press ramps up (steering.js):
+// a tap is a small correction, a held key turns faster than the analog modes do. The keys move
+// the heading directly, without the look smoothing, so the turn stops where the key is released.
+const KEY_YAW_RATE = 3.3; // rad/s once left or right has been held for the ramp time
+const KEY_PITCH_RATE = 1.7; // rad/s the nose rises or drops once up / down has been held that long
+const KEY_CLIMB_PITCH = 0.5; // nose-up limit of the keys
+const KEY_DIVE_PITCH = -0.62; // nose-down limit of the keys
+const KEY_PITCH_HOLD_SEC = 0.18; // after up / down is released the nose stays put this long...
+const KEY_PITCH_RETURN_RATE = 1.8; // ...then comes back to level at this rate (rad/s)
+// With up / down released the altitude hold fades in as the nose comes back inside this angle.
+const KEY_LEVEL_PITCH_BAND = 0.12;
+// Lift share of the thrust in free (not level) flight, see applyBalancedFlight's climbAssist.
+const FREE_FLIGHT_CLIMB_ASSIST = 0.42;
+
+// "Mouse capture" preference: '1' = pointer lock (default on desktop), '0' = cursor-follow.
+const MOUSE_CAPTURE_STORAGE_KEY = 'fairy-arena-mouse-capture';
+
+/** `?capture=0|off|false` or `?capture=1|on|true` in the page URL; null when absent. */
+export function parseMouseCaptureOverride(search) {
+  if (typeof search !== 'string' || search.length === 0) return null;
+  let value = null;
+  try {
+    value = new URLSearchParams(search).get('capture');
+  } catch {
+    return null;
+  }
+  if (value === null) return null;
+  const normalized = value.trim().toLowerCase();
+  if (['0', 'off', 'false', 'no'].includes(normalized)) return false;
+  if (['1', 'on', 'true', 'yes'].includes(normalized)) return true;
+  return null;
+}
+
+/**
+ * Developer controls (arena tuning, free-fly spectator, the F8 shoot-sound switch) exist in dev
+ * builds and in any build opened with `?dev=1`. Players never see them.
+ */
+export function isDevToolsEnabled(search = globalThis?.location?.search, buildIsDev = Boolean(import.meta.env?.DEV)) {
+  if (buildIsDev) return true;
+  if (typeof search !== 'string' || search.length === 0) return false;
+  try {
+    const value = new URLSearchParams(search).get('dev');
+    return value !== null && ['1', 'true', 'on', 'yes'].includes(value.trim().toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+// Captured-mouse look: radians per pixel at sensitivity 1.0 (the player setting multiplies it).
+const BASE_LOOK_SENSITIVITY = 0.0032;
+
+// Cloud warning beep: a danger cue, not a machine gun. Interval from the edge of the warning
+// range (urgency 0) to touching distance (urgency 1), and a gentler level than before.
+const CLOUD_BEEP_INTERVAL_FAR_MS = 1600;
+const CLOUD_BEEP_INTERVAL_NEAR_MS = 700;
+const CLOUD_BEEP_VOLUME_SCALE = 0.8;
+
 const ROUND_PROGRESS_MAX_WINS = 10;
-const ROUND_SPEED_STEP = 0.10;
 const ROUND_RESET_DELAY_MS = 2800;
 const FINAL_CYCLE_DELAY_MS = 7600;
 const FINAL_CYCLE_MESSAGE_SWAP_MS = 3600;
@@ -71,7 +181,6 @@ const KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS = 10;
 const KNOCKBACK_TRAIL_MIN_LENGTH_METERS = 3;
 const KNOCKBACK_TRAIL_MAX_LENGTH_METERS = 30;
 const SHOOT_AUDIO_STYLE_STORAGE_KEY = 'fairy-arena-shoot-audio-style';
-const MASTER_VOLUME_STORAGE_KEY = 'fairy-arena-master-volume';
 
 const ROUND_ADVANCE_COPY = {
   2: { line1: '+1 Fairy per team', line2: 'Speed increased', line3: '' },
@@ -133,29 +242,94 @@ export function getBotTeamForIndex(index, teamSize) {
 export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
-    this._allowStoredAudioOverrides = options.allowStoredAudioOverrides !== false;
+    // Player settings (sound, music, volume, sensitivity) and the developer-controls switch.
+    this.settings = options.settings ?? createSettings();
+    this._devTools = options.devTools ?? isDevToolsEnabled();
+    this._settingsListenerOff = this.settings.subscribe((next, changed) => this._handleSettingsChanged(next, changed));
+    // Portal SDK facade + funnel analytics: shared with main.js, injectable for tests, no-ops without the SDK.
+    this.platform = options.platform ?? getPlatform();
+    this.analytics = options.analytics ?? getAnalytics();
+    this._platformReady = this.platform.init?.();
+    this.analytics.attachLifecycle?.();
+    this._getAdBreaks(); // ad policy; resolves the adblock check once, early
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
     this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
     this._defaultArenaConfig = normalizeArenaConfig(getFileArenaConfigDefaults());
 
-    // core
-    this.renderer = new Renderer(canvas);
-    this.renderer.setArenaConfig(this.arenaConfig);
-    this.input = new Input(canvas);
-    this.physics = new Physics(this.arenaConfig);
-    this.audio = new Audio();
-    this._masterVolume = this._loadMasterVolume();
-    this.audio.setMasterVolume(this._masterVolume);
+    // Optional WebGL context requested early by the loader (see requestWebGLContext).
+    this._webglContext = options.webglContext ?? null;
 
+    // A loader passes stagedSetup and runs getSetupSteps() itself, yielding
+    // to the browser between steps; otherwise construction is synchronous.
+    if (options.stagedSetup === true) return;
+    for (const step of this.getSetupSteps()) step.run();
+  }
+
+  /**
+   * Construction in its original order, split into steps that each fit in one
+   * main-thread task. Steps marked needsModels create model instances, so the
+   * model library must be loaded before they run.
+   * @returns {{ id: string, needsModels: boolean, run: () => void }[]}
+   */
+  getSetupSteps() {
+    return [
+      { id: 'core', needsModels: false, run: () => this._setupCore() },
+      { id: 'arena', needsModels: true, run: () => this._setupArena() },
+      { id: 'systems', needsModels: true, run: () => this._setupSystems() },
+      { id: 'ui', needsModels: false, run: () => this._setupUi() },
+      { id: 'state', needsModels: false, run: () => this._setupState() },
+    ];
+  }
+
+  _setupCore() {
+    const canvas = this.canvas;
+    // core (audio first: its worker synthesises the sounds while the rest loads)
+    this.audio = new Audio();
+    this.audio.prepare();
+    this.renderer = new Renderer(canvas, { context: this._webglContext });
+    this.renderer.setArenaConfig(this.arenaConfig);
+    this.renderer.onContextLost?.(() => this._handleContextLost());
+    this._setupQuality();
+    this.input = new Input(canvas);
+    // Mouse capture (pointer lock) or cursor-follow; see setMouseCaptureEnabled.
+    this._mouseCaptureEnabled = this._loadMouseCapturePreference();
+    this.input.setCaptureEnabled(this._mouseCaptureEnabled);
+    this.physics = new Physics(this.arenaConfig);
+    this._masterVolume = this._loadMasterVolume();
+    // Sound state before anything can play: settings, the portal's mute switch and ads.
+    this._attachPlatformAudioHooks();
+    this._syncAudioOutput();
+    // Registered with the input itself so no first click is missed while the
+    // remaining steps are still pending. Nothing plays before it: the Audio object has no
+    // AudioContext until init() runs here, and a game that is muted keeps the context asleep.
+    this.input.onFirstInteraction(() => {
+      this.audio.init();
+      this._syncAudioOutput({ resume: true });
+    });
+  }
+
+  // The arena editor's preview owns a second WebGL context (about 250 ms to create and one
+  // more context on weak devices). Players never open the editor, so it is created on first use.
+  _getArenaPreview() {
+    if (!this.arenaPreview) this.arenaPreview = new ArenaPreview(this.renderer.scene);
+    return this.arenaPreview;
+  }
+
+  _setupArena() {
     // arena
     this.arena = new Greenhouse(this.renderer.scene, this.arenaConfig);
+    // The demo-battle camera keeps clear of the trees (their crowns would fill the screen).
+    this.renderer.setSpectatorObstacleSource?.(() => this.arena?.getStaticObstacles?.() ?? []);
+  }
 
+  _setupSystems() {
     // systems
     this.combat = new CombatSystem();
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.weapon = new MomentumWeapon();
+    this.weapon.setAutoFireFilter((entity) => this._isEnemyForCrosshair(entity));
     this.cloud = new CloudMonster(this.renderer.scene);
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
@@ -176,14 +350,21 @@ export class Game {
         this.arenaEditor?.setValue(config);
       },
     });
+  }
 
+  _setupUi() {
     // ui
     this.hud = new HUD(this.renderer);
-    this.startFlow = new StartFlowController();
+    this.startFlow = new StartFlowController({
+      onPlayActivated: () => this._startRoundFromTitleActivation(),
+      onLookPicked: (id) => this._handleLookPick(id),
+    });
     this.respawnFlow = new RespawnController();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
     this.pauseMenu = new PauseMenu();
+    this.touchStick = new TouchStickView();
+    this._controlCopyMode = null; // input mode the control hints were last written for
     this.pauseMenu?.setSoundCallbacks?.({
       onOpen: () => this.audio?.play?.('uiWhoosh', 0.22),
       onClose: () => this.audio?.play?.('uiWhoosh', 0.18),
@@ -203,19 +384,20 @@ export class Game {
         await this.refreshRuntimeTuningFromFile();
       },
     );
-    this.arenaPreview = new ArenaPreview(this.renderer.scene);
     this.arenaEditor = new ArenaEditorPanel(this.arenaConfig, {
       onChange: (nextConfig) => {
         this.applyArenaConfig(nextConfig);
       },
       onToggle: (isOpen) => {
-        this.arenaPreview.toggle(isOpen);
+        if (isOpen || this.arenaPreview) this._getArenaPreview().toggle(isOpen);
         if (isOpen && document.pointerLockElement && document.exitPointerLock) {
           document.exitPointerLock();
         }
       },
     });
+  }
 
+  _setupState() {
     // entities
     this.player = null;
     this.bots = [];
@@ -237,14 +419,15 @@ export class Game {
     this._holdThrustCooldown = 0;
     this._hitStopTimer = 0;
     this._activeMusicState = 'none';
-    this._frameTimeEmaMs = 16.7;
-    this._fxBudgetScale = 1;
     this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._countedCloudCaptureBotIds = new Set();
-    this._lookSensitivity = 0.0032;
+    this._lookSensitivity = BASE_LOOK_SENSITIVITY * (this.settings?.get?.('sensitivity') ?? 1);
     this._lookSmoothingFactor = 0.22; // 0.18-0.28 for responsive yet smooth control
     this._targetFacingYaw = 0;
     this._targetLookPitch = 0;
+    this._keySteering = false; // true while the keyboard, not the mouse, was the last to steer
+    this._keyRamp = createKeyRamp(); // how long each steering key has been held (see steering.js)
+    this._keyPitchIdleSec = KEY_PITCH_HOLD_SEC; // seconds since up / down was released
     this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
@@ -253,6 +436,7 @@ export class Game {
     this._runtimeTuningSaveTimer = null;
     this._runtimeTuningSavePromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
+    this._endlessRounds = this._loadPersistedEndlessRounds(); // rounds played past the last scripted one
     this._pointerUnlockGraceUntil = 0;
     this._pointerRelockAfter = 0;
     this._pauseResumePending = false;
@@ -265,6 +449,11 @@ export class Game {
     this._overtimeTriggered = false;
     this._roundResetTimer = null;
     this._roundResetPending = false;
+    this._roundResetAutoContinue = null; // { remainingSec, elapsedSec, minShowSec } while the loss screen counts down
+    this._lives = new LivesSystem(); // the player's lives in this round; refilled at every round start / retry
+    this._roundStats = new RoundStats(); // survival time, pushes and scoops of this attempt (loss screen)
+    this._lastLossTip = null;
+    this._autoPausePending = false; // focus was lost while a pause was not possible (death beat, round overlay)
     this._roundCommentary = { shown: new Set() };
     this._finalVictoryCelebration = {
       active: false,
@@ -295,26 +484,20 @@ export class Game {
       KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
     );
     this._syncAudioPreferencesToRuntimeTuning();
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
+    this._setupOnboarding();
+    this._setupMetaProgress();
 
-    this.input.onFirstInteraction(() => {
-      this.audio.init();
-      this.audio.resume();
-      this.audio.setMasterVolume(this._masterVolume);
-    });
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
     });
-
-    this._crosshairRaycaster = new THREE.Raycaster();
-    this._crosshairPointerNdc = new THREE.Vector2();
-    this._crosshairRayTargets = [];
-    this._crosshairRaycastMinIntervalMs = 34;
-    this._crosshairLastRaycastAt = 0;
-    this._crosshairTargetsRefreshAt = 0;
-    this._crosshairTargetsSourceCount = -1;
+    this.input.onPointerLockRefused(() => {
+      this._handlePointerLockRefused();
+    });
+    this._syncControlModeUi();
+    this._applyPlatformDeviceType();
 
     this._update = this._update.bind(this);
 
@@ -325,40 +508,70 @@ export class Game {
     this._requestPauseResume = this._requestPauseResume.bind(this);
     this._finalizePauseResume = this._finalizePauseResume.bind(this);
     this._handlePauseToggleKeyDown = this._handlePauseToggleKeyDown.bind(this);
-    this._handlePauseToggleMouseDown = this._handlePauseToggleMouseDown.bind(this);
     this._handlePauseContextMenu = this._handlePauseContextMenu.bind(this);
+    this._handleWindowBlur = this._handleWindowBlur.bind(this);
+    this._handlePauseButtonClick = this._handlePauseButtonClick.bind(this);
     this._handlePointerLockChange = this._handlePointerLockChange.bind(this);
     this._requestPointerLockSafely = this._requestPointerLockSafely.bind(this);
     this._requestPointerLockFromUserGesture = this._requestPointerLockFromUserGesture.bind(this);
-    this._onCrosshairPointerMove = this._onCrosshairPointerMove.bind(this);
 
-    // Space / RMB -> pause menu
-    window.addEventListener('keydown', this._handlePauseToggleKeyDown);
-    window.addEventListener('mousedown', this._handlePauseToggleMouseDown, { capture: true });
-    window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
-    window.addEventListener('pointermove', this._onCrosshairPointerMove, { passive: true });
-    window.addEventListener('mousemove', this._onCrosshairPointerMove, { passive: true });
+    // Pause / brake state. The key listeners themselves are attached in _attachPauseListeners().
+    this._pointerLockHeldThisRound = false; // pointer lock was held since the round started
+    this._pointerLockLostPending = false; // lock lost while a pause was not allowed yet
+    this._keyboardRound = false; // round started from the keyboard and no lock gained since
+    this._awaitingRelockClick = false; // menu closed with Esc: frozen until a click re-locks the mouse
+    this._brakeFactor = 1; // 1 = full speed, eased towards the brake factor while braking
+    this._pauseListenersAttached = false;
+
+    // Losing the window (alt-tab, an ad, a click outside the embed) pauses an active round.
+    window.addEventListener('blur', this._handleWindowBlur);
+
+    // On-screen pause button (mouse and touch). Its visibility follows the game state.
+    this._pauseButton = document.getElementById('pause-button');
+    this._pauseButtonShown = false;
+    this._pauseButton?.addEventListener('click', this._handlePauseButtonClick);
+    this._pauseButtonTimer = setInterval(() => this._syncPauseButton(), 150);
+
+    // On-screen sound button, to the left of the pause button. It shares the pause button's
+    // visibility and shows the effective state: off while the portal or an ad has muted the game.
+    this._soundButton = document.getElementById('sound-button');
+    this._soundButtonShown = false;
+    this._handleSoundButtonClick = this._handleSoundButtonClick.bind(this);
+    this._soundButton?.addEventListener('click', this._handleSoundButtonClick);
+    this._syncSoundButton();
 
     // Page Visibility API: reset frame timer when tab returns to foreground so
     // the first frame after hiding (e.g. screen recording, alt-tab) doesn't
     // produce a huge dt spike that causes a visible stutter / audio hitch.
-    this._onVisibilityChange = () => {
-      if (!document.hidden) {
-        this._lastTime = performance.now();
-        this.renderer?.refreshAfterVisibilityReturn?.();
-      }
-    };
+    // A tab that goes to the background pauses an active round.
+    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
-  _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main' } = {}) {
+  _handleVisibilityChange() {
+    if (document.hidden) {
+      // A background tab makes no sound: the audio context sleeps until the tab is back.
+      this.audio?.suspend?.();
+      if (!this._autoPause()) this._deferAutoPause();
+      return;
+    }
+    this._lastTime = performance.now();
+    this.renderer?.refreshAfterVisibilityReturn?.();
+    // Back in the tab: sound returns unless the game is muted (it wakes on unmute then).
+    this._syncAudioOutput({ resume: true });
+  }
+
+  _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main', auto = false } = {}) {
     if (this._photoPauseActive) return;
+    // An ad owns the screen (and the freeze): no menu opens over it, the game resumes by itself afterwards.
+    if (this._adPaused === true) return;
     // prevent rapid open/close loops by debouncing pause toggles
+    // (an automatic pause must never be swallowed by the debounce: the player lost control)
     const _now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-    if (this._lastPauseToggleAt && (_now - this._lastPauseToggleAt) < 600) return;
+    if (!auto && this._lastPauseToggleAt && (_now - this._lastPauseToggleAt) < 600) return;
     this.hud?.show?.();
     this._updateTeamObjectivesUI();
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     this._setPointerLockHintMessage();
     const wasFreeSpectator = this._freeSpectatorState?.active === true;
@@ -368,7 +581,20 @@ export class Game {
     const onResume = () => {
       this._requestPauseResume();
     };
-    const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
+    // RESTART and MAIN MENU close the menu themselves afterwards, and a closed menu no longer
+    // runs the resume path: undo here what opening it changed (pause HUD, hidden title screen
+    // and round overlay), or the title screen would stay hidden with no PLAY button.
+    // The pause menu asks "Restart from round 1?" before it calls this.
+    const onRestart = () => {
+      this._finalizePauseResume();
+      this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true });
+    };
+    // Back to the title screen: the round in play is dropped, the round progress and score stay.
+    const onMainMenu = () => {
+      this.hud?.clearAlerts?.();
+      this._finalizePauseResume();
+      this._resetRound({ rebuildBots: true });
+    };
     const onExit = () => {
       this.hud?.setPauseMode?.(false);
       this.startFlow?.setOverlaySuppressed?.(false);
@@ -378,7 +604,9 @@ export class Game {
     const pauseOptions = {
       defaultView,
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
+      devTools: this._areDevToolsEnabled(),
       settings: this._buildPauseSettingsState(),
+      onMainMenu,
       onSettingsChange: (nextSettings) => {
         this._applyPauseSettings(nextSettings);
       },
@@ -421,9 +649,33 @@ export class Game {
     this.pauseMenu.pause(onResume, onRestart, onExit, pauseOptions);
     this.hud?.setPauseMode?.(true);
     this._lastPauseToggleAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    this._syncPauseButton();
+  }
+
+  _isTextEntryTarget(target) {
+    const tag = target?.tagName;
+    if (tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable === true) return true;
+    if (tag !== 'INPUT') return false;
+    const type = String(target?.type ?? 'text').toLowerCase();
+    return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image'].includes(type);
   }
 
   _handlePauseToggleKeyDown(e) {
+    let defaultPrevented = false;
+    const preventOnce = () => {
+      if (defaultPrevented) return;
+      defaultPrevented = true;
+      e.preventDefault();
+    };
+
+    // While the game is running Tab and Space are game keys (Space brakes): they must neither
+    // scroll the page nor move focus. Auto-repeat is included. Open menus keep both keys
+    // (focus navigation, buttons), and text fields keep them for typing.
+    const isTabOrSpace = e.code === 'Tab' || e.code === 'Space';
+    if (isTabOrSpace && !this.pauseMenu?.isPaused && !this._photoPauseActive && !this._isTextEntryTarget(e.target)) {
+      preventOnce();
+    }
+
     if (e.repeat) return;
     if (e.code === 'F4' || e.key === 'F4') {
       // Photo / debug pause (F4) should be available only in dev mode.
@@ -433,45 +685,366 @@ export class Game {
       return;
     }
     if (e.code === 'F8') {
+      if (!this._areDevToolsEnabled()) return;
       e.preventDefault();
       this._toggleShootAudioStyle();
+      return;
+    }
+    // M: sound on / off, in play and in the menu (not while typing, not as a browser shortcut).
+    if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (this._isTextEntryTarget(e.target)) return;
+      e.preventDefault();
+      this._toggleSound();
       return;
     }
 
     if (this._photoPauseActive) return;
 
-    if (this._roundResetClickOnly) {
+    if (this._roundResetClickOnly && !this.pauseMenu?.isPaused) {
       const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
       if (isContinueKey) {
-        e.preventDefault();
-        this._completeRoundResetClickToContinue();
+        preventOnce();
+        // The Space that dismisses the overlay must not also brake the next round.
+        this.input?.swallowBrakeKey?.();
+        const continued = this._completeRoundResetClickToContinue();
+        // The overlay may have given the cursor back for a click; a key press can take it again.
+        if (continued && this._pointerLockHeldThisRound === true) this._requestPointerLockSafely({ force: true });
+        return;
       }
+      // The loss screen counts down by itself, so P / Esc pause it like normal play
+      // (the countdown runs on game time and waits under the menu).
+      const isPauseKey = e.code === 'KeyP' || e.code === 'Escape';
+      if (!this._roundResetAutoContinue || !isPauseKey) return;
+    }
+
+    if (this._tryStartRoundFromKey(e)) {
+      preventOnce();
       return;
     }
 
-    const isPauseKey = e.code === 'Tab' || e.code === 'Space';
-    if (!isPauseKey) return;
+    if (this._tryRejoinFromKey(e)) {
+      preventOnce();
+      return;
+    }
 
-    e.preventDefault();
+    const isPauseKey = e.code === 'KeyP' || e.code === 'Escape';
+    if (!isPauseKey) return;
+    if (e.code === 'KeyP') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // browser shortcuts such as Ctrl+P
+      if (this._isTextEntryTarget(e.target)) return;
+    }
+
     if (this.pauseMenu?.isPaused) {
-      this._requestPauseResume();
+      // Some browsers deliver the Esc that dropped the pointer lock as well: it must not
+      // close the menu that this very unlock just opened.
+      if (e.code === 'Escape') {
+        const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        if (now - (this._lastPauseToggleAt ?? 0) < 350) return;
+      }
+      // With the restart question open, Esc / P answer "Cancel": they close the question, not the menu.
+      if (this.pauseMenu.dismissConfirm?.() === true) return;
+      if (e.code === 'Escape') this._requestPauseResume({ userGesture: false });
+      else this._requestPauseResume();
       return;
     }
 
     this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
   }
 
-  _handlePauseToggleMouseDown(e) {
-    if (!e || e.button !== 2) return;
-    if (this._photoPauseActive) return;
+  /**
+   * Enter / NumpadEnter / Space on the attract screen start the round like a click:
+   * the Input registers the same click (and the same first-interaction audio unlock),
+   * and the normal start flow reacts to it. Returns true when the key was consumed.
+   */
+  _tryStartRoundFromKey(e) {
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.code !== 'Space') return false;
+    if (!this._running || this.pauseMenu?.isPaused || this._photoPauseActive) return false;
+    if (this._freeSpectatorState?.active) return false;
+    if (this.startFlow?.shouldSpectate?.() !== true) return false;
+    if (this._isTextEntryTarget(e.target)) return false;
+    if (typeof this.input?.registerKeyboardClick !== 'function') return false;
 
-    e.preventDefault();
-    if (this.pauseMenu?.isPaused) {
-      this._requestPauseResume({ allowPointerLockFallback: true });
+    this.input.registerKeyboardClick(e.code);
+    // A keyboard start does not ask for the pointer lock: this round counts as lock-free
+    // until the player clicks and gets one.
+    this._pointerLockHeldThisRound = this.input.isPointerLocked === true;
+    this._keyboardRound = !this._pointerLockHeldThisRound;
+    this._pointerLockLostPending = false;
+    return true;
+  }
+
+  /**
+   * PLAY was activated without a pointer (assistive tech, a script): there is no mousedown for the
+   * canvas to see, so it starts the round the way the Enter key does. Real clicks and taps never
+   * get here: the title screen ignores the pointer and they reach the canvas.
+   */
+  _startRoundFromTitleActivation() {
+    return this._tryStartRoundFromKey({ code: 'Enter', target: null });
+  }
+
+  /** Enter / NumpadEnter / Space answer the legacy "Click to rejoin" prompt like a click. */
+  _tryRejoinFromKey(e) {
+    if (e.code !== 'Enter' && e.code !== 'NumpadEnter' && e.code !== 'Space') return false;
+    if (this.pauseMenu?.isPaused || this._isTextEntryTarget(e.target)) return false;
+    if (this.respawnFlow?.isAwaitingRejoin?.() !== true) return false;
+    this.input?.swallowBrakeKey?.();
+    return this.respawnFlow.requestRejoin?.() === true;
+  }
+
+  _handlePauseButtonClick(e) {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    // A pressed button keeps focus, and Space on a focused button would click it again.
+    this._pauseButton?.blur?.();
+    if (!this._isAutoPauseEligible()) return;
+    this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+  }
+
+  _handleWindowBlur() {
+    if (!this._autoPause()) this._deferAutoPause();
+  }
+
+  /**
+   * Focus went away while a pause was not possible yet (death beat, respawn delay, loss
+   * screen, round overlays): remember it, and pause once play resumes if focus is still gone.
+   */
+  _deferAutoPause() {
+    if (!this._running || this._isGamePaused()) return;
+    if (this.startFlow?.isGameplayActive?.() !== true) return;
+    if (this._freeSpectatorState?.active) return;
+    this._autoPausePending = true;
+  }
+
+  /** Called every playable frame: carries out a deferred focus-loss pause. */
+  _consumeDeferredAutoPause() {
+    if (this._autoPausePending !== true) return false;
+    const doc = globalThis.document;
+    const focused = doc?.hidden !== true && (typeof doc?.hasFocus !== 'function' || doc.hasFocus() === true);
+    if (focused) {
+      // The player came back before play resumed: nothing to do.
+      this._autoPausePending = false;
+      return false;
+    }
+    if (!this._isAutoPauseEligible()) return false;
+    this._autoPausePending = false;
+    return this._autoPause();
+  }
+
+  /** True while a round is being played and losing control of the fairy would cost the player. */
+  _isAutoPauseEligible() {
+    if (!this._running) return false;
+    if (this._isGamePaused()) return false;
+    if (this.startFlow?.isGameplayActive?.() !== true) return false; // attract screen
+    if (this._freeSpectatorState?.active) return false;
+    if (this._roundResetPending || this._roundResetClickOnly) return false; // round overlays
+    if (this._finalVictoryCelebration?.active) return false;
+    if (this._roundOverlay && parseFloat(this._roundOverlay.style?.opacity ?? '0') > 0.3) return false;
+    if (this.respawnFlow?.isBlockingGameplay?.()) return false; // death beat / rejoin prompt
+    if (this.tuningPanel?._isOpen || this.arenaEditor?.isOpen) return false;
+    return true;
+  }
+
+  /** Opens the pause menu because the player lost control (window, tab or pointer lock). */
+  _autoPause() {
+    if (!this._isAutoPauseEligible()) return false;
+    this._pointerLockLostPending = false;
+    this._autoPausePending = false;
+    this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main', auto: true });
+    return this.pauseMenu?.isPaused === true;
+  }
+
+  // --- portal SDK / funnel hooks (no-ops while this.platform / this.analytics are missing) ---
+
+  /**
+   * Called every frame with the frozen state. A pause that interrupts a live round is a gameplay
+   * break for the portal; the matching resume starts gameplay again. A pause over the attract
+   * screen or a round overlay is not (the round was not live). `_platformLive` is the live state
+   * of the last running frame.
+   */
+  _notePlatformPause(paused) {
+    if (paused) {
+      // An ad freeze is not a pause of the player's: the platform facade already stops and restarts
+      // gameplay around ads, and no menu was opened, so there is nothing to report here.
+      if (this._adPaused === true) return;
+      if (this._platformPaused) return;
+      this._platformPaused = true;
+      if (!this._platformLive) return;
+      this.platform?.gameplayStop?.();
+      this.analytics?.track?.('pause_opened', { round: this._getRoundNumber() });
       return;
     }
+    const wasPaused = this._platformPaused === true;
+    this._platformPaused = false;
+    this._platformLive = this.platform ? this._isAutoPauseEligible() : false;
+    if (wasPaused && this._platformLive) this.platform?.gameplayStart?.();
+  }
 
-    this._openPauseMenu({ toggle: false, releasePointerLock: true, defaultView: 'main' });
+  /**
+   * A round becomes interactive when the start flow enters its handoff: the attract-screen click,
+   * the automatic start of the next round and the rejoin after a death all go through it.
+   */
+  _notePlatformRoundStart() {
+    const handoff = this.startFlow?.isHandoff?.() === true;
+    const started = handoff && this._platformHandoffSeen !== true;
+    this._platformHandoffSeen = handoff;
+    if (!started) return;
+    this._adBreaks?.placements.noteRoundStarted();
+    this._platformLive = true;
+    this.platform?.gameplayStart?.();
+    this.analytics?.trackOnce?.('play_clicked');
+    this.analytics?.track?.('round_start', { round: this._getRoundNumber() });
+  }
+
+  /** The player's team won the round. `completedRounds` already counts this win. */
+  _notePlatformRoundWin(completedRounds, roundLimit, reachedMastery) {
+    this._adBreaks?.placements.noteRoundEnded('win');
+    this._platformLive = false;
+    this.platform?.gameplayStop?.();
+    const seconds = Math.max(0, (this._roundDurationSec ?? 0) - (this._roundTimeRemainingSec ?? 0));
+    this.analytics?.track?.('round_win', { round: this._getRoundNumber(), seconds: Math.round(seconds), overtime: this._overtimeTriggered === true });
+    if (roundLimit > 0) this.platform?.reportProgress?.((completedRounds / roundLimit) * 100);
+    if (!reachedMastery) return;
+    this.platform?.happyTime?.();
+    this.analytics?.track?.('game_complete');
+  }
+
+  // --- meta progression: Fairy Dust, fairy looks, best round (logic in src/meta) ---
+
+  _getMeta() {
+    this._meta ??= new MetaProgress({
+      storage: this._getMetaStorage(),
+      legacyStorage: getSafeLocalStorage(),
+      analytics: this.analytics,
+    });
+    return this._meta;
+  }
+
+  _setupMetaProgress() {
+    this._getMeta();
+    this._syncTitleMeta();
+    // On CrazyGames the data module only answers once the SDK has started; until then the
+    // platform store reads the page's localStorage. Re-read both saves once it is ready.
+    Promise.resolve(this._platformReady)
+      .then(() => this._reconcileStoredProgress())
+      .catch(() => {});
+  }
+
+  /**
+   * The platform store became authoritative: the profile is merged (see ProfileStore.reconcile),
+   * the round progress is re-read while nothing has been played yet, and both are written back,
+   * which also copies a save that only exists in the fallback into the store.
+   */
+  _reconcileStoredProgress() {
+    this._getMeta().reconcile();
+    const untouched = this._roundOutcomeSeen !== true && this.startFlow?.shouldSpectate?.() !== false;
+    if (untouched) {
+      const teamSizeBefore = this._getCurrentTeamSize();
+      const saved = this._readRoundProgress();
+      this._currentTeamSize = saved.teamSize;
+      this._endlessRounds = saved.endlessRounds;
+      this._roundClearCounts = saved.clearCounts;
+      // A roster already built (or queued) for the old team size is rebuilt on the title screen.
+      const rosterBuilt = (this.bots?.length ?? 0) > 0 || (this._botCreationQueue?.length ?? 0) > 0;
+      if (rosterBuilt && this._getCurrentTeamSize() !== teamSizeBefore) this._resetCombatLoop({ rebuildBots: true });
+    }
+    this._persistRoundProgress();
+    this._refreshPlayerLook();
+    this._syncTitleMeta();
+  }
+
+  /** Balance, best round and the looks on the title screen. */
+  _syncTitleMeta() {
+    this.startFlow?.setMeta?.(this._getMeta().stripModel());
+  }
+
+  /** The round ended (won or lost): pays its Fairy Dust once and records the best round. */
+  _settleRoundMeta(won) {
+    this._roundOutcomeSeen = true;
+    const record = this._getMeta().settleRound({
+      won,
+      roundNumber: this._getRoundNumber(),
+      stats: this._getRoundStats().snapshot(),
+      score: this.scoring?.score ?? 0,
+    });
+    this._syncTitleMeta();
+    return record;
+  }
+
+  _buildRoundRewardMarkup(record) {
+    const view = this._getMeta().rewardView(record);
+    return view ? buildRoundRewardLine(view) : '';
+  }
+
+  /**
+   * The reward of the round that ended last: { round, won, amount, bonus, doubled, total },
+   * or null before the first round ended.
+   */
+  getLastRoundReward() {
+    return this._getMeta().getLastReward();
+  }
+
+  /**
+   * Seam for the rewarded-ad button: pays the Fairy Dust of the round that just ended a second
+   * time and updates the reward line on screen and the title-screen balance. Once per round;
+   * returns the bonus granted (0 when there is nothing to double or it was doubled already).
+   * @returns {number}
+   */
+  doubleLastRoundReward() {
+    const bonus = this._getMeta().doubleLastReward();
+    if (bonus > 0) {
+      const line = this._roundOverlay?.querySelector?.(`[data-role="${ROUND_REWARD_ROLE}"]`);
+      const view = this._getMeta().rewardView();
+      if (line && view) line.innerHTML = buildRoundRewardInner(view);
+      this._syncTitleMeta();
+    }
+    return bonus;
+  }
+
+  /** A click on a look in the title-screen strip: select it, buy it, or shake it when locked. */
+  _handleLookPick(id) {
+    const result = this._getMeta().pickLook(id);
+    if (result.action === 'bought' || result.changed) {
+      this._refreshPlayerLook();
+      this.audio?.play?.(result.action === 'bought' ? 'uiPop' : 'uiClick', 0.2);
+    }
+    this.startFlow?.flashLook?.(id, result.action);
+    this._syncTitleMeta();
+    return result;
+  }
+
+  /** Puts the selected look on the player's fairy: waist ring, wand star and shot colour. */
+  _refreshPlayerLook() {
+    const player = this.player;
+    if (!player) return;
+    const look = this._getMeta().look;
+    player.shotColor = nextShotColor(look);
+    applyLookToFairyMesh(player.mesh, look, TEAM_COLORS[0]);
+  }
+
+  /** Shows the on-screen pause button only while a pause is possible (not in attract / overlays). */
+  _syncPauseButton() {
+    const button = this._pauseButton;
+    if (!button) return;
+    const shown = this._isAutoPauseEligible();
+    if (shown === this._pauseButtonShown) return;
+    this._pauseButtonShown = shown;
+    button.classList?.toggle?.('visible', shown);
+    // The sound button sits next to it and comes and goes with it.
+    this._soundButton?.classList?.toggle?.('visible', shown);
+  }
+
+  /**
+   * Brake (Space / right mouse): flight speed eases to 45% while it is held and back to
+   * full speed once released, linearly over 0.15 s. Returns the factor for this frame.
+   */
+  _updateBrakeFactor(dt) {
+    const BRAKE_SPEED_FACTOR = 0.45;
+    const BRAKE_EASE_SECONDS = 0.15;
+    const target = this.input?.isBrakeHeld?.() === true ? BRAKE_SPEED_FACTOR : 1;
+    const current = Number.isFinite(this._brakeFactor) ? this._brakeFactor : 1;
+    const maxStep = ((1 - BRAKE_SPEED_FACTOR) / BRAKE_EASE_SECONDS) * Math.max(0, dt);
+    this._brakeFactor = current + clamp(target - current, -maxStep, maxStep);
+    return this._brakeFactor;
   }
 
   _handlePauseContextMenu(e) {
@@ -480,10 +1053,12 @@ export class Game {
     e.stopPropagation?.();
   }
 
-  _requestPauseResume({ allowPointerLockFallback = false } = {}) {
+  _requestPauseResume({ allowPointerLockFallback = false, userGesture = true } = {}) {
     if (!this.pauseMenu?.isPaused) return;
 
-    if (this.input?.isTouchDevice || this.input?.isPointerLocked) {
+    // Touch, a lock that is already back, and cursor-follow (mouse capture off, or the browser
+    // refuses the lock): there is no lock to wait for, so the game resumes straight away.
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this._expectsPointerLock()) {
       this._setPointerLockHintMessage();
       this._finalizePauseResume();
       return;
@@ -493,6 +1068,29 @@ export class Game {
       this._setPointerLockHintMessage('Pointer unlocked. Click to continue');
       this._finalizePauseResume();
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+      return;
+    }
+
+    // Keyboard-only play never had the pointer lock, so resuming must not depend on getting
+    // one (some embeds and browsers refuse it, which would leave the menu stuck open).
+    if (this._pointerLockHeldThisRound !== true) {
+      this._setPointerLockHintMessage();
+      this._finalizePauseResume();
+      return;
+    }
+
+    if (userGesture === false) {
+      // Esc is not a user activation, so the browser refuses a pointer lock request made from
+      // it. Close the menu but keep a running round frozen until a click takes the lock back;
+      // flying on without it would just crash the fairy. (On the attract screen there is
+      // nothing to control yet.)
+      this._setPointerLockHintMessage();
+      this._finalizePauseResume();
+      if (this.startFlow?.isGameplayActive?.() === true) {
+        this._awaitingRelockClick = true;
+        this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+        this._syncPauseButton();
+      }
       return;
     }
 
@@ -507,7 +1105,143 @@ export class Game {
   }
 
   _isGamePaused() {
-    return this.pauseMenu?.isPaused || this._photoPauseActive;
+    // _awaitingRelockClick: the menu is closed but the game waits for the click that re-locks the mouse.
+    // _adPaused: an ad is on screen (no menu, the game resumes by itself when it ends).
+    return this.pauseMenu?.isPaused || this._photoPauseActive || this._awaitingRelockClick === true || this._adPaused === true;
+  }
+
+  // --- sound: settings, portal mute, ads, pause ---------------------------------------------------
+  //
+  // The game is silent when ANY of these holds: the in-game Sound setting is off, the portal's own
+  // mute switch is on, an ad is showing. The portal switch and ads win over the setting: while they
+  // hold, flipping the setting only changes what comes back afterwards. Music has its own switch
+  // (Audio.setMusicEnabled); Volume scales everything.
+
+  _isAudioMuted() {
+    return this.settings?.get?.('soundOn') === false || this._portalMuted === true || this._adActive === true;
+  }
+
+  /** The audio context may only be woken in a visible tab. */
+  _isDocumentHidden() {
+    return globalThis.document?.hidden === true;
+  }
+
+  /**
+   * Pushes the settings and the mute sources to the audio output. `resume`: also wake the audio
+   * context (first click, tab back, sound switched on) unless the game is muted or the tab hidden.
+   */
+  _syncAudioOutput({ resume = false } = {}) {
+    const audio = this.audio;
+    if (!audio) return;
+    const settings = this.settings?.getAll?.() ?? DEFAULT_SETTINGS;
+    const muted = this._isAudioMuted();
+    audio.setMasterVolume?.((this._masterVolume ?? 1) * settings.volume);
+    audio.setMuted?.(muted);
+    audio.setMusicEnabled?.(settings.musicOn);
+    if (resume && !muted && !this._isDocumentHidden()) audio.resume?.();
+    this._syncSoundButton();
+  }
+
+  /** The store changed a player setting (menu, M key, reset). */
+  _handleSettingsChanged(next, changedKeys = []) {
+    if (changedKeys.includes('sensitivity')) {
+      this._lookSensitivity = BASE_LOOK_SENSITIVITY * next.sensitivity;
+    }
+    this._syncAudioOutput({ resume: changedKeys.includes('soundOn') && next.soundOn });
+    this._refreshPauseMenuSettings();
+  }
+
+  /** Subscribes (once) to the portal's mute switch and to ads; reads the state the portal is in right now. */
+  _attachPlatformAudioHooks() {
+    const platform = this.platform;
+    this._portalMuted = platform?.isMuted?.() === true;
+    this._adActive = platform?.isAdActive?.() === true;
+    this._adPaused = false;
+    this._portalMuteOff?.();
+    this._adStateOff?.();
+    this._portalMuteOff = platform?.onMuteChange?.((muted) => this._handlePortalMute(muted === true));
+    this._adStateOff = platform?.onAdStateChange?.((state) => this._handleAdState(state?.active === true));
+    if (this._adActive) this._handleAdState(true);
+  }
+
+  _handlePortalMute(muted) {
+    if (muted === this._portalMuted) return;
+    this._portalMuted = muted;
+    this._syncAudioOutput({ resume: !muted });
+    this._refreshPauseMenuSettings();
+  }
+
+  /**
+   * An ad starts: the game freezes (no menu opens) and goes silent. It ends: both are undone, unless
+   * the pause menu was open already, which then simply stays. The pointer lock is never asked for
+   * here (that needs a click): a lock that went away during the ad is handled below.
+   */
+  _handleAdState(active) {
+    if (active === this._adActive && active === (this._adPaused === true)) return;
+    this._adActive = active;
+    this._adPaused = active;
+    this._syncAudioOutput({ resume: !active });
+    if (active) {
+      this._autoPausePending = false; // the ad's focus grab is not the player leaving
+      this._syncPauseButton();
+      return;
+    }
+
+    this._lastTime = performance.now();
+    this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
+    this._pauseResumePending = false;
+    // A captured mouse may have lost its lock while the ad had the focus. Only a click can take it
+    // back, so the game waits for one ("Click to continue flying", the same wait as after Esc).
+    // Cursor-follow and touch have no lock to wait for and simply play on.
+    const lockLost = this._expectsPointerLock()
+      && this._pointerLockHeldThisRound === true
+      && this.input?.isPointerLocked !== true;
+    this._pointerLockLostPending = false;
+    if (lockLost && this.pauseMenu?.isPaused !== true && this.startFlow?.isGameplayActive?.() === true) {
+      this._awaitingRelockClick = true;
+      this._setPointerLockHintMessage();
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+    }
+    this._syncPauseButton();
+    this._refreshPauseMenuSettings();
+  }
+
+  /** M key and the speaker button: flips the Sound setting and says so. */
+  _toggleSound() {
+    const next = this.settings?.get?.('soundOn') === false;
+    this.settings?.set?.({ soundOn: next });
+    // Sound can still be held off by the portal: say what the player will actually get.
+    const text = !next ? 'Sound off' : (this._isAudioMuted() ? 'Muted by the site' : 'Sound on');
+    this.hud?.showCaptureAlert?.(text, '#bde9ff', 'commentary');
+    return next;
+  }
+
+  _handleSoundButtonClick(e) {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    // A pressed button keeps focus, and Space on a focused button would click it again.
+    this._soundButton?.blur?.();
+    this._toggleSound();
+  }
+
+  /** The speaker button shows what the player hears: off while the setting, the portal or an ad mutes. */
+  _syncSoundButton() {
+    const button = this._soundButton;
+    if (!button) return;
+    const muted = this._isAudioMuted();
+    button.classList?.toggle?.('muted', muted);
+    const label = this._portalMuted === true
+      ? 'Sound is muted by the site (M)'
+      : (muted ? 'Turn sound on (M)' : 'Turn sound off (M)');
+    button.setAttribute?.('aria-label', label);
+    button.setAttribute?.('title', label);
+  }
+
+  /** While the game is frozen (menu, waiting for a click, an ad) the music is ducked and the cloud drone stops. */
+  _syncPauseAudio(paused) {
+    if (paused === this._pauseAudioState) return;
+    this._pauseAudioState = paused;
+    this.audio?.setGameplayPaused?.(paused);
   }
 
   _togglePhotoPause() {
@@ -524,6 +1258,7 @@ export class Game {
   _finalizePauseResume() {
     this._lastPauseToggleAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this._pauseResumePending = false;
+    this._awaitingRelockClick = false;
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this.pauseMenu?.close?.({ invokeResume: false });
     this.hud?.setPauseMode?.(false);
@@ -534,29 +1269,97 @@ export class Game {
       this._restorePlayerFromFreeSpectator();
     }
     this._setPointerUnlockGrace(1200);
+    this._syncPauseButton();
+  }
+
+  _areDevToolsEnabled() {
+    return this._devTools ?? isDevToolsEnabled();
+  }
+
+  /** The graphics-quality API arrives separately: without it the menu has no Graphics row. */
+  _getGraphicsMenuState() {
+    if (typeof this.setQualityPreference !== 'function') {
+      return { available: false, preference: 'auto', activeTier: null };
+    }
+    const tier = this.getActiveQualityTier?.();
+    return {
+      available: true,
+      preference: this.getQualityPreference?.() ?? 'auto',
+      activeTier: typeof tier === 'string' ? tier : (tier?.tier ?? tier?.name ?? null),
+    };
   }
 
   _buildPauseSettingsState() {
     const width = Number(this.arenaConfig?.width ?? 48);
     const depth = Number(this.arenaConfig?.depth ?? 48);
+    const player = this.settings?.getAll?.() ?? DEFAULT_SETTINGS;
     return {
       shape: this.arenaConfig?.shape ?? 'spherical',
       arenaRadius: Math.min(width, depth) * 0.5,
       arenaHeight: Number(this.arenaConfig?.height ?? 25),
       roundCount: Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS),
       initialTeamSize: Math.round(this.runtimeTuning?.initialTeamSize ?? 3),
-      masterVolume: this._masterVolume,
+      soundOn: player.soundOn,
+      musicOn: player.musicOn,
+      volume: player.volume,
+      sensitivity: player.sensitivity,
+      soundMutedByPortal: this._portalMuted === true,
+      graphics: this._getGraphicsMenuState(),
+      mouseCapture: this.isMouseCaptureEnabled(),
+      // A finger has no mouse to capture or aim with: those rows are hidden in touch mode.
+      showMouseCapture: !this._isTouchControlMode(),
     };
+  }
+
+  /**
+   * Touch players are on the touch copy. Tapping the HTML pause button makes the browser send
+   * emulated mouse events that can flip the input mode to 'mouse' just before the menu opens, so the
+   * mode the control hints were last written for counts as well.
+   */
+  _isTouchControlMode() {
+    return this.input?.isTouchDevice === true || this._controlCopyMode === 'touch';
+  }
+
+  /** Pushes state that changed outside the menu (M key, portal mute, quality tier) into an open menu. */
+  _refreshPauseMenuSettings() {
+    if (this.pauseMenu?.isPaused !== true || this._applyingMenuSettings === true) return;
+    this.pauseMenu.refreshSettings?.(this._buildPauseSettingsState());
   }
 
   _applyPauseSettings(nextSettings = {}) {
     if (!nextSettings || typeof nextSettings !== 'object') return;
 
-    const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 2, this._masterVolume ?? 1);
-    if (Math.abs(desiredVolume - this._masterVolume) > 0.0001) {
-      this._setMasterVolume(desiredVolume);
+    // The menu is the one that changed these: do not push them back into it while applying.
+    this._applyingMenuSettings = true;
+    try {
+      this._applyPlayerPauseSettings(nextSettings);
+    } finally {
+      this._applyingMenuSettings = false;
+    }
+    if (this._areDevToolsEnabled()) this._applyDeveloperPauseSettings(nextSettings);
+  }
+
+  _applyPlayerPauseSettings(nextSettings) {
+    // Sound, music, volume and sensitivity: the store applies the difference and calls _handleSettingsChanged.
+    const patch = {};
+    for (const key of ['soundOn', 'musicOn', 'volume', 'sensitivity']) {
+      if (nextSettings[key] !== undefined) patch[key] = nextSettings[key];
+    }
+    this.settings?.set?.(patch);
+
+    if (typeof nextSettings.mouseCapture === 'boolean' && nextSettings.mouseCapture !== this.isMouseCaptureEnabled()) {
+      this.setMouseCaptureEnabled(nextSettings.mouseCapture);
     }
 
+    const wanted = nextSettings.graphics?.preference;
+    if (typeof wanted === 'string' && typeof this.setQualityPreference === 'function' && wanted !== this.getQualityPreference?.()) {
+      this.setQualityPreference(wanted);
+      // "Auto (Medium)" names the tier in use: show the one the new preference gave.
+      this.pauseMenu?.refreshSettings?.({ graphics: this._getGraphicsMenuState() });
+    }
+  }
+
+  _applyDeveloperPauseSettings(nextSettings) {
     const currentTeamSize = Math.round(this.runtimeTuning?.initialTeamSize ?? 3);
     const desiredTeamSize = Math.round(clampFinite(nextSettings.initialTeamSize, 1, 10, currentTeamSize));
     if (desiredTeamSize !== currentTeamSize) {
@@ -622,12 +1425,18 @@ export class Game {
       shootAudioStyle: this._shootAudioStyle,
       masterVolume: this._masterVolume,
     });
+    this.settings?.reset?.(); // sound, music, volume, sensitivity
+    if (!this.isMouseCaptureEnabled()) this.setMouseCaptureEnabled(true);
 
     this.hud?.showCaptureAlert?.('Settings reset to defaults', '#bde9ff', 'commentary');
   }
 
   _handlePointerLockChange(isLocked) {
     if (isLocked) {
+      this._pointerLockHeldThisRound = true;
+      this._pointerLockLostPending = false;
+      this._keyboardRound = false;
+      this._awaitingRelockClick = false; // the click that took the lock back resumes the game
       this._setPointerLockHintMessage();
       if (this._pauseResumePending && this.pauseMenu?.isPaused) {
         this._finalizePauseResume();
@@ -647,13 +1456,24 @@ export class Game {
 
     this._pointerRelockAfter = performance.now() + 1100;
     if (!this.input?.anyClickEver || this.input?.isTouchDevice) return;
+    // Cursor-follow (capture off, or the browser refuses the lock): the fairy follows the
+    // visible cursor, so a lock that goes away is not control that goes away.
+    if (!this._expectsPointerLock()) return;
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
-    if (!this._running || this.respawnFlow?.isDeathBeatActive?.()) return;
-    if (performance.now() < this._pointerUnlockGraceUntil || performance.now() < this._intentionalPointerUnlockUntil) {
-      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
-      return;
+    // (A lock lost during the death beat is no longer ignored: the round goes on after a lost
+    // life, so it is remembered below and turns into a pause once the player is back.)
+    if (!this._running) return;
+
+    // The pointer lock was lost. If the player had it and the game did not release it on
+    // purpose (overlay click, pause menu), the fairy is flying uncontrolled: pause. Inside the
+    // grace window (spawn, resume) or while a round overlay is up the pause is only deferred.
+    const now = performance.now();
+    if (this._pointerLockHeldThisRound === true && now >= (this._intentionalPointerUnlockUntil ?? 0)) {
+      const inGraceWindow = now < (this._pointerUnlockGraceUntil ?? 0);
+      if (!inGraceWindow && this._autoPause()) return;
+      this._pointerLockLostPending = true;
     }
     this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
   }
@@ -684,60 +1504,205 @@ export class Game {
     }
   }
 
-  _requestPointerLockFromUserGesture() {
+  /** A pointer-lock request makes sense: mouse device, no lock yet, capture on and obtainable. */
+  _canRequestPointerLock() {
     if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
-    this._pointerRelockAfter = 0;
+    return this.input?.wantsPointerLock !== false;
+  }
+
+  /**
+   * Asks for the lock through Input, which tracks the request: a refusal, an error or no
+   * answer in time ends up in _handlePointerLockRefused (cursor-follow from then on).
+   */
+  _issuePointerLockRequest() {
     try {
       this.canvas.focus?.({ preventScroll: true });
     } catch {
       // Ignore focus errors on unsupported canvas implementations.
     }
+    if (typeof this.input?.requestPointerLock === 'function') {
+      return this.input.requestPointerLock({ force: true });
+    }
     try {
-      const maybePromise = this.canvas.requestPointerLock();
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          this._pointerRelockAfter = performance.now() + 900;
-          if (!this.pauseMenu?.isPaused) {
-            this._reacquirePointerLockAfterPause();
-          }
-        });
-      }
+      this.canvas.requestPointerLock()?.catch?.(() => {});
       return true;
     } catch {
-      this._pointerRelockAfter = performance.now() + 900;
-      if (!this.pauseMenu?.isPaused) {
-        this._reacquirePointerLockAfterPause();
-      }
       return false;
     }
   }
 
+  _requestPointerLockFromUserGesture() {
+    if (!this._canRequestPointerLock()) return false;
+    this._pointerRelockAfter = 0;
+    return this._issuePointerLockRequest();
+  }
+
   _requestPointerLockSafely({ force = false } = {}) {
     if (this.pauseMenu?.isPaused) return false;
-    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
+    if (!this._canRequestPointerLock()) return false;
     if (!force && performance.now() < this._pointerRelockAfter) {
       this._setPointerUnlockGrace(1200);
       return false;
     }
-    try {
-      this.canvas.focus?.({ preventScroll: true });
-    } catch {
-      // Ignore focus errors on unsupported canvas implementations.
+    return this._issuePointerLockRequest();
+  }
+
+  /**
+   * The browser or the embedding page refused the pointer lock (or never answered). The
+   * fairy follows the visible cursor instead, so nothing may wait for the lock any more: a
+   * resume waiting for it goes ahead, a game frozen until a re-lock click carries on.
+   */
+  _handlePointerLockRefused() {
+    this._pointerRelockAfter = performance.now() + 900;
+    this._pointerLockHeldThisRound = false;
+    this._pointerLockLostPending = false;
+    this._setPointerLockHintMessage();
+    this.hud?.hidePointerLockHint?.();
+    if (this._pauseResumePending && this.pauseMenu?.isPaused) {
+      this._finalizePauseResume();
+      return;
     }
-    try {
-      const maybePromise = this.canvas.requestPointerLock();
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          this._pointerRelockAfter = performance.now() + 1100;
-          this._setPointerUnlockGrace(1200);
-        });
+    this._pauseResumePending = false;
+    if (this._awaitingRelockClick) {
+      this._awaitingRelockClick = false;
+      this._lastTime = performance.now();
+      this._syncPauseButton();
+    }
+  }
+
+  /**
+   * True when play relies on the captured mouse: a mouse (not touch), "Mouse capture" on, and
+   * a pointer lock this page can get. False means cursor-follow or touch: no lost-lock pause,
+   * no "click to continue" hint, no waiting for a re-lock on resume.
+   */
+  _expectsPointerLock() {
+    if (this.input?.isTouchDevice) return false;
+    return this.input?.wantsPointerLock !== false;
+  }
+
+  /** 'locked' (captured mouse), 'cursor' (cursor-follow) or 'touch'. */
+  _getControlMode() {
+    const mode = this.input?.controlMode;
+    if (mode === 'locked' || mode === 'cursor' || mode === 'touch') return mode;
+    if (this.input?.isTouchDevice) return 'touch';
+    return this.input?.isPointerLocked ? 'locked' : 'cursor';
+  }
+
+  /** Player preference "Mouse capture" (pointer lock). Off = the fairy follows the cursor. */
+  isMouseCaptureEnabled() {
+    return this._mouseCaptureEnabled !== false;
+  }
+
+  get mouseCaptureEnabled() {
+    return this.isMouseCaptureEnabled();
+  }
+
+  /**
+   * Turns mouse capture on or off and remembers the choice. Off releases a held lock on
+   * purpose (no lost-lock pause) and nothing waits for a lock any more. On while paused in a
+   * round: Resume takes the mouse the way it does after a lost lock.
+   */
+  setMouseCaptureEnabled(enabled, { persist = true } = {}) {
+    const next = enabled !== false;
+    this._mouseCaptureEnabled = next;
+    this.input?.setCaptureEnabled?.(next);
+    if (persist) this._persistMouseCapturePreference(next);
+
+    if (!next) {
+      this._pointerLockHeldThisRound = false;
+      this._pointerLockLostPending = false;
+      this._awaitingRelockClick = false;
+      const doc = globalThis?.document;
+      if (doc?.pointerLockElement && typeof doc.exitPointerLock === 'function') {
+        this._intentionalPointerUnlockUntil = performance.now() + 900;
+        try {
+          doc.exitPointerLock();
+        } catch {
+          // The lock goes away with the next pause anyway.
+        }
       }
-      return true;
-    } catch {
-      this._pointerRelockAfter = performance.now() + 1100;
-      this._setPointerUnlockGrace(1200);
-      return false;
+      this.hud?.hidePointerLockHint?.();
+    } else if (
+      this.pauseMenu?.isPaused
+      && this.startFlow?.isGameplayActive?.() === true
+      && !this.input?.isPointerLocked
+      && this._expectsPointerLock()
+    ) {
+      this._pointerLockHeldThisRound = true;
     }
+    return next;
+  }
+
+  _loadMouseCapturePreference() {
+    const override = parseMouseCaptureOverride(globalThis?.location?.search);
+    if (override !== null) return override; // ?capture=0 for testing; not stored
+    try {
+      const stored = globalThis?.localStorage?.getItem?.(MOUSE_CAPTURE_STORAGE_KEY);
+      if (stored === '0') return false;
+      if (stored === '1') return true;
+    } catch {
+      // Storage blocked (private mode, sandboxed iframe): use the default.
+    }
+    return true;
+  }
+
+  _persistMouseCapturePreference(enabled) {
+    try {
+      globalThis?.localStorage?.setItem?.(MOUSE_CAPTURE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures (private mode/quota).
+    }
+  }
+
+  /**
+   * Single entry point to force the input mode ('mouse' | 'keyboard' | 'touch'), e.g. from
+   * the portal's device info. Real input switches it too (first touch, first real mouse
+   * move, first key press). Updates the control hints straight away.
+   */
+  setInputMode(mode) {
+    const changed = this.input?.setInputMode?.(mode) === true;
+    this._syncControlModeUi();
+    return changed;
+  }
+
+  /**
+   * The portal reports the device once its SDK is ready: a phone or tablet starts in touch
+   * mode. Desktop, unknown or no portal: no guess (no touch feature detection), the first
+   * real touch switches the mode.
+   */
+  _applyPlatformDeviceType() {
+    const apply = () => {
+      try {
+        const type = this.platform?.getDeviceType?.();
+        if (type === 'mobile' || type === 'tablet') this.setInputMode('touch');
+      } catch {
+        // Device info is a hint only.
+      }
+    };
+    const ready = this._platformReady;
+    if (ready && typeof ready.then === 'function') ready.then(apply, () => {});
+    else apply();
+  }
+
+  /** Control hints (attract copy, corner hint) follow the input mode: touch or mouse/keys. */
+  _syncControlModeUi() {
+    const copyMode = this.input?.isTouchDevice === true ? 'touch' : 'mouse';
+    if (copyMode === this._controlCopyMode) return;
+    this._controlCopyMode = copyMode;
+    const copy = getControlCopy(copyMode, { lives: this._getLives().maxLives });
+    this.startFlow?.setControlCopy?.(copy);
+    this.hud?.setMenuHintText?.(copy.menuHint);
+    this.pauseMenu?.setMouseCaptureVisible?.(copyMode !== 'touch');
+  }
+
+  /** The touch stick ring is drawn only while a finger steers a live fairy. */
+  _syncTouchStickView(visible) {
+    if (!this.touchStick) return;
+    if (!visible) {
+      this.touchStick.hide();
+      return;
+    }
+    this.touchStick.update(this.input?.getTouchStickView?.(), true);
   }
 
   _reacquirePointerLockAfterPause() {
@@ -756,57 +1721,55 @@ export class Game {
 
   _setPointerUnlockGrace(durationMs = 1400) {
     this._pointerUnlockGraceUntil = performance.now() + durationMs;
-    if (!this.input?.isPointerLocked && this.input?.anyClickEver && !this.input?.isTouchDevice) {
+    // A round started from the keyboard has no lock to ask the player to restore, and
+    // cursor-follow never asks for one.
+    if (!this.input?.isPointerLocked && this.input?.anyClickEver && this._expectsPointerLock() && this._keyboardRound !== true) {
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
     }
   }
 
   _refreshPointerLockHint() {
+    // Control was lost while a pause was not allowed (grace window, round overlay): pause
+    // as soon as the game is playable again. Regaining the lock cancels the pending pause.
+    if (this._pointerLockLostPending === true) {
+      const now = performance.now();
+      if (this.input?.isPointerLocked || !this._expectsPointerLock()) {
+        this._pointerLockLostPending = false;
+      } else if (now >= (this._pointerUnlockGraceUntil ?? 0) && now >= (this._intentionalPointerUnlockUntil ?? 0)) {
+        if (this._autoPause()) return;
+      }
+    }
     if (!this.hud) return;
-    if (this._isGamePaused() || this.input?.isTouchDevice || this._freeSpectatorState.active || !this._running) {
+    if (this._isGamePaused() || !this._expectsPointerLock() || this._freeSpectatorState.active || !this._running) {
       this.hud.hidePointerLockHint?.();
       return;
     }
     const showHint = !this.input?.isPointerLocked
       && this.input?.anyClickEver
+      && this._keyboardRound !== true
       && performance.now() < this._pointerUnlockGraceUntil;
     if (showHint) this.hud.showPointerLockHint?.(this._getPointerLockHintMessage());
     else this.hud.hidePointerLockHint?.();
   }
 
+  /**
+   * The runtime-tuning master level (1 by default). The player's Volume setting (0..1) scales it:
+   * the level that reaches the audio output is `_masterVolume * settings.volume`. The player's
+   * choice lives in Settings (an older stored master volume is migrated there).
+   */
   _loadMasterVolume() {
-    const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
-    if (!this._allowStoredAudioOverrides) return fallback;
-    const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return fallback;
-    try {
-      const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
-      return clampFinite(stored, 0, 2, fallback);
-    } catch {
-      return fallback;
-    }
-  }
-
-  _persistMasterVolume(volume = this._masterVolume) {
-    const storage = globalThis?.localStorage;
-    if (!storage?.setItem) return;
-    try {
-      storage.setItem(MASTER_VOLUME_STORAGE_KEY, `${volume}`);
-    } catch {
-      // Ignore storage failures (private mode/quota).
-    }
+    return clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
   }
 
   _setMasterVolume(volume = this._masterVolume) {
     this._masterVolume = clampFinite(volume, 0, 2, this._masterVolume ?? 1);
-    this.audio?.setMasterVolume?.(this._masterVolume);
-    this._persistMasterVolume(this._masterVolume);
+    this._syncAudioOutput();
     this._scheduleRuntimeTuningSave({ masterVolume: this._masterVolume });
   }
 
   _loadShootAudioStyle() {
     const fallback = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
       const value = storage.getItem(SHOOT_AUDIO_STYLE_STORAGE_KEY);
@@ -817,7 +1780,7 @@ export class Game {
   }
 
   _persistShootAudioStyle(style) {
-    const storage = globalThis?.localStorage;
+    const storage = getSafeLocalStorage();
     if (!storage?.setItem) return;
     try {
       storage.setItem(SHOOT_AUDIO_STYLE_STORAGE_KEY, style);
@@ -892,6 +1855,7 @@ export class Game {
   applyArenaConfig(nextConfig) {
     const previousRoundLimit = this._getRoundLimit();
     const previousTeamSize = this._getCurrentTeamSize();
+    const previousRoundNumber = this._getRoundNumber();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
     saveArenaConfigToStorage(this.arenaConfig);
     this.environmentBuilder.rebuild(this.arenaConfig);
@@ -899,7 +1863,8 @@ export class Game {
 
     if (previousRoundLimit !== this._getRoundLimit()) {
       this._ensureRoundClearCountsLength();
-      this._currentTeamSize = clamp(this._getCurrentTeamSize(), this._getInitialTeamSize(), this._getProgressMaxTeamSize());
+      // Same round as before under the new limit (it may now be an endless round, or a scripted one again).
+      this._setRoundNumber(previousRoundNumber);
       this._persistRoundProgress();
       if (this._running && this._getCurrentTeamSize() !== previousTeamSize) {
         this._resetCombatLoop({ rebuildBots: true });
@@ -961,6 +1926,7 @@ export class Game {
 
     this.player.gameState = 'inactive';
     this.player.intentToFire = false;
+    this.player.autoFire = false;
     this.player.velocity.set(0, 0, 0);
     if (this.player.mesh) this.player.mesh.visible = false;
     this.renderer.setCameraMode('spectator-free');
@@ -994,10 +1960,14 @@ export class Game {
     const strafe = (this.input.isKeyPressed('KeyD') ? 1 : 0) - (this.input.isKeyPressed('KeyA') ? 1 : 0);
     const rise = (this.input.isKeyPressed('Space') ? 1 : 0) - ((this.input.isKeyPressed('ShiftLeft') || this.input.isKeyPressed('ControlLeft')) ? 1 : 0);
     const boost = this.input.isKeyPressed('ShiftLeft');
+    // Cursor-follow / touch: the analog command turns the camera at the steering rates.
+    const analog = this.input.getAnalogSteer?.();
+    const analogYaw = analog?.active ? analog.x * KEY_STEER_YAW_RATE * dt : 0;
+    const analogPitch = analog?.active ? -analog.y * KEY_STEER_PITCH_RATE * dt : 0;
 
     this.renderer.updateFreeSpectator(dt, {
-      yawDelta: lookDelta.x * this._lookSensitivity,
-      pitchDelta: lookDelta.y * this._lookSensitivity,
+      yawDelta: lookDelta.x * this._lookSensitivity + analogYaw,
+      pitchDelta: lookDelta.y * this._lookSensitivity + analogPitch,
       forward,
       strafe,
       rise,
@@ -1006,11 +1976,19 @@ export class Game {
   }
 
   start() {
+    this.buildArena();
+    this.createActors();
+    this.startLoop();
+  }
+
+  buildArena() {
     // build arena
     this.arena.create();
     this.applyArenaConfig(this.arenaConfig);
     this.arena.setRuntimeTuning(this.runtimeTuning);
+  }
 
+  createActors() {
     // player created but not spawned until first click
     this.player = new Fairy(TEAM_COLORS[0]);
     this.player.type = 'player';
@@ -1021,18 +1999,80 @@ export class Game {
 
     this.allFairies.push(this.player);
     this.renderer.add(this.player.mesh);
+    this._refreshPlayerLook();
 
-    // Queue bot creation instead of creating immediately to avoid frame stalls
+    // Queue bot creation instead of creating immediately to avoid frame stalls.
+    // A loader drains the queue with createQueuedBots() before the first frame;
+    // otherwise the game loop creates one bot per frame.
     const desiredBotCount = this._getDesiredBotCount();
     this._expectedBotCount = desiredBotCount;
     this._botCreationQueue = Array.from({ length: desiredBotCount }, (_, i) => i);
     this._resetCloudCatchSummary();
+    this._syncLivesHud();
+  }
 
+  /**
+   * Creates up to maxCount queued bots right away (same path as the per-frame
+   * deferred creation). Returns how many are still queued.
+   */
+  createQueuedBots(maxCount = Infinity) {
+    let created = 0;
+    while (created < maxCount && this._botCreationQueue.length > 0) {
+      this._processDeferredBotCreation();
+      created++;
+    }
+    return this._botCreationQueue.length;
+  }
 
+  getQueuedBotCount() {
+    return this._botCreationQueue?.length ?? 0;
+  }
+
+  /**
+   * Compiles every shader the scene needs without blocking the main thread
+   * (see Renderer.warmUpShaders). Call before startLoop() so the first frame
+   * does not stall on shader compilation.
+   */
+  warmUpRendering(options = {}) {
+    // The arena exists now: it gets the tier's trunk material before the shaders compile.
+    this.renderer.syncSceneQuality?.();
+    this._qualitySceneSynced = true;
+    // From HIGH the first automatic step goes to MEDIUM, which only needs the trunk look-alike:
+    // compile it now as well (one program), so that step costs no compile.
+    const extraQualities = this._qualityManager?.getActiveTier?.() === 'high' ? [QUALITY_TIERS.medium] : [];
+    return this.renderer.warmUpShaders({ ...options, extraQualities });
+  }
+
+  startLoop() {
+    if (this._running) return;
+    this._attachPauseListeners();
     // start game loop
     this._running = true;
     this._lastTime = performance.now();
+    // The first frame on screen is already the wide demo-battle view, not the camera's loading pose.
+    if (this.startFlow?.shouldSpectate?.() === true) {
+      this.renderer?.resetCameraState?.({ mode: 'spectator', allEntities: this.allFairies });
+    }
     this._update();
+  }
+
+  _attachPauseListeners() {
+    if (this._pauseListenersAttached) return;
+    this._pauseListenersAttached = true;
+    // P / Esc -> pause menu; Space (brake) and Tab are claimed by the game while it runs.
+    // Attached with the game loop so nothing opens over the loading screen.
+    window.addEventListener('keydown', this._handlePauseToggleKeyDown);
+    window.addEventListener('contextmenu', this._handlePauseContextMenu, { capture: true });
+  }
+
+  _handleContextLost() {
+    // Stop the loop (the pending frame returns early) and silence the game;
+    // the loader shows the message and offers a reload.
+    this._running = false;
+    this.audio?.suspend?.();
+    if (globalThis.document?.pointerLockElement) {
+      globalThis.document.exitPointerLock?.();
+    }
   }
 
   _processDeferredBotCreation() {
@@ -1042,7 +2082,7 @@ export class Game {
       const bot = this._createBot(index);
       // Respawn the bot immediately after creation
       bot.teamId = this._getBotTeam(index);
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
       const spawnPos = this.arena.spawnSystem.selectSpawn(
         this.allFairies.filter((entity) => entity !== this.player),
         [],
@@ -1063,35 +2103,32 @@ export class Game {
     return this.runtimeTuning?.initialTeamSize ?? 3;
   }
 
+  /**
+   * Store of the round progress and the profile: platform.storage (the portal's data module on
+   * CrazyGames, localStorage elsewhere), or the page's localStorage without a platform.
+   */
+  _getMetaStorage() {
+    const storage = this.platform?.storage;
+    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') return storage;
+    return getSafeLocalStorage();
+  }
+
+  /** The saved round progress (see RoundProgress.parseRoundProgress); an old localStorage save is copied over once. */
+  _readRoundProgress() {
+    const text = readWithLegacyCopy(this._getMetaStorage(), getSafeLocalStorage(), ROUND_PROGRESS_STORAGE_KEY);
+    return parseRoundProgress(text, { initialTeamSize: this._getInitialTeamSize(), roundLimit: this._getRoundLimit() });
+  }
+
   _loadPersistedCurrentTeamSize() {
-    const fallback = this._getInitialTeamSize();
-    const maxTeamSize = this._getProgressMaxTeamSize();
-    const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return fallback;
-    try {
-      const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
-      const teamSize = Math.round(value?.currentTeamSize ?? fallback);
-      if (!Number.isFinite(teamSize)) return fallback;
-      return clamp(teamSize, 1, maxTeamSize);
-    } catch {
-      return fallback;
-    }
+    return this._readRoundProgress().teamSize;
+  }
+
+  _loadPersistedEndlessRounds() {
+    return this._readRoundProgress().endlessRounds;
   }
 
   _loadRoundClearCounts() {
-    const roundLimit = this._getRoundLimit();
-    const storage = globalThis?.localStorage;
-    if (!storage?.getItem) return Array.from({ length: roundLimit }, () => 0);
-    try {
-      const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
-      const source = Array.isArray(value?.roundClearCounts) ? value.roundClearCounts : [];
-      return Array.from({ length: roundLimit }, (_, index) => {
-        const count = Math.round(source[index] ?? 0);
-        return Number.isFinite(count) && count > 0 ? count : 0;
-      });
-    } catch {
-      return Array.from({ length: roundLimit }, () => 0);
-    }
+    return this._readRoundProgress().clearCounts;
   }
 
   _getRoundLimit() {
@@ -1117,33 +2154,66 @@ export class Game {
   _recordRoundClear(roundIndex) {
     this._ensureRoundClearCountsLength();
     const safeIndex = clamp(roundIndex, 0, this._getRoundLimit() - 1);
+    // Endless rounds have no slot of their own: the row stays as the scripted rounds left it.
+    if (roundIndex > safeIndex) return safeIndex;
     this._roundClearCounts[safeIndex] = Math.max(0, Math.round(this._roundClearCounts[safeIndex] ?? 0)) + 1;
     return safeIndex;
   }
 
   _persistRoundProgress() {
     this._ensureRoundClearCountsLength();
-    const storage = globalThis?.localStorage;
+    const storage = this._getMetaStorage();
     if (storage?.setItem) {
-      storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
-        currentTeamSize: this._getCurrentTeamSize(),
+      storage.setItem(ROUND_PROGRESS_STORAGE_KEY, serializeRoundProgress({
+        teamSize: this._getCurrentTeamSize(),
         completedRounds: this._getCompletedRoundCount(),
         roundLimit: this._getRoundLimit(),
-        roundClearCounts: this._roundClearCounts,
+        clearCounts: this._roundClearCounts,
+        endlessRounds: this._getEndlessRounds(),
+        roundNumber: this._getRoundNumber(),
       }));
     }
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
+  }
+
+  /** The HUD's round chip: one slot per scripted round, the real round number past them. */
+  _syncRoundProgressHud() {
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts, this._getRoundNumber());
   }
 
   _resetRoundProgress() {
     this._currentTeamSize = this._getInitialTeamSize();
+    this._endlessRounds = 0;
     this._roundClearCounts = Array.from({ length: this._getRoundLimit() }, () => 0);
     this._persistRoundProgress();
   }
 
+  /** Next round: one more fairy per team up to the cap, then endless rounds at the cap. */
   _advanceRoundProgress() {
-    this._currentTeamSize = Math.min(this._getCurrentTeamSize() + 1, this._getProgressMaxTeamSize());
+    if (this._getCurrentTeamSize() < this._getProgressMaxTeamSize()) {
+      this._currentTeamSize = this._getCurrentTeamSize() + 1;
+    } else {
+      this._currentTeamSize = this._getProgressMaxTeamSize();
+      this._endlessRounds = this._getEndlessRounds() + 1;
+      this._getMeta().noteEndlessRound(this._getRoundNumber());
+    }
     this._persistRoundProgress();
+  }
+
+  /**
+   * Sets the round progress to `roundNumber` for the current round limit (team size up to the
+   * cap, endless rounds past it). Used when the round limit changes under a running game.
+   */
+  _setRoundNumber(roundNumber) {
+    const round = Math.max(1, Math.round(roundNumber) || 1);
+    const limit = this._getRoundLimit();
+    this._currentTeamSize = this._getInitialTeamSize() + Math.min(round, limit) - 1;
+    this._endlessRounds = Math.max(0, round - limit);
+  }
+
+  _getEndlessRounds() {
+    const value = Math.round(this._endlessRounds ?? 0);
+    return Number.isFinite(value) && value > 0 ? value : 0;
   }
 
   _getDesiredTeamCount() {
@@ -1155,7 +2225,7 @@ export class Game {
   }
 
   _getRoundIndex() {
-    return Math.max(0, this._getCurrentTeamSize() - this._getInitialTeamSize());
+    return Math.max(0, this._getCurrentTeamSize() - this._getInitialTeamSize()) + this._getEndlessRounds();
   }
 
   _getCompletedRoundCount() {
@@ -1178,6 +2248,8 @@ export class Game {
 
   _getRoundAdvanceCopy(roundNumber = this._getRoundNumber()) {
     const safeRound = Math.max(2, Math.round(roundNumber) || 2);
+    // Past the last scripted round the team size stays: no "+1 Fairy per team".
+    if (safeRound > this._getRoundLimit()) return getEndlessAdvanceCopy(safeRound, this._getRoundLimit());
     const scripted = ROUND_ADVANCE_COPY[safeRound];
     if (scripted) return scripted;
     return {
@@ -1187,13 +2259,19 @@ export class Game {
     };
   }
 
-  _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber()) {
+  /**
+   * `rewardLine`: the Fairy Dust line of the round just won. It goes first and replaces the
+   * optional third line, so the overlay is never taller than before (it shares the screen with
+   * the round-win alert below it).
+   */
+  _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber(), rewardLine = '') {
     const copy = this._getRoundAdvanceCopy(roundNumber);
     const lines = [
+      rewardLine,
       `<span style="display:block;font-size:30px;font-weight:900;letter-spacing:1.2px">${copy.line1}</span>`,
       `<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line2}</span>`,
     ];
-    if (copy.line3) {
+    if (copy.line3 && !rewardLine) {
       lines.push(`<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line3}</span>`);
     }
     return lines.join('');
@@ -1340,12 +2418,68 @@ export class Game {
     }
   }
 
+  // Per-round flight speed growth. Applies to bots only (see _getBotFlightSpeed); capped in endless rounds.
   _getRoundFlightSpeedMultiplier() {
-    return 1 + this._getRoundIndex() * ROUND_SPEED_STEP;
+    return getRoundBotSpeedMultiplier(this._getRoundIndex(), this._getRoundLimit());
   }
 
+  // Player flight speed: the tuning value as is. It no longer grows per round;
+  // the difficulty curve comes from the cloud (Difficulty.js) and faster bots.
   _getEffectiveFlightSpeed(baseMultiplier = 1) {
-    return baseMultiplier * this._getRoundFlightSpeedMultiplier();
+    return baseMultiplier;
+  }
+
+  _getBotFlightSpeed() {
+    return (this.runtimeTuning?.botFlightSpeed ?? 1) * this._getRoundFlightSpeedMultiplier();
+  }
+
+  // Pushes this round's cloud values (round curve, mercy rule, overtime) to the cloud.
+  // runtimeTuning keeps the file values, which describe the final round; nothing is persisted.
+  _applyRoundDifficulty() {
+    const difficulty = computeCloudDifficulty({
+      roundIndex: this._getRoundIndex(),
+      roundLimit: this._getRoundLimit(),
+      consecutiveLosses: this._consecutiveRoundLosses ?? 0,
+      tuning: this.runtimeTuning,
+      overtime: this._overtimeTriggered === true,
+    });
+    this._roundDifficulty = difficulty;
+    this.cloud?.setRuntimeTuning?.(applyCloudDifficulty(this.runtimeTuning, difficulty));
+    return difficulty;
+  }
+
+  // The round timer ran out: the cloud gets more aggressive for the rest of this round only
+  // (Difficulty.js adds the bonus). runtimeTuning is not touched, so nothing leaks into later rounds.
+  _triggerOvertime() {
+    this._overtimeTriggered = true;
+    this._applyRoundDifficulty();
+    this.hud?.showCaptureAlert?.('OVERTIME: cloud aggression increased', '#ffc790', 'commentary');
+    this.audio?.play?.('stall', 0.24);
+  }
+
+  // Spawn shields and the scoop-credit window run on the wall clock. After a pause they are
+  // moved forward by the paused time, so a pause right after a respawn does not eat the shield.
+  _shiftWallClockTimers(ms) {
+    if (!(ms > 0)) return;
+    const fairies = [this.player, ...(Array.isArray(this.bots) ? this.bots : [])];
+    for (const fairy of fairies) {
+      if (!fairy) continue;
+      if (fairy.isInvulnerable && Number.isFinite(fairy.invulnerableUntil)) fairy.invulnerableUntil += ms;
+      if (Number.isFinite(fairy.lastPlayerHitAt)) fairy.lastPlayerHitAt += ms;
+    }
+  }
+
+  // Called at every round (re)start.
+  _startRoundDifficulty() {
+    this._roundOutcomeNoted = false;
+    return this._applyRoundDifficulty();
+  }
+
+  // Counts consecutive lost rounds for the mercy rule. Only the first outcome of a round counts.
+  _noteRoundOutcome(playerWon) {
+    if (this._roundOutcomeNoted) return;
+    this._roundOutcomeNoted = true;
+    this._consecutiveRoundLosses = playerWon ? 0 : (this._consecutiveRoundLosses ?? 0) + 1;
   }
 
   _getDesiredBotCount() {
@@ -1402,21 +2536,13 @@ export class Game {
       : warning.level === 'DANGER'
         ? 0.2
         : (warning.isHead ? 0.16 : 0.14);
-    const beepVolume = baseVolume + warning.urgency * 0.24;
+    const beepVolume = (baseVolume + warning.urgency * 0.24) * CLOUD_BEEP_VOLUME_SCALE;
     this.audio.play('cloudBeep', beepVolume);
-    const startCooldown = warning.level === 'CRITICAL'
-      ? (warning.isHead ? 220 : 180)
-      : warning.level === 'DANGER'
-        ? (warning.isHead ? 460 : 360)
-        : (warning.isHead ? 760 : 560);
-    const endCooldown = warning.level === 'CRITICAL'
-      ? (warning.isHead ? 90 : 120)
-      : warning.level === 'DANGER'
-        ? (warning.isHead ? 160 : 190)
-        : (warning.isHead ? 190 : 220);
+    // The beat quickens with the danger (the louder, the closer) but never below the near limit:
+    // 1.6 s at the edge of the warning range, 0.7 s when the cloud is about to touch the player.
     this._cloudBeepCooldown = THREE.MathUtils.lerp(
-      startCooldown,
-      endCooldown,
+      CLOUD_BEEP_INTERVAL_FAR_MS,
+      CLOUD_BEEP_INTERVAL_NEAR_MS,
       warning.urgency,
     );
   }
@@ -1470,26 +2596,102 @@ export class Game {
     this._activeMusicState = nextState;
   }
 
-  _updateRuntimePerformanceBudget(rawDt = 1 / 60) {
-    const frameMs = Math.max(1, rawDt * 1000);
-    // Use separate fast/slow EMAs: fast alpha for rising (detect drops quickly),
-    // slow alpha for recovery (avoid flickering budget scale back up prematurely).
-    const rising = frameMs > this._frameTimeEmaMs;
-    const alpha = rising ? 0.18 : 0.06;
-    this._frameTimeEmaMs = this._frameTimeEmaMs * (1 - alpha) + frameMs * alpha;
+  // --- Rendering quality (tiers and auto selection: see QualityManager.js) ---
 
-    if (this._frameTimeEmaMs > 26) {
-      this._fxBudgetScale = Math.max(0.58, this._fxBudgetScale - rawDt * 0.95);
-    } else if (this._frameTimeEmaMs < 20) {
-      this._fxBudgetScale = Math.min(1, this._fxBudgetScale + rawDt * 0.52);
+  _setupQuality() {
+    this._qualityManager = new QualityManager();
+    this._qualityApplyToken = 0;
+    this._qualityPauseMark = 0;
+    this._qualitySceneSynced = false;
+    // Scene-side settings: the glass tree trunks belong to the arena.
+    this.renderer.onSceneQualityChange?.((state) => {
+      this.arena?.setGlassTransmissionEnabled?.(state.glassTransmission);
+    });
+    // Before the shader warm-up everything applies at once; the warm-up compiles this tier.
+    this.renderer.setQuality?.(this._qualityManager.getActiveSettings(), { deferPrograms: false });
+  }
+
+  /**
+   * Quality preference for a settings UI: 'auto' (default: picks the tier from frame times)
+   * or a fixed 'high' | 'medium' | 'low'. Stored for later sessions; ends a ?quality= override.
+   * @returns {string} the tier in use afterwards
+   */
+  setQualityPreference(preference) {
+    if (!this._qualityManager) return null;
+    const before = this._qualityManager.getActiveTier();
+    const tier = this._qualityManager.setPreference(preference);
+    if (tier !== before) this._applyQualityTier(tier, 'preference');
+    return tier;
+  }
+
+  /** 'auto' | 'high' | 'medium' | 'low' */
+  getQualityPreference() {
+    return this._qualityManager?.getPreference() ?? 'auto';
+  }
+
+  /** The tier in use: 'high' | 'medium' | 'low' (in auto mode the one it picked). */
+  getActiveQualityTier() {
+    return this._qualityManager?.getActiveTier() ?? 'high';
+  }
+
+  _applyQualityTier(tier, reason) {
+    const settings = getQualityTierSettings(tier);
+    const manager = this._qualityManager;
+    this.particles?.setEmissionScale?.(settings.particleEmissionScale);
+    const token = ++this._qualityApplyToken;
+    // Pixel ratio and bloom size change now; program changes after a background compile.
+    const applied = this.renderer?.setQuality?.(settings) ?? Promise.resolve(true);
+    manager?.noteTierApplied(performance.now());
+    Promise.resolve(applied).then((ok) => {
+      if (ok && token === this._qualityApplyToken) manager?.noteTierApplied(performance.now());
+    }).catch((error) => console.error(error));
+    this.analytics?.track?.('quality_changed', { tier, reason });
+  }
+
+  // Frame times count only while a round is really being played.
+  _isQualitySampleEligible() {
+    return Boolean(
+      this.startFlow?.isGameplayActive?.()
+      && !this._freeSpectatorState?.active
+      && !this.respawnFlow?.isBlockingGameplay?.()
+      && this.player && !this.player.isDead
+      && !this._finalVictoryCelebration?.active
+      && !this._roundResetPending
+      && !this._isGamePaused?.()
+      && !this.arenaEditor?.isOpen
+      && !globalThis.document?.hidden
+      && !this.renderer?.isQualityTransitionPending?.(),
+    );
+  }
+
+  // The quality tier replaces the former frame-time EMA "FX budget": particles follow the tier,
+  // and in auto mode the tier follows the measured frame times (QualityManager).
+  _updateRuntimePerformanceBudget() {
+    const manager = this._qualityManager;
+    if (!manager) return;
+    this.particles?.setEmissionScale?.(manager.getActiveSettings().particleEmissionScale);
+    if (!this._qualitySceneSynced) {
+      this.renderer?.syncSceneQuality?.();
+      this._qualitySceneSynced = true;
     }
-
-    this.particles?.setEmissionScale?.(this._fxBudgetScale);
-    this.renderer?.setFxBudgetScale?.(this._fxBudgetScale);
+    const now = performance.now();
+    // A pause opened or closed since the last frame (paused frames never get here).
+    if (this._lastPauseToggleAt !== this._qualityPauseMark) {
+      this._qualityPauseMark = this._lastPauseToggleAt;
+      manager.noteDiscontinuity(now);
+    }
+    // An earned step up waits for a round boundary (between rounds or on the title screen).
+    if (manager.hasPendingStepUp() && (this._roundResetPending || this.startFlow?.shouldSpectate?.())) {
+      const stepUp = manager.takeStepUpAtRoundBoundary(now);
+      if (stepUp) this._applyQualityTier(stepUp.tier, stepUp.reason);
+    }
+    const change = manager.sampleFrame(now, this._isQualitySampleEligible());
+    if (change) this._applyQualityTier(change.tier, change.reason);
   }
 
   _getTrailPalette(entity) {
     const teamId = entity === this.player ? 0 : (entity?.teamId ?? null);
+    if (entity === this.player && this._meta?.look?.trailPalette) return this._meta.look.trailPalette;
     if (teamId === 0) {
       return {
         startColor: '#f4ffff',
@@ -1782,8 +2984,26 @@ export class Game {
     this._updateTeamObjectivesUI();
   }
 
+  // Team members still in play. For team 0 that is the ally bots not yet scooped plus the
+  // player, who counts until the last life is gone: a lost life is not a team capture (see
+  // _onPlayerCaughtByCloud), so "ALLIES n" only drops for scooped allies and the final loss.
   _getTeamActiveCount(teamId) {
     return Math.max(0, this._getCurrentTeamSize() - this._getTeamCapturedCount(teamId));
+  }
+
+  _getLives() {
+    this._lives ??= new LivesSystem();
+    return this._lives;
+  }
+
+  _getRoundStats() {
+    this._roundStats ??= new RoundStats();
+    return this._roundStats;
+  }
+
+  _syncLivesHud() {
+    const lives = this._getLives();
+    this.hud?.setLives?.(lives.lives, lives.maxLives);
   }
 
   _getTeamCapturedCount(teamId) {
@@ -1812,6 +3032,16 @@ export class Game {
     });
   }
 
+  /** Active enemies for the HUD's off-screen arrow; the array is reused every frame. */
+  _collectHudEnemies() {
+    const list = this._hudEnemyList ?? (this._hudEnemyList = []);
+    list.length = 0;
+    for (const bot of this.bots) {
+      if (this._isEnemyForCrosshair(bot)) list.push(bot);
+    }
+    return list;
+  }
+
   _syncObjectiveFlags() {
     for (const bot of this.bots) {
       bot.isObjective = false;
@@ -1837,17 +3067,15 @@ export class Game {
     if (this.player) {
       this.player.color = TEAM_COLORS[0];
       if (this.player.mesh) recolorFairyMesh(this.player.mesh, TEAM_COLORS[0]);
-      if (this.player.mesh?.userData) this.player.mesh.userData.isEnemyTarget = false;
+      this._refreshPlayerLook();
     }
 
     for (const bot of this.bots) {
       if (TEAM_COLORS[bot.teamId] == null) continue;
       bot.color = TEAM_COLORS[bot.teamId];
       if (bot.mesh) recolorFairyMesh(bot.mesh, bot.color);
-      if (bot.mesh?.userData) bot.mesh.userData.isEnemyTarget = this._isEnemyForCrosshair(bot);
     }
 
-    this._refreshCrosshairRayTargets();
     this._updateTeamObjectivesUI();
   }
 
@@ -1857,101 +3085,53 @@ export class Game {
     return !this._isPlayerTeam(entity);
   }
 
-  _refreshCrosshairRayTargets(force = false) {
-    const now = performance.now();
-    const fairyCount = this.allFairies?.length ?? 0;
-    if (!force && fairyCount === this._crosshairTargetsSourceCount && now < this._crosshairTargetsRefreshAt) {
+  /**
+   * The crosshair shows who auto-fire is shooting at: it sits on the locked
+   * enemy and turns orange, and rests white in the centre when nobody is in frame.
+   */
+  _updateAutoFireCrosshair(active) {
+    const camera = this.renderer?.camera;
+    const target = active ? this.weapon.getAutoFireTarget?.() : null;
+    this._crosshairOnTarget = Boolean(target && camera);
+    if (!target || !camera) {
+      this.hud?.setCrosshairTargeting?.(false);
+      this.hud?.setCrosshairOffset?.(0, 0);
       return;
     }
-    if (!Array.isArray(this._crosshairRayTargets)) this._crosshairRayTargets = [];
-    this._crosshairRayTargets.length = 0;
-    for (const fairy of this.allFairies ?? []) {
-      if (!this._isEnemyForCrosshair(fairy)) continue;
-      if (fairy.mesh) this._crosshairRayTargets.push(fairy.mesh);
-    }
-    this._crosshairTargetsSourceCount = fairyCount;
-    this._crosshairTargetsRefreshAt = now + 140;
+    _crosshairTargetNdc.copy(target.position).project(camera);
+    this.hud?.setCrosshairTargeting?.(true);
+    this.hud?.setCrosshairOffset?.(
+      _crosshairTargetNdc.x * 0.5 * window.innerWidth,
+      -_crosshairTargetNdc.y * 0.5 * window.innerHeight,
+    );
   }
 
-  _onCrosshairPointerMove(event) {
-    if (!this._running || !this.hud || !this.renderer?.camera) return;
-    const now = performance.now();
-    if (now - this._crosshairLastRaycastAt < this._crosshairRaycastMinIntervalMs) return;
-    this._crosshairLastRaycastAt = now;
-    this._crosshairRaycaster ??= new THREE.Raycaster();
-    this._crosshairPointerNdc ??= new THREE.Vector2();
-    this._crosshairRayTargets ??= [];
-    if (this.pauseMenu?.isPaused || this._freeSpectatorState?.active) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    this._refreshCrosshairRayTargets();
-    if (this._crosshairRayTargets.length === 0) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    const rect = this.canvas?.getBoundingClientRect?.();
-    if (!rect || rect.width <= 0 || rect.height <= 0) {
-      this.hud.setCrosshairTargeting(false);
-      return;
-    }
-
-    if (this.input?.isPointerLocked) {
-      this._crosshairPointerNdc.set(0, 0);
-    } else {
-      const x = event?.clientX;
-      const y = event?.clientY;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) {
-        this.hud.setCrosshairTargeting(false);
-        return;
-      }
-      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
-        this.hud.setCrosshairTargeting(false);
-        return;
-      }
-      this._crosshairPointerNdc.set(
-        ((x - rect.left) / rect.width) * 2 - 1,
-        -(((y - rect.top) / rect.height) * 2 - 1),
-      );
-    }
-
-    this._crosshairRaycaster.setFromCamera(this._crosshairPointerNdc, this.renderer.camera);
-    const hits = this._crosshairRaycaster.intersectObjects(this._crosshairRayTargets, true);
-    let targeting = false;
-    for (const hit of hits) {
-      let node = hit.object;
-      while (node) {
-        if (node.userData?.isEnemyTarget === true) {
-          targeting = true;
-          break;
-        }
-        if (node.userData?.entity && this._isEnemyForCrosshair(node.userData.entity)) {
-          targeting = true;
-          break;
-        }
-        node = node.parent;
-      }
-      if (targeting) break;
-    }
-    this.hud.setCrosshairTargeting(targeting);
-  }
-
-  _showCloudCaptureAlert(bot) {
+  /** `creditedToPlayer`: the player pushed this enemy into the cloud (see `_consumePlayerScoopCredit`). */
+  _showCloudCaptureAlert(bot, creditedToPlayer = false) {
     if (!bot || !this.hud) return;
     const isPlayerTeam = bot.teamId === 0;
     const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
     const remaining = this._getTeamActiveCount(bot.teamId);
-    const remainingLabel = isPlayerTeam
-      ? (remaining === 1 ? 'ally still in' : 'allies still in')
-      : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
-    const message = `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    let message;
+    if (creditedToPlayer && !isPlayerTeam) {
+      message = `You scooped ${label}! ${remaining} ${remaining === 1 ? 'enemy' : 'enemies'} left.`;
+    } else {
+      const remainingLabel = isPlayerTeam
+        ? (remaining === 1 ? 'ally still in' : 'allies still in')
+        : (remaining === 1 ? 'enemy still flying' : 'enemies still flying');
+      message = `${label} got scooped. ${remaining} ${remainingLabel}.`;
+    }
     this.hud.showCaptureAlert(message, this._getTeamColorHex(bot), 'capture');
   }
 
   _showRoundCommentary(key, message, color = '#dfe9ff') {
     this._roundCommentary ??= { shown: new Set() };
+    if (this._onboarding?.active === true) {
+      // The first-round hints own the top-centre slot. "Feed the cloud" repeats the cloud hint,
+      // so it is dropped; the other lines come back once the hints are over if they still apply.
+      if (key === 'warmup') this._roundCommentary.shown.add(key);
+      return;
+    }
     if (this._roundCommentary.shown.has(key)) return;
     this._roundCommentary.shown.add(key);
     this.hud?.showCaptureAlert?.(message, color, 'commentary');
@@ -1975,12 +3155,62 @@ export class Game {
     if (enemyRemaining === 1) {
       this._showRoundCommentary('enemy-one', 'One rival left. Finish the round.', '#ffe082');
     }
-    if (allyRemaining === 1) {
+    // allyRemaining counts the player too: 2 = one ally bot left, 1 = only the player.
+    const teamSize = this._getCurrentTeamSize();
+    if (allyRemaining === 2 && teamSize > 2) {
       this._showRoundCommentary('ally-one', 'Last ally standing with you. Hold it together.', '#ffafc0');
+    }
+    if (allyRemaining === 1 && teamSize > 1) {
+      this._showRoundCommentary('ally-none', 'All allies scooped. It is up to you now.', '#ffafc0');
     }
     if ((this.player.killStreak ?? 0) >= 2) {
       this._showRoundCommentary('kill-streak', 'You are cooking. Keep the tempo high.', '#b8ffcf');
     }
+  }
+
+  // --- first-round hints (Onboarding.js has the sequence, HUD.showHint the slot) ---
+
+  _setupOnboarding() {
+    const search = globalThis.location?.search ?? '';
+    this._onboardingOverride = parseOnboardingOverride(search);
+    this._onboardingEnabled = shouldRunOnboarding({ search, storage: getSafeLocalStorage() });
+    this._onboarding = new Onboarding({
+      startDelaySec: 1.2,
+      onStep: (step) => this.analytics?.track?.('onboarding_step', { step }),
+      onDone: (result) => this._handleOnboardingDone(result),
+    });
+  }
+
+  /** The player starts a round from the title screen: first-time players get the hints. */
+  _beginOnboardingIfDue() {
+    if (this._onboardingEnabled !== true || !this._onboarding || this._onboarding.active) return;
+    this._onboarding.start();
+  }
+
+  _handleOnboardingDone(result = {}) {
+    markOnboarded(getSafeLocalStorage());
+    // `?onboarding=1` keeps showing them; otherwise this player has seen them once.
+    if (this._onboardingOverride !== true) this._onboardingEnabled = false;
+    this.hud?.hideHint?.();
+    this.analytics?.track?.('onboarding_done', { reason: result.reason, shown: result.shown, timedOut: result.timedOut });
+  }
+
+  _updateOnboarding(dt, roundInteractive) {
+    const onboarding = this._onboarding;
+    if (!onboarding?.active) return;
+    // Back on the title screen, free-fly, or a round overlay (win / loss): the round is over.
+    if (this.startFlow?.shouldSpectate?.() === true || this._freeSpectatorState?.active || this._roundResetPending) {
+      onboarding.finish('round_end');
+      return;
+    }
+    if (!roundInteractive) {
+      // Dead, respawning or between rounds: no hint, and the clock waits.
+      this.hud?.hideHint?.();
+      return;
+    }
+    const step = onboarding.update(dt);
+    if (step) this.hud?.showHint?.(getOnboardingHint(step, this.input?.inputMode, { lives: this._getLives().maxLives }));
+    else this.hud?.hideHint?.();
   }
 
   _isTeamFullyCaptured(teamId) {
@@ -2012,11 +3242,24 @@ export class Game {
     const firstEmptySlotBeforeWin = clearCountsBeforeWin.findIndex((count) => Math.max(0, Math.round(count ?? 0)) === 0);
     const awardedRoundIndex = this._recordRoundClear(this._getRoundIndex());
     this._persistRoundProgress();
+    this._noteRoundOutcome(teamId === 1); // mercy rule: enemy team captured = player won
     if (teamId === 1) {
       const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
-      const reachedMastery = completedAfterWin >= roundLimit;
+      // The final celebration marks clearing the last scripted round; endless rounds follow it.
+      const endlessRound = this._getRoundNumber() > roundLimit;
+      const reachedMastery = !endlessRound && completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
-      this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
+      const rewardLine = this._buildRoundRewardMarkup(this._settleRoundMeta(true));
+      const enterNextRound = () => {
+        this._advanceRoundProgress();
+        this.startFlow?.setRoundIntro?.(this._getRoundNumber());
+      };
+      // The round overlay below says it ("ROUND CLEAR!" above the reward): a separate alert on
+      // top of it duplicated the message and, in small portal frames, sat on the reward line and
+      // the offer button. Older alerts still go, as the high-priority alert used to do.
+      this.hud?.clearAlerts?.();
+      const clearLine = `<span style="display:block;margin-bottom:6px;font-size:clamp(15px,2.4vw,21px);font-weight:900;letter-spacing:2px;color:${this._getTeamColorHex({ teamId: 0 })}">ROUND CLEAR!</span>`;
+      this._notePlatformRoundWin(completedAfterWin, roundLimit, reachedMastery);
       this._spawnTreeFireworks();
       const fallbackSlot = Math.max(0, completedAfterWin - 1);
       const awardSlot = Number.isFinite(awardedRoundIndex) ? awardedRoundIndex : (firstEmptySlotBeforeWin >= 0 ? firstEmptySlotBeforeWin : fallbackSlot);
@@ -2025,13 +3268,10 @@ export class Game {
         this._startFinalVictoryCelebration(FINAL_CYCLE_DELAY_MS);
         this._scheduleRoundReset(
           'All rounds completed!',
-          'Your team wins!',
+          `Your team wins!${rewardLine}`,
           FINAL_CYCLE_DELAY_MS,
-          { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: false },
-          () => {
-            this._resetRoundProgress();
-            this.startFlow?.setRoundIntro?.(1);
-          },
+          { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
+          enterNextRound,
           { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
         );
         this._cycleMessageTimer = setTimeout(() => {
@@ -2042,8 +3282,8 @@ export class Game {
           }
           this._roundResetClickOnly = true;
           this._showRoundOverlay(
-            'New Cycle Begins',
-            '',
+            `ROUND ${nextRound}`,
+            this._buildRoundAdvanceSubtitle(nextRound, rewardLine),
             null,
             {
               transparentBackdrop: true,
@@ -2057,45 +3297,308 @@ export class Game {
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
       }
+      // Rewarded "double the Fairy Dust" offer under the reward line, when the ad policy allows one.
+      const doubleOffer = this._createDoubleRewardOffer();
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
-        this._buildRoundAdvanceSubtitle(nextRound),
-        ROUND_RESET_DELAY_MS,
+        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildDoubleRewardOfferSlot(doubleOffer)),
+        doubleOffer ? DOUBLE_REWARD_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
-        () => {
-          this._advanceRoundProgress();
-          this.startFlow?.setRoundIntro?.(this._getRoundNumber());
-        },
+        doubleOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(doubleOffer); } : enterNextRound,
         { overlayOptions: { showClickHint: false, allowClickSkip: false } },
       );
+      if (doubleOffer) this._openDoubleRewardOffer(doubleOffer);
       return;
     }
 
-    this.hud?.showCaptureAlert?.('Caught by the Cloud!', teamColor, 'capture');
+    // The player counts as a team-0 member until the last life is gone, so in play this is
+    // reached only together with the player's own final loss (which already scheduled the
+    // loss screen). Kept as a safety net with the same loss screen.
+    this._scheduleRoundLoss('team');
+  }
+
+  /**
+   * The round is lost: loss screen with the cause, a tip and this attempt's stats, then the
+   * same round again after a short countdown (or at once on click / Enter / Space). The score
+   * is kept; only the pause menu's RESTART starts over from scratch. The pointer lock stays.
+   */
+  _scheduleRoundLoss(cause = 'cloud') {
+    if (this._roundResetPending) return;
+    // A lost round is a gameplay break for the portal; the retry's handoff starts it again.
+    this._platformLive = false;
+    this.platform?.gameplayStop?.();
+    const roundStats = this._getRoundStats().snapshot();
+    this.analytics?.track?.('round_lost', {
+      round: this._getRoundNumber(),
+      seconds: Math.round(roundStats?.survivedSec ?? 0),
+      cause,
+    });
+    this._adBreaks?.placements.noteRoundEnded('loss');
+    const touch = this.input?.isTouchDevice === true;
+    const tip = pickLossTip({ previous: this._lastLossTip ?? null, touch });
+    this._lastLossTip = tip;
+    const offer = this._createReviveOffer(cause);
+    const countdownSec = offer ? REVIVE_OFFER_COUNTDOWN_SEC : LOSS_SCREEN_AUTO_CONTINUE_SEC;
+    const reward = this._settleRoundMeta(false);
+    const { title, subtitle } = buildLossScreen({
+      cause,
+      stats: this._getRoundStats().snapshot(),
+      tip,
+      remainingSec: countdownSec,
+      touch,
+      offer,
+      reward: this._getMeta().rewardView(reward),
+      newBestRound: this._getMeta().newBestRoundOf(reward),
+    });
     this._scheduleRoundReset(
-      'Caught by the Cloud!',
-      '',
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
-      null,
+      title,
+      subtitle,
+      0,
+      { rebuildBots: true, resetScore: false, autoStartRound: true },
+      offer ? () => this._holdForRelockAfterOffer(offer) : null,
       {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
+        autoContinueSec: countdownSec,
+        overlayOptions: { showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(34px, 6.4vw, 56px)' },
       },
     );
+    if (offer) this._openReviveOffer(offer);
+  }
+
+  // --- rewarded ads: the revive offer on the loss screen -----------------------------------------
+  //
+  // The round state (bots, captured fairies, score, timers) is NOT torn down when the loss screen
+  // appears: only the reset that follows the countdown / click rebuilds it (_resetCombatLoop). While
+  // the screen is up the world stands still (the dead player is not "interactive", so the bots, the
+  // weapons and the round clock are idle). A revive therefore just takes the loss back and
+  // respawns the player: see _reviveInPlace. The policy (when to offer) is src/systems/AdPlacements.js.
+
+  /** The offer descriptor for this loss, or null when no offer is allowed (no ads, adblock, already offered). */
+  _createReviveOffer(cause) {
+    const ads = this._getAdBreaks();
+    if (!ads || cause !== 'cloud') return null;
+    const decision = ads.placements.canOfferRevive({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!decision.allowed) return null;
+    ads.placements.noteReviveOffered();
+    this.analytics?.track?.('revive_offered', { round: this._getRoundNumber() });
+    return { id: REVIVE_OFFER_ID, label: REVIVE_OFFER_LABEL, state: 'ready', releasedLock: false };
+  }
+
+  /**
+   * The offer is on screen. A captured mouse cannot click a button: the lock is given back while the
+   * offer is up (a click elsewhere, Space or Enter take it again; see _holdForRelockAfterOffer).
+   */
+  _openReviveOffer(offer) {
+    this._reviveOffer = offer;
+    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
+    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
+  }
+
+  /**
+   * The round goes on (or restarts) without the player having clicked into the canvas, so a lock
+   * given back for the offer is still missing: wait for the click that takes it, like after an ad.
+   */
+  _holdForRelockAfterOffer(offer) {
+    if (offer?.releasedLock !== true) return;
+    if (this.input?.isPointerLocked || !this._expectsPointerLock() || this._keyboardRound === true) return;
+    if (this.startFlow?.isGameplayActive?.() !== true) return;
+    this._awaitingRelockClick = true;
+    this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+  }
+
+  /** Click on a rewarded-offer button inside the round overlay (one listener for every offer). */
+  _handleRoundOverlayClick(e) {
+    const button = e?.target?.closest?.(`[data-role="${REWARDED_OFFER_BUTTON_ROLE}"]`);
+    if (!button) return;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    button.blur?.(); // a focused button would be clicked again by Space
+    if (button.disabled) return;
+    if (button.dataset?.offer === REVIVE_OFFER_ID) this._startReviveOffer();
+    else if (button.dataset?.offer === DOUBLE_REWARD_OFFER_ID) this._startDoubleRewardOffer();
+  }
+
+  /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
+  _setRewardedOfferSlot(html) {
+    const slot = this._roundOverlay?.querySelector?.(`[data-role="${REWARDED_OFFER_SLOT_ROLE}"]`);
+    if (slot) slot.innerHTML = html;
+  }
+
+  /**
+   * Reusable rewarded offer: asks the platform for ONE rewarded ad for `placement` (an analytics
+   * label such as 'revive'). `onRewarded()` runs only when the ad was watched to the end;
+   * `onDeclined(reason)` for everything else (error, closed, no fill, adblock, no ads at all).
+   * Exactly one of them runs, never both. The game is paused and muted for the whole ad by the
+   * platform hooks (_handleAdState). Resolves { rewarded, reason? } after the callback ran.
+   */
+  _requestRewardedOffer(placement, onRewarded, onDeclined) {
+    const ads = this._getAdBreaks();
+    const request = ads ? ads.requestRewarded(placement) : Promise.resolve({ rewarded: false, reason: 'unavailable' });
+    return request.then((result) => {
+      try {
+        if (result.rewarded) onRewarded?.();
+        else onDeclined?.(result.reason);
+      } catch (error) {
+        globalThis.console?.error?.(error);
+      }
+      return result;
+    });
+  }
+
+  /** The revive button was clicked: stop the countdown (see _tickRoundResetAutoContinue), ask for the ad. */
+  _startReviveOffer() {
+    const offer = this._reviveOffer;
+    if (!offer || offer.state !== 'ready' || this._roundResetPending !== true) return;
+    offer.state = 'busy';
+    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._requestRewardedOffer(
+      REWARDED_PLACEMENTS.REVIVE,
+      () => this._reviveInPlace(offer),
+      () => this._declineRevive(offer),
+    );
+  }
+
+  /** No reward: the button goes, a neutral note takes its place and the countdown carries on. */
+  _declineRevive(offer) {
+    if (this._reviveOffer !== offer) return; // the round was reset meanwhile
+    offer.state = 'done';
+    this._setRewardedOfferSlot(buildRewardedOfferNote());
+    const countdown = this._roundResetAutoContinue;
+    if (countdown) countdown.remainingSec = Math.max(countdown.remainingSec, REVIVE_DECLINED_MIN_COUNTDOWN_SEC);
+  }
+
+  /**
+   * The ad was watched: the SAME round goes on in place. The loss is taken back, the player comes
+   * back at a safe spot with 1 life and the usual spawn shield; bots, captured fairies, score and
+   * the round clock stay as they were.
+   */
+  _reviveInPlace(offer) {
+    if (this._reviveOffer !== offer || this._roundResetPending !== true || this._adBreakToken) return;
+    this._reviveOffer = null;
+
+    this._getLives().grantLife(1);
+    this._undoCloudLossBookkeeping();
+    this._meta?.resumeRound(); // the round's end pays the rest of its Fairy Dust
+
+    // Leave the break: nothing of the retry reset runs.
+    this._roundResetPending = false;
+    this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    this._pendingResetCallback = null;
+    this._overlayQueue.length = 0;
+    this._hideRoundOverlay();
+    this._adBreaks?.placements.noteRoundResumed();
+
+    this._syncLivesHud();
+    this._updateTeamObjectivesUI();
+    this._respawnPlayerAfterLifeLoss(); // safe spawn, spawn shield, camera fly-in
+    this._lastTime = performance.now();
+    this._holdForRelockAfterOffer(offer);
+
+    // Gameplay is live again. If the game waits for a click first (see above), the pause hook
+    // reports the start when that click comes.
+    const frozen = this._isGamePaused() === true;
+    this._platformLive = !frozen;
+    if (!frozen) this.platform?.gameplayStart?.();
+    this.analytics?.track?.('revive_used', { round: this._getRoundNumber() });
+  }
+
+  /** Takes back what the final loss recorded (see _onPlayerCaughtByCloud): the round was not lost. */
+  _undoCloudLossBookkeeping() {
+    if (this.teamCloudCaptures) this.teamCloudCaptures[0] = Math.max(0, this._getTeamCapturedCount(0) - 1);
+    this._ensureRoundClearCountsLength();
+    const index = clamp(this._getRoundIndex(), 0, this._getRoundLimit() - 1);
+    this._roundClearCounts[index] = Math.max(0, Math.round(this._roundClearCounts[index] ?? 0) - 1);
+    this._persistRoundProgress();
+    if (this._roundOutcomeNoted) {
+      this._consecutiveRoundLosses = Math.max(0, (this._consecutiveRoundLosses ?? 0) - 1);
+      this._roundOutcomeNoted = false;
+    }
+  }
+
+  // --- rewarded ads: double the round's Fairy Dust on the round-clear overlay ---------------------
+  //
+  // Same flow as the revive: one button in the overlay's offer slot, the pointer lock given back
+  // while it is up. The overlay still ends on its own timer; only while the ad is being requested
+  // (and watched) it waits, then stays a moment so the doubled amount can be read.
+
+  /** The offer for this round clear, or null when none is allowed (no ads, adblock, nothing to double). */
+  _createDoubleRewardOffer() {
+    const ads = this._getAdBreaks();
+    const reward = this.getLastRoundReward();
+    if (!ads || !(reward?.amount > 0) || reward.doubled) return null;
+    const decision = ads.placements.canOfferDoubleReward({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!decision.allowed) return null;
+    ads.placements.noteDoubleRewardOffered();
+    this.analytics?.track?.(META_EVENTS.DOUBLE_OFFERED, { round: reward.round, amount: reward.amount });
+    return { id: DOUBLE_REWARD_OFFER_ID, label: formatDoubleRewardLabel(reward.amount), state: 'ready', releasedLock: false };
+  }
+
+  _buildDoubleRewardOfferSlot(offer) {
+    if (!offer) return '';
+    return buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label }), { marginTop: 10 });
+  }
+
+  /** The offer is on screen: a captured mouse cannot click it, so the lock is given back (see _openReviveOffer). */
+  _openDoubleRewardOffer(offer) {
+    this._doubleRewardOffer = offer;
+    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
+    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
+  }
+
+  /** The button was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
+  _startDoubleRewardOffer() {
+    const offer = this._doubleRewardOffer;
+    if (!offer || offer.state !== 'ready' || this._roundResetPending !== true || !this._roundResetTimer) return;
+    offer.state = 'busy';
+    clearTimeout(this._roundResetTimer);
+    this._roundResetTimer = null;
+    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._requestRewardedOffer(
+      REWARDED_PLACEMENTS.DOUBLE_REWARD,
+      () => this._finishDoubleRewardOffer(offer, true),
+      () => this._finishDoubleRewardOffer(offer, false),
+    );
+  }
+
+  /** Pays on a watched ad only; the button goes either way and the overlay moves on by itself. */
+  _finishDoubleRewardOffer(offer, rewarded) {
+    if (rewarded) this.doubleLastRoundReward(); // once per round, also if the round moved on meanwhile
+    if (this._doubleRewardOffer !== offer) return;
+    offer.state = 'done';
+    this._setRewardedOfferSlot(rewarded ? '' : buildRewardedOfferNote());
+    const proceed = this._pendingResetCallback;
+    if (this._roundResetPending !== true || this._roundResetTimer || !proceed) return;
+    this._roundResetTimer = setTimeout(() => {
+      this._roundResetTimer = null;
+      if (this._pendingResetCallback === proceed) proceed();
+    }, DOUBLE_REWARD_RESULT_SHOW_MS);
+  }
+
+  /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
+  _getAdBreaks() {
+    if (!this._adBreaks && this.platform) {
+      this._adBreaks = createAdBreaks({ platform: this.platform, analytics: this.analytics, ready: this._platformReady });
+    }
+    return this._adBreaks ?? null;
   }
 
   _applyPlayerHitScore(target, worldPos = null) {
     if (!target || target.type !== 'bot') return 0;
+    // Shots pass through teammates, so there is no friendly-fire penalty any more.
+    if (this._isPlayerTeam(target)) return 0;
+    this.analytics?.trackOnce?.('first_hit');
+    this._onboarding?.notify('enemyHit');
+    this._getRoundStats().notePush();
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+    this.hud.showScorePopup?.(delta, worldPos ?? target.position);
     return delta;
   }
 
   _addObjectiveScore(points, worldPos, label = null) {
     this.scoring.score += points;
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
+    this.hud.showScorePopup?.(points, worldPos);
     if (worldPos) {
       this.particles.emit('chargeGlow', worldPos, { count: 8, scale: 1.2, color: 0xffd766 });
     }
@@ -2109,6 +3612,17 @@ export class Game {
     this._addObjectiveScore(25, target.position, 'Target hit +25');
   }
 
+  /**
+   * Did the player push this enemy into the cloud? True when the player hit it within the
+   * last PLAYER_SCOOP_CREDIT_WINDOW_MS (stamped in `_onPlasmaImpact`). The stamp is spent either way.
+   */
+  _consumePlayerScoopCredit(bot) {
+    const stamp = bot?.lastPlayerHitAt;
+    if (bot) bot.lastPlayerHitAt = null;
+    if (!Number.isFinite(stamp) || this._isPlayerTeam(bot)) return false;
+    return performance.now() - stamp <= PLAYER_SCOOP_CREDIT_WINDOW_MS;
+  }
+
   _registerCloudCapture(botId) {
     const bot = this.bots.find((entity) => entity.id === botId);
     if (!bot) return;
@@ -2118,6 +3632,7 @@ export class Game {
     this._countedCloudCaptureBotIds ??= new Set();
     if (this._countedCloudCaptureBotIds.has(bot.id)) return;
     this._countedCloudCaptureBotIds.add(bot.id);
+    if (!this._isPlayerTeam(bot)) this._onboarding?.notify('enemyScooped');
 
     if (bot.teamId === 0 || bot.teamId === 1) {
       this._registerTeamCloudCapture(bot.teamId);
@@ -2128,8 +3643,16 @@ export class Game {
     } else {
       this.audio.play('capture', 0.45);
     }
-    this._showCloudCaptureAlert(bot);
-    this.scoring.onBotCapturedByCloud(botId);
+    const creditedToPlayer = this._consumePlayerScoopCredit(bot);
+    this._showCloudCaptureAlert(bot, creditedToPlayer);
+    const scoreBeforeScoop = this.scoring.score;
+    if (this.scoring.onBotCapturedByCloud(botId)) {
+      this.hud?.showScorePopup?.(this.scoring.score - scoreBeforeScoop, bot.position);
+    }
+    if (creditedToPlayer) {
+      this._getRoundStats().noteScoop();
+      this._addObjectiveScore(PLAYER_SCOOP_BONUS, bot.position, `Scoop +${PLAYER_SCOOP_BONUS}`);
+    }
     this._updateTeamObjectivesUI();
     if (this._isTeamFullyCaptured(bot.teamId)) {
       this._handleFullTeamCapture(bot.teamId);
@@ -2160,7 +3683,7 @@ export class Game {
     const teamIdx = this._getBotTeam(index);
     const bot = new Bot(TEAM_COLORS[teamIdx], botDifficulties[index % botDifficulties.length]);
     bot.teamId = teamIdx;
-    bot.setSpeedMultiplier(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+    bot.setSpeedMultiplier(this._getBotFlightSpeed());
     this.renderer.add(bot.mesh);
     this.bots.push(bot);
     this.allFairies.push(bot);
@@ -2190,7 +3713,7 @@ export class Game {
       const bot = this.bots[i];
       this._respawnTimers.delete(bot.id);
       bot.teamId = this._getBotTeam(i);
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
       const spawnPos = this.arena.spawnSystem.selectSpawn(
         this.allFairies.filter((entity) => entity !== this.player),
         [],
@@ -2229,17 +3752,19 @@ export class Game {
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     if (prevInitialTeamSize !== this._getInitialTeamSize()) {
       this._currentTeamSize = this._getInitialTeamSize();
+      this._endlessRounds = 0;
     } else {
       this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, this._getProgressMaxTeamSize());
     }
-    this.cloud.setRuntimeTuning(this.runtimeTuning);
+    // The cloud gets this round's values; runtimeTuning (and the TuningPanel) keep the file values.
+    this._applyRoundDifficulty();
     this.arena.setRuntimeTuning(this.runtimeTuning);
     this.combat.setLaserPushProfile(this.runtimeTuning.pointBlankPushRadii);
     this.combat.setShotPower(getShotPowerMultiplier(this.runtimeTuning.shotPower));
     this.tuningPanel?.setValue(this.runtimeTuning);
     this.player?.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning.playerFlightSpeed ?? 1));
     for (const bot of this.bots) {
-      bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning.botFlightSpeed ?? 1));
+      bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
     }
     this._persistRoundProgress();
 
@@ -2266,18 +3791,30 @@ export class Game {
     if (!this._running) return;
     requestAnimationFrame(this._update);
 
+    const frozen = this._isGamePaused() === true;
+    this._notePlatformPause(frozen);
+    this._syncPauseAudio(frozen);
+
     // Skip game logic when paused
-    if (this._isGamePaused()) {
+    if (frozen) {
+      if (this._frozenSince == null) this._frozenSince = performance.now();
       this.hud?.show?.();
       this._updateTeamObjectivesUI();
-      this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+      this._syncRoundProgressHud();
       this.hud?.setCrosshairVisible?.(false);
+      this.touchStick?.hide?.();
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
     }
 
+    if (this._frozenSince != null) {
+      this._shiftWallClockTimers(performance.now() - this._frozenSince);
+      this._frozenSince = null;
+    }
+
     if (this._consumeRoundResetClickToContinue()) {
+      this.touchStick?.hide?.();
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
@@ -2287,6 +3824,14 @@ export class Game {
     let rawDt = (now - this._lastTime) / 1000;
     this._lastTime = now;
     rawDt = Math.min(rawDt, 0.05); // cap at 50ms
+
+    // The loss screen counts down on game time (it waits under the pause menu), then retries.
+    if (this._tickRoundResetAutoContinue(rawDt)) {
+      this.input.consumeLookDelta();
+      this.input.endFrame();
+      return;
+    }
+
     this.perf.beginFrame();
     
     // Process deferred bot creation (max 1 per frame)
@@ -2302,15 +3847,22 @@ export class Game {
     const celebrationActive = this._finalVictoryCelebration?.active === true;
 
     if (this.startFlow?.shouldSpectate?.() && this.input.wasClicked) {
+      // The player's round starts here: demo-battle alerts must not leak into it.
+      this.hud?.clearAlerts?.();
+      this._beginOnboardingIfDue();
       this._resetCombatLoop({ rebuildBots: true });
     }
     this.startFlow.update(rawDt, this.input);
+    this._notePlatformRoundStart();
     this.respawnFlow.update(rawDt, this.input);
+    // After a lost life the player comes back by itself once the respawn delay is over.
+    this._updateLifeLossRespawn(dt, celebrationActive);
     const roundInteractive = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
       && !this.player.isDead
       && !celebrationActive;
+    this._updateOnboarding(dt, roundInteractive);
     const attractBattle = this.startFlow.shouldSpectate()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
@@ -2325,23 +3877,15 @@ export class Game {
 
     if ((roundInteractive || freeSpectatorBattle) && !this._roundResetPending) {
       this._roundTimeRemainingSec = Math.max(0, this._roundTimeRemainingSec - dt);
-      if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) {
-        this._overtimeTriggered = true;
-        this.runtimeTuning = normalizeRuntimeTuning({
-          ...this.runtimeTuning,
-          cloudAggression: Math.min(0.95, (this.runtimeTuning.cloudAggression ?? 0.6) + 0.08),
-          cloudSpeed: Math.min(3.2, (this.runtimeTuning.cloudSpeed ?? 1.6) + 0.15),
-        });
-        this.applyRuntimeTuning(this.runtimeTuning);
-        this.hud?.showCaptureAlert?.('OVERTIME: cloud aggression increased', '#ffc790', 'commentary');
-        this.audio?.play?.('stall', 0.24);
-      }
+      if (this._roundTimeRemainingSec <= 0 && !this._overtimeTriggered) this._triggerOvertime();
     }
     this.hud?.updateMatchTimer?.(this._roundTimeRemainingSec, this._roundDurationSec, this._overtimeTriggered);
 
     if (this.startFlow.isGameplayActive() && this.player && !this.player.isDead && !this._freeSpectatorState.active) {
       this.scoring.update(dt);
+      this._getRoundStats().addSurvivalTime(dt);
     }
+    if (roundInteractive && !this._roundResetPending) this._adBreaks?.placements.addGameplayTime(dt);
 
     const requestedRejoin = this.respawnFlow.consumePendingRejoin();
     if (requestedRejoin) {
@@ -2436,14 +3980,19 @@ export class Game {
     // momentum weapons
     t0 = performance.now();
     if (roundInteractive) {
+      // Shooting needs no click: the weapon fires by itself at an enemy inside the frame.
+      // A click still fires a burst along the crosshair when nobody is in view.
+      this.player.autoFire = true;
       this.player.intentToFire = this.input.wasClicked || this.startFlow.consumeQueuedShot();
     } else if (this.player) {
+      this.player.autoFire = false;
       this.player.intentToFire = false;
     }
     const shotCamera = this.renderer.camera;
     const newShots = battleActive
       ? this.weapon.update(this.allFairies, dt, this.renderer.scene, this.arena, this.cloud, shotCamera, this._spatialGrid)
       : [];
+    this._updateAutoFireCrosshair(roundInteractive && battleActive);
     for (const shot of newShots) {
       this._onPlasmaFired(shot);
       if (shot.hitObstacle && !shot.hitEntity && !shot.hitCloud) {
@@ -2560,12 +4109,13 @@ export class Game {
 
         if (f.speed > 3 && f._wingTrailCooldown <= 0) {
           const isBotFairy = f.type === 'bot';
-          this.particles.emit('wingTrail', f.position, isBotFairy ? { count: 1 } : undefined);
+          // The player's sparkles take the colour of the selected look (undefined = classic).
+          this.particles.emit('wingTrail', f.position, isBotFairy ? { count: 1 } : nextTrailEmit(this._meta?.look));
           f._wingTrailCooldown = isBotFairy ? 0.14 : 0.065;
         }
 
         if (f.chargeLevel > 0.5 && f._chargeGlowCooldown <= 0) {
-          this.particles.emit('chargeGlow', f.position);
+          this.particles.emit('chargeGlow', f.position, f === this.player ? (this._meta?.look?.sparkEmit ?? undefined) : undefined);
           f._chargeGlowCooldown = 0.1;
         }
 
@@ -2603,6 +4153,7 @@ export class Game {
     // update arena
     t0 = performance.now();
     this.arena.update(dt);
+    this.arena.updateWallProximity?.(roundInteractive ? this.player.position : null, rawDt);
     this.arena.updateWind(dt, physicsEntities, this.particles);
     this.perf.section('arena', performance.now() - t0);
 
@@ -2622,16 +4173,23 @@ export class Game {
     this.hud.setInfoPanelFocusMode?.(infoPanelFocusMode);
     this.hud.setIntroHintsVisible?.(this.startFlow.shouldSpectate());
 
-    const crosshairVisible = this.startFlow.isGameplayActive()
+    const gameplayView = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
       && !this.pauseMenu?.isPaused;
+    // Cursor-follow: the visible system cursor is the steering point, so a second crosshair
+    // resting in the middle would only compete with it. The crosshair shows up there only
+    // while it marks the enemy auto-fire has locked on to.
+    const controlMode = this._getControlMode();
+    const crosshairVisible = gameplayView && (controlMode !== 'cursor' || this._crosshairOnTarget === true);
     this.hud.setCrosshairVisible?.(crosshairVisible);
+    this._syncControlModeUi();
+    this._syncTouchStickView(gameplayView && controlMode === 'touch' && !this.player?.isDead);
 
     if ((this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate()) && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
-      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring);
-      if (this.startFlow.isGameplayActive()) this._refreshPointerLockHint();
+      this.hud.update(this.player, this.renderer.camera, this.cloud, this.arena.wind, this.scoring, this._collectHudEnemies());
+      if (this.startFlow.isGameplayActive() && !this._consumeDeferredAutoPause()) this._refreshPointerLockHint();
       else this.hud.hidePointerLockHint?.();
     } else {
       this.hud.hidePointerLockHint?.();
@@ -2641,7 +4199,7 @@ export class Game {
     // render
     t0 = performance.now();
     this.renderer.render();
-    this.arenaPreview.update(rawDt);
+    this.arenaPreview?.update(rawDt);
     this.perf.section('render', performance.now() - t0);
     this.perf.setMetric('rockets', this.weapon.rockets.length);
     this.perf.setMetric('particles', this.particles.activeCount);
@@ -2666,41 +4224,131 @@ export class Game {
     this.input.endFrame();
   }
 
+  /**
+   * Up / down keys: while one is held the nose rises or drops at the ramped rate, up to the key
+   * limits, so the length of the press sets the angle. Released, the nose stays for a moment
+   * (taps add up) and then comes back to level. `command` is the ramped key command (-1..1).
+   */
+  _applyKeyPitch(command, dt) {
+    let pitch = this._targetLookPitch;
+    if (command !== 0) {
+      this._keyPitchIdleSec = 0;
+      // A pitch the mouse left outside the key limits is not snapped back, only not pushed further.
+      pitch = clamp(pitch + command * KEY_PITCH_RATE * dt, Math.min(pitch, KEY_DIVE_PITCH), Math.max(pitch, KEY_CLIMB_PITCH));
+    } else {
+      this._keyPitchIdleSec = (this._keyPitchIdleSec ?? KEY_PITCH_HOLD_SEC) + dt;
+      if (this._keyPitchIdleSec >= KEY_PITCH_HOLD_SEC) {
+        const step = KEY_PITCH_RETURN_RATE * dt;
+        pitch -= clamp(pitch, -step, step);
+      }
+    }
+    const delta = pitch - this._targetLookPitch;
+    if (delta === 0) return;
+    this._targetLookPitch = pitch;
+    this.player.lookPitch += delta;
+  }
+
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
+    const keys = this.input.getSteerAxes?.() ?? _noSteer;
+    // Cursor-follow and the touch stick give an analog -1..1 command instead of mouse movement.
+    const analog = this.input.getAnalogSteer?.();
+    const analogMode = analog?.active === true;
+
+    // Whoever steered last owns the pitch: the captured mouse keeps the angle it was left at,
+    // the keyboard only tilts while up/down is held and flies level otherwise. The cursor and
+    // the finger always hold a command, so there the device used last owns the steering: a
+    // fresh key press hands it to the keys, a real cursor move or drag hands it back.
+    if (analogMode) this._keySteering = this.input.lastSteerDevice === 'keys';
+    else if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
+    else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
+    const analogSteering = analogMode && !this._keySteering;
+    // The keys ramp up while held (a tap is a fine correction, a hold a fast turn).
+    const keyRamp = updateKeyRamp(this._keyRamp ??= createKeyRamp(), analogSteering ? _noSteer : keys, dt);
+    const steer = analogSteering ? analog : keys;
+    const keyYaw = keyRamp.x * KEY_YAW_RATE * dt;
+    const analogYaw = analogSteering ? analog.x * KEY_STEER_YAW_RATE * dt : 0;
+    // First-round hint "steer": the heading change the player asked for (not the wall assist's).
+    this._onboarding?.addTurn(Math.abs(lookDelta.x) * this._lookSensitivity + Math.abs(keyYaw) + Math.abs(analogYaw));
+
+    // Wall assist: near the arena wall the heading eases along it instead of into it.
+    this._targetFacingYaw = applyWallSteerAssist(this.player, this._targetFacingYaw, dt, lookDelta.x !== 0 || steer.x !== 0);
 
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
-      const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
-      
-      // Update target angles from raw mouse delta
-      this._targetFacingYaw -= lookDelta.x * touchSensitivity;
-      this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
-      
+      // Update target angles from raw mouse delta (pointer lock only; zero otherwise)
+      this._targetFacingYaw -= lookDelta.x * this._lookSensitivity;
+      this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * this._lookSensitivity * 1.52, -0.86, 0.56);
+
+      // Cursor, stick: left/right turn at a rate scaled by the command, up/down tilt the nose
+      // towards a goal angle; both go through the look smoothing below.
+      this._targetFacingYaw -= analogYaw;
+      if (analogSteering) {
+        const pitchGoal = steer.y >= 0 ? steer.y * KEY_STEER_CLIMB_PITCH : -steer.y * KEY_STEER_DIVE_PITCH;
+        const pitchStep = KEY_STEER_PITCH_RATE * dt;
+        this._targetLookPitch += clamp(pitchGoal - this._targetLookPitch, -pitchStep, pitchStep);
+      }
+
       // Apply smoothing to reduce inertia and jerky movement
       // Use lerp-based easing for frame-time-independent smoothing
       const smoothingAlpha = Math.min(1, this._lookSmoothingFactor * dt * 60); // normalize to 60fps
       this.player.facingYaw += (this._targetFacingYaw - this.player.facingYaw) * smoothingAlpha;
       this.player.lookPitch += (this._targetLookPitch - this.player.lookPitch) * smoothingAlpha;
+
+      // Keys: the ramp already is the smoothing, so they move the goal and the fairy together.
+      // Smoothed again, the view would lag behind and keep turning after the key is released.
+      if (keyYaw !== 0) {
+        this._targetFacingYaw -= keyYaw;
+        this.player.facingYaw -= keyYaw;
+      }
+      if (this._keySteering) this._applyKeyPitch(keyRamp.y, dt);
     }
+
+    // With up / down released a keyboard pilot holds altitude: digital keys cannot make the
+    // constant small corrections a mouse does to keep from climbing or sinking. The hold fades
+    // in while the nose comes back to level, so the climb or dive ends smoothly.
+    const handoff = this.startFlow?.isHandoff?.() === true;
+    const keyLevel = this._keySteering && steer.y === 0 && !handoff
+      ? 1 - Math.min(1, Math.abs(this._targetLookPitch) / KEY_LEVEL_PITCH_BAND)
+      : 0;
+    // Analog: centred holds altitude like released keys, and that hold fades out as the
+    // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
+    // dive instead of a jump from "level" to the free-flight lift.
+    const analogLevel = analogSteering && !handoff ? 1 - Math.min(1, Math.abs(steer.y)) : 0;
+    const levelShare = Math.max(keyLevel, analogLevel);
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
+    if (keyLevel > 0) {
+      _playerMoveDir.y *= 1 - keyLevel;
+    }
     if (this.startFlow?.isHandoff?.()) {
       _playerMoveDir.y = Math.max(_playerMoveDir.y, 0.12);
     }
     _playerMoveDir.normalize();
 
     const playerSpeedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
+    const brake = this._updateBrakeFactor(dt); // Space / right mouse: 0.45 while held, eased
+    const playerThrust = THRUST_FORCE * 1.9 * playerSpeedMul * brake;
+    // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
+    const levelClimbAssist = -GRAVITY / playerThrust;
+    let climbAssist = FREE_FLIGHT_CLIMB_ASSIST;
+    if (levelShare >= 1) climbAssist = levelClimbAssist;
+    else if (levelShare > 0) climbAssist += (levelClimbAssist - FREE_FLIGHT_CLIMB_ASSIST) * levelShare;
 
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
-      thrust: THRUST_FORCE * 1.9 * playerSpeedMul,
-      cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul,
+      thrust: playerThrust,
+      cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul * brake,
       response: 4.15,
-      climbAssist: 0.42,
+      climbAssist,
       diveAssist: 0.7,
     });
+    if (levelShare > 0 && levelShare < 1 && _playerMoveDir.y < 0) {
+      // Nose down gets no lift from climbAssist: cancel gravity by the same share there, so
+      // a small downward command sinks gently instead of dropping at full gravity.
+      this.player.velocity.y -= GRAVITY * dt * levelShare;
+    }
 
     if (this.startFlow?.isHandoff?.()) {
       this.player.velocity.y = Math.max(this.player.velocity.y, 2.2 * playerSpeedMul);
@@ -2724,14 +4372,41 @@ export class Game {
   }
 
   _spawnPlayer() {
-    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena);
+    const spawnOptions = this._getPlayerSpawnOptions();
+    const spawnPos = this.arena.spawnSystem.selectSpawn(this.allFairies, this.combat.recentExplosions, this.arena, spawnOptions);
     this.player.respawn(spawnPos);
-    this.player.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
-    this.player.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
-    this.player.lookPitch = -0.12;
+    this._applyPlayerSpawnState(spawnPos, spawnOptions);
     this.renderer.setCameraMode('follow');
     this.renderer.startFlyIn(1.4);
     this._setPointerUnlockGrace(1600);
+  }
+
+  // Cloud head + tail, so the player spawns away from them and flies off sideways.
+  _getPlayerSpawnOptions() {
+    const cloudActive = this.cloud?.isActive?.() === true;
+    return {
+      dangerNodes: cloudActive ? (this.cloud.getDangerNodes?.() ?? []) : [],
+      dangerVelocity: cloudActive ? (this.cloud.velocity ?? null) : null,
+    };
+  }
+
+  // Shared by first spawn and respawn: long shield, heading along the arena tangent
+  // (the side that stays clear of the cloud), level flight.
+  _applyPlayerSpawnState(spawnPos, spawnOptions = {}) {
+    const player = this.player;
+    const speedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
+    player.setInvulnerable?.(PLAYER_SPAWN_PROTECTION_DURATION);
+    player.setSpeedMultiplier?.(speedMul);
+    player.facingYaw = chooseSpawnHeading(spawnPos, {
+      dangerNodes: spawnOptions.dangerNodes ?? [],
+      dangerVelocity: spawnOptions.dangerVelocity ?? null,
+      speed: (FORWARD_SPEED + 3.8) * speedMul,
+    });
+    player.lookPitch = 0;
+    // Steering continues from the spawn heading; without this the fairy swings back
+    // to wherever the previous life was pointing, often straight into the wall.
+    this._targetFacingYaw = player.facingYaw;
+    this._targetLookPitch = 0;
   }
 
   _handleRejoinRequest() {
@@ -2755,12 +4430,15 @@ export class Game {
       this.combat.applyRecoil(shot.owner, shot.direction, shot.power * 2.8);
       emitLauncherBackblast(this.particles, shot.owner, shot.direction);
       if (shot.owner === this.player) {
+        this.analytics?.trackOnce?.('first_shot');
         this.juice?.addScreenShake?.(0.03);
         this.hud?.pulseCrosshairFire?.(120);
       }
     }
     if (shot.position && shot.direction) {
-      const color = shot.owner?.color ?? 0x88eeff;
+      const color = shot.owner?.shotColor ?? shot.owner?.color ?? 0x88eeff;
+      // Prism look: the next burst takes the next colour.
+      if (shot.owner === this.player && this._meta?.look?.prism) this.player.shotColor = nextShotColor(this._meta.look);
       const baseScale = 0.85 + shot.power * 0.2;
       this.particles.emit('plasmaMuzzle', shot.position, {
         color,
@@ -2829,7 +4507,7 @@ export class Game {
     this.particles.emit('laserImpact', shot.endPoint, {
       count: shot.hitEntity || shot.hitCloud ? 3 : hitObstacle ? 5 : 3,
       scale: shot.hitEntity || shot.hitCloud ? 0.72 : hitObstacle ? 0.84 : 0.72,
-      color: hitObstacle ? wallImpactColor : (shot.owner?.color ?? 0x88eeff),
+      color: hitObstacle ? wallImpactColor : (shot.owner?.shotColor ?? shot.owner?.color ?? 0x88eeff),
       direction: impactDir,
     });
 
@@ -2918,6 +4596,8 @@ export class Game {
       // Scoring: player hits bot
       if (shot.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
+        // Remember who pushed it: a cloud capture soon after counts as the player's scoop.
+        if (!this._isPlayerTeam(hit.entity)) hit.entity.lastPlayerHitAt = performance.now();
       }
       this._awardObjectiveHitBonus(hit.entity, shot.owner);
       this._playLowHealthPain(hit.entity, hit.damage);
@@ -3138,21 +4818,22 @@ export class Game {
 
   _doRespawn(entity, options = {}) {
     const { spawnFx = true } = options;
+    const isPlayer = entity === this.player;
+    // Only the player avoids the cloud when spawning; bots keep the plain selection.
+    const spawnOptions = isPlayer ? this._getPlayerSpawnOptions() : undefined;
     const spawnPos = this.arena.spawnSystem.selectSpawn(
       this.allFairies.filter(f => f !== entity),
       this.combat.recentExplosions,
       this.arena,
+      spawnOptions,
     );
     entity.isObjective = false;
     entity.respawn(spawnPos);
     this._countedCloudCaptureBotIds?.delete?.(entity.id);
     entity.setSpeedMultiplier?.(entity.type === 'bot'
-      ? this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1)
+      ? this._getBotFlightSpeed()
       : this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1));
-    if (entity === this.player) {
-      entity.facingYaw = Math.atan2(-spawnPos.x, -spawnPos.z);
-      entity.lookPitch = -0.12;
-    }
+    if (isPlayer) this._applyPlayerSpawnState(spawnPos, spawnOptions);
     if (entity.type === 'bot' && entity.reassignName) entity.reassignName();
     if (spawnFx) this.particles.emit('spawnShimmer', entity.position, { count: 10 });
     if (entity === this.player) {
@@ -3166,60 +4847,95 @@ export class Game {
     return true;
   }
 
+  /**
+   * The cloud touched the player. With lives left that costs one life: a short death beat,
+   * then an automatic respawn through the safe-spawn path (see _updateLifeLossRespawn). The
+   * round keeps running, bots stay, the score stays, and it is neither a team capture nor a
+   * lost round. The last life loses the round: loss screen, then the same round again.
+   */
   _onPlayerCaughtByCloud() {
-    this._registerTeamCloudCapture(0);
+    const player = this.player;
+    if (!player || player.isDead) return;
+    // The spawn shield protects from the forced capture after a hit too (the cloud itself
+    // already skips shielded fairies).
+    if (player.isInvulnerable === true) return;
+
     this.cloud?.setFaceCalm?.(3.6);
-    this.player.onDeath();
+    player.onDeath();
     this.weapon?.cleanup?.(this.renderer?.scene);
-    emitFairyDeathEffects(this.particles, this.player);
-    this.particles.emit('deathCloud', this.player.position, {
+    emitFairyDeathEffects(this.particles, player);
+    this.particles.emit('deathCloud', player.position, {
       count: 18,
-      color: this.player.color,
+      color: player.color,
       scale: 1.25,
     });
     this.audio.play('capture', 0.9);
     this.audio.play('explosion', 0.28);
     this.juice.addScreenShake(0.5);
-    this._updateTeamObjectivesUI();
+    if (player.mesh) player.mesh.visible = false;
 
-    // Team-loss reset may already be scheduled by another capture path in the
-    // same frame. Avoid scheduling duplicate overlays.
+    // The round is already decided (e.g. the enemy team was cleared this frame): only the
+    // death beat, no life lost and no second overlay.
     if (this._roundResetPending) {
-      if (this.player.mesh) this.player.mesh.visible = false;
-      this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
-      this.respawnFlow?.beginDeathBeat?.({
-        kind: 'caught',
-        duration: 0.5,
-        position: this.player.position,
-        sourcePosition: this.cloud.position ?? null,
-      });
+      this._playPlayerDeathBeat();
       return;
     }
 
-    this._recordRoundClear(this._getRoundIndex());
-    this._persistRoundProgress();
-    this.hud?.showCaptureAlert?.('Caught by the Cloud!', '#ffd9a8', 'capture');
-    this._scheduleRoundReset(
-      'Caught by the Cloud!',
-      '',
-      2200,
-      { rebuildBots: true, resetScore: true, autoStartRound: true },
-      null,
-      {
-        requireClickToContinue: true,
-        releasePointerLockForClick: true,
-        overlayOptions: { minShowMs: 140, clickHintFirst: true },
-      },
-    );
+    const { livesLeft, roundLost } = this._getLives().loseLife();
+    this.analytics?.trackOnce?.('first_death');
+    this.analytics?.track?.('life_lost', { round: this._getRoundNumber(), livesLeft });
+    this._syncLivesHud();
+    this.hud?.pulseLives?.();
 
-    if (this.player.mesh) this.player.mesh.visible = false;
-    this.renderer?.startDeathBeat?.(this.player.position, this.cloud.position ?? null, 0.5);
+    if (!roundLost) {
+      this._playPlayerDeathBeat({ message: formatLifeLostMessage(livesLeft) });
+      return;
+    }
+
+    this._noteRoundOutcome(false); // mercy rule: a lost round, not a lost life
+    this._registerTeamCloudCapture(0); // out of lives: the player leaves the ALLIES count
+    this._updateTeamObjectivesUI();
+    this._recordRoundClear(this._getRoundIndex()); // attempt counter of this round
+    this._persistRoundProgress();
+    this._playPlayerDeathBeat();
+    this._scheduleRoundLoss('cloud');
+  }
+
+  _playPlayerDeathBeat({ message = null } = {}) {
+    const sourcePosition = this.cloud?.position ?? null;
+    this.renderer?.startDeathBeat?.(this.player.position, sourcePosition, PLAYER_DEATH_BEAT_SEC);
     this.respawnFlow?.beginDeathBeat?.({
       kind: 'caught',
-      duration: 0.5,
+      duration: PLAYER_DEATH_BEAT_SEC,
       position: this.player.position,
-      sourcePosition: this.cloud.position ?? null,
+      sourcePosition,
+      message,
     });
+  }
+
+  /**
+   * Runs the respawn delay after a lost life on game time: nothing advances while the game
+   * is paused (or in free spectator), so the player never comes back under the menu.
+   */
+  _updateLifeLossRespawn(dt, celebrationActive = false) {
+    const lives = this._lives;
+    if (!lives?.isRespawnPending?.()) return false;
+    if (this._roundResetPending || celebrationActive) {
+      // The round ended meanwhile; the next round start brings the player back.
+      lives.cancelRespawn();
+      return false;
+    }
+    if (this.startFlow?.isGameplayActive?.() !== true || this._freeSpectatorState?.active) return false;
+    if (!lives.update(dt)) return false;
+    this._respawnPlayerAfterLifeLoss();
+    return true;
+  }
+
+  _respawnPlayerAfterLifeLoss() {
+    if (!this.player) return;
+    this.respawnFlow?.reset?.();
+    // Safe spawn away from the cloud, the long spawn shield, level flight, camera fly-in.
+    this._doRespawn(this.player);
   }
 
   _resetCombatLoop(options = {}) {
@@ -3242,6 +4958,16 @@ export class Game {
     this._roundResetPending = false;
     this._pendingResetCallback = null;
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    this._reviveOffer = null;
+    this._doubleRewardOffer = null;
+    this._adBreakToken = null; // a midgame request still open must not start a second reset
+    this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
+    // Every round start and retry: full lives, fresh stats for the loss screen, a new reward.
+    this._getLives().reset();
+    this._meta?.beginRound();
+    this._syncLivesHud();
+    this._getRoundStats().reset();
     this._hideRoundOverlay();
     this.audio?.setMusicState?.('none', { fadeTime: 0.1 });
     this._activeMusicState = 'none';
@@ -3263,6 +4989,8 @@ export class Game {
       this._currentTeamSize = this._getCurrentTeamSize();
       this._persistRoundProgress();
     }
+
+    this._startRoundDifficulty();
 
     if (resetScore) {
       this.scoring?.resetSession?.();
@@ -3304,7 +5032,7 @@ export class Game {
         const _bot = this.bots[_i];
         this._respawnTimers.delete(_bot.id);
         _bot.teamId = this._getBotTeam(_i);
-        _bot.setSpeedMultiplier?.(this._getEffectiveFlightSpeed(this.runtimeTuning?.botFlightSpeed ?? 1));
+        _bot.setSpeedMultiplier?.(this._getBotFlightSpeed());
         const _sp = this.arena?.spawnSystem?.selectSpawn(
           this.allFairies.filter((f) => f !== _bot),
           [],
@@ -3346,23 +5074,32 @@ export class Game {
     this._setPointerUnlockGrace(1800);
   }
 
+  /**
+   * Shows a round overlay and resets the round afterwards: after `delayMs` (wall clock), on a
+   * click / continue key (`requireClickToContinue`), or after `autoContinueSec` of game time
+   * with a click / continue key skipping ahead (the loss screen).
+   */
   _scheduleRoundReset(title, subtitle, delayMs = ROUND_RESET_DELAY_MS, resetOptions = {}, beforeReset = null, options = {}) {
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
     }
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
     if (this._cycleMessageTimer) {
       clearTimeout(this._cycleMessageTimer);
       this._cycleMessageTimer = null;
     }
     this._roundResetPending = true;
 
-    const doReset = () => {
+    const runReset = () => {
       this._roundResetPending = false;
       this._pendingResetCallback = null;
       beforeReset?.();
       this._resetCombatLoop(resetOptions);
     };
+    // The timer, the loss-screen countdown and every click / key skip end up here: between two
+    // rounds a midgame ad may be requested first, the next round then waits for the request.
+    const doReset = () => this._resetAfterAdBreak(runReset);
 
     // Store the reset callback so click-skip can invoke it immediately
     this._pendingResetCallback = doReset;
@@ -3382,6 +5119,20 @@ export class Game {
     }
     else this._hideRoundOverlay();
 
+    const autoContinueSec = Number(options.autoContinueSec);
+    if (Number.isFinite(autoContinueSec) && autoContinueSec > 0) {
+      // Continue keys and clicks work as for click-only overlays; _update counts down.
+      this._roundResetTimer = null;
+      this._roundResetClickOnly = true;
+      this._roundResetAutoContinue = {
+        remainingSec: autoContinueSec,
+        elapsedSec: 0,
+        minShowSec: Math.min(autoContinueSec, LOSS_SCREEN_MIN_SHOW_SEC),
+        label: null,
+      };
+      return;
+    }
+
     if (options.requireClickToContinue === true) {
       this._roundResetTimer = null;
       this._roundResetClickOnly = true;
@@ -3399,9 +5150,44 @@ export class Game {
     this._resetCombatLoop(options);
   }
 
-  _completeRoundResetClickToContinue() {
+  /**
+   * The break between two rounds is over and `runReset` would start the next one (after a win, or
+   * the retry of a lost round). If the ad policy allows, a midgame ad is requested first and the
+   * reset waits until the request settled, shown or not; the game is paused and muted for the ad
+   * by _handleAdState. Without ads (or when no ad is allowed) `runReset` runs at once.
+   * The timer path never stops for a pause, so the wait is held here and nothing else can restart
+   * the round meanwhile (_resetCombatLoop drops the token if something else does).
+   */
+  _resetAfterAdBreak(runReset) {
+    const ads = this._getAdBreaks();
+    if (!ads || this._adBreakToken) {
+      runReset();
+      return;
+    }
+    const token = {};
+    this._adBreakToken = token;
+    const deferred = ads.runMidgameBreak(() => {
+      if (this._adBreakToken !== token) return; // the round was reset some other way meanwhile
+      this._adBreakToken = null;
+      runReset();
+      this._lastTime = performance.now();
+    });
+    if (!deferred || this._adBreakToken !== token) return;
+    // Callers clear the pending state before they call the reset: put it back, the round stays over.
+    this._roundResetPending = true;
+    this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    this._pendingResetCallback = null;
+  }
+
+  /** `auto`: the loss-screen countdown ran out (no minimum display time then). */
+  _completeRoundResetClickToContinue({ auto = false } = {}) {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (this.pauseMenu?.isPaused || this._photoPauseActive) return false;
+    if (this._reviveOffer?.state === 'busy') return false; // no retry while the rewarded ad is being requested
+    // A click or key from the last moment of play must not skip the loss screen unread.
+    const autoContinue = this._roundResetAutoContinue;
+    if (!auto && autoContinue && autoContinue.elapsedSec < autoContinue.minShowSec) return false;
 
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);
@@ -3412,6 +5198,7 @@ export class Game {
     this._pendingResetCallback = null;
     this._roundResetPending = false;
     this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
     this._overlayQueue.length = 0;
     this._hideRoundOverlay();
     callback();
@@ -3423,6 +5210,37 @@ export class Game {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (!this.input?.wasClicked) return false;
     return this._completeRoundResetClickToContinue();
+  }
+
+  /**
+   * Loss-screen countdown, on game time (_update does not run while paused). Refreshes the
+   * "Next try in N" line and retries the round when it runs out. True when it did.
+   */
+  _tickRoundResetAutoContinue(dt) {
+    const state = this._roundResetAutoContinue;
+    if (!state) return false;
+    if (!this._roundResetClickOnly || !this._pendingResetCallback) {
+      this._roundResetAutoContinue = null;
+      return false;
+    }
+    if (this._reviveOffer?.state === 'busy') return false; // the rewarded ad is being requested: the countdown waits
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    state.elapsedSec += step;
+    state.remainingSec = Math.max(0, state.remainingSec - step);
+    if (state.remainingSec > 0) {
+      this._renderLossCountdown(state);
+      return false;
+    }
+    return this._completeRoundResetClickToContinue({ auto: true });
+  }
+
+  _renderLossCountdown(state) {
+    const label = formatLossCountdown(state.remainingSec, { touch: this.input?.isTouchDevice === true });
+    if (label === state.label) return;
+    const el = this._roundOverlay?.querySelector?.(`[data-role="${LOSS_COUNTDOWN_ROLE}"]`);
+    if (!el) return; // overlay still queued: try again next frame
+    el.textContent = label;
+    state.label = label;
   }
 
   // ── Overlay queue helpers ──────────────────────────────────────────────────
@@ -3468,6 +5286,9 @@ export class Game {
       ].join(';');
       document.body.appendChild(overlay);
       this._roundOverlay = overlay;
+      // Rewarded-offer buttons inside the overlay (the overlay itself ignores the pointer).
+      this._boundRoundOverlayClick ??= (e) => this._handleRoundOverlayClick(e);
+      overlay.addEventListener('click', this._boundRoundOverlayClick);
     }
 
     // Remove previous click-skip handler
@@ -3481,7 +5302,8 @@ export class Game {
     this._roundOverlay.style.backdropFilter = 'none';
 
     const isMajorRoundWin = title === 'NO ENEMIES LEFT!' || title === 'ARENA MASTER!' || title === 'All rounds completed!';
-    const titleFontSize = isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56);
+    const titleFontSize = overlayOptions.titleFontSize
+      ?? `${isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56)}px`;
     const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
 
     const scoreCard = stats ? [
@@ -3508,7 +5330,7 @@ export class Game {
 
     const parts = [
       '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
-      `<div style="color:#fff0d1;font-size:${titleFontSize}px;font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
+      `<div style="color:#fff0d1;font-size:${titleFontSize};font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
       masteryBadge,
     ];
 
@@ -3563,6 +5385,7 @@ export class Game {
         }
         this._roundResetPending = false;
         this._roundResetClickOnly = false;
+        this._roundResetAutoContinue = null;
         if (this._pendingResetCallback) {
           const cb = this._pendingResetCallback;
           this._pendingResetCallback = null;
@@ -3631,6 +5454,8 @@ export class Game {
     this._overlayPointerEventsBeforePause = null;
     this._roundOverlay.style.visibility = 'visible';
     this._roundOverlay.style.opacity = '0';
+    // A faded-out offer button would still catch clicks (it takes the pointer on its own).
+    this._setRewardedOfferSlot('');
   }
 
   _setRoundOverlaySuppressedForPause(active = false) {

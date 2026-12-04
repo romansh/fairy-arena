@@ -1,19 +1,33 @@
+import { TitleScreen } from './TitleScreen.js';
+
 export class StartFlowController {
-  constructor() {
+  /**
+   * @param {object} [options]
+   * @param {TitleScreen} [options.titleScreen] the view of the attract state (default: the page's #click-prompt)
+   * @param {() => void} [options.onPlayActivated] PLAY was activated without a pointer (assistive tech, a script)
+   * @param {(id: string) => void} [options.onLookPicked] a look was clicked in the title screen's Fairy Dust strip
+   */
+  constructor({ titleScreen = null, onPlayActivated = null, onLookPicked = null } = {}) {
     this.state = 'attract';
     this._overlaySuppressed = false;
-    this._clickPrompt = document.getElementById('click-prompt');
-    this._titleEl = this._clickPrompt?.querySelector?.('[data-role="title"]') ?? null;
-    this._textEl = this._clickPrompt?.querySelector?.('[data-role="text"]') ?? null;
-    this._subEl = this._clickPrompt?.querySelector?.('[data-role="sub"]') ?? null;
+    this._title = titleScreen ?? new TitleScreen(undefined, { onPlayActivated, onLookPicked });
     this._transitionTimer = 0;
     this._firstShotQueued = false;
-    this._attractCopy = {
-      title: 'Push Enemies Onto The Cloud',
-      text: 'Mouse/touchpad: fly, aim & shoot. Menu: right click / space.',
-      sub: 'Click to shoot. Start the round.',
-    };
     this._applyState();
+  }
+
+  /** Copy of the title screen for the current input mode (see controlCopy.getControlCopy). */
+  setControlCopy(copy) {
+    this._title.setCopy(copy);
+  }
+
+  /** Fairy Dust strip of the title screen (see TitleScreen.setMeta). */
+  setMeta(model) {
+    this._title.setMeta?.(model);
+  }
+
+  flashLook(id, action) {
+    this._title.flashLook?.(id, action);
   }
 
   setOverlaySuppressed(active = false) {
@@ -27,12 +41,8 @@ export class StartFlowController {
     return this.state === 'handoff';
   }
 
-  setRoundIntro(roundNumber = 1) {
-    this._attractCopy.title = 'Push Enemies Onto The Cloud';
-    this._attractCopy.text = 'Mouse/touchpad: fly, aim & shoot. Menu: right click / space.';
-    this._attractCopy.sub = 'Click to shoot. Start the round.';
-    if (this.state === 'attract') this._applyState();
-  }
+  /** Kept for Game's round resets: the title screen no longer shows anything round specific. */
+  setRoundIntro() {}
 
   update(dt, input) {
     if (this.state === 'attract' && input.wasClicked) {
@@ -84,19 +94,6 @@ export class StartFlowController {
   }
 
   _applyState() {
-    const showAttract = this.state === 'attract' && !this._overlaySuppressed;
-    if (this._clickPrompt) {
-      this._clickPrompt.classList.toggle('visible', showAttract);
-      this._clickPrompt.classList.toggle('attract', showAttract);
-    }
-    if (this._titleEl) {
-      this._titleEl.textContent = showAttract ? this._attractCopy.title : '';
-    }
-    if (this._textEl) {
-      this._textEl.textContent = showAttract ? this._attractCopy.text : '';
-    }
-    if (this._subEl) {
-      this._subEl.textContent = showAttract ? this._attractCopy.sub : '';
-    }
+    this._title.setVisible(this.state === 'attract' && !this._overlaySuppressed);
   }
 }

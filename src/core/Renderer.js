@@ -7,6 +7,8 @@ import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
+import { buildKeepOutCapsules, isInsideCapsule, pushOutOfCapsule, resolveSpectatorClearance } from './spectatorCamera.js';
+import { installBloomPrefilter } from './bloomPrefilter.js';
 
 export function getArenaCenterPoint(arenaConfig = DEFAULT_ARENA_CONFIG, target = new THREE.Vector3()) {
   const normalized = normalizeArenaConfig(arenaConfig);
@@ -38,6 +40,16 @@ export function getSpectatorFocusPoint(allEntities = [], arenaConfig = DEFAULT_A
   target.y = Math.max(target.y, minY);
   return target;
 }
+
+// Spectator camera: radians per second of the slow orbit around the fairies, and how often
+// (seconds) the keep-out capsules around the arena's trees are rebuilt.
+const SPECTATOR_ORBIT_SPEED = 0.18;
+const SPECTATOR_KEEPOUT_REFRESH_SEC = 0.5;
+
+// Over-the-shoulder follow camera offset: x = sideways, y = up, z = behind the fairy.
+// Pulled back and up by about 18% from the original (0.88, 1.88, 3.2) so the player's own
+// fairy covers clearly less of the screen centre.
+export const FOLLOW_CAMERA_OFFSET = Object.freeze({ x: 1.04, y: 2.22, z: 3.78 });
 
 export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   const forward = reusable.forward ?? new THREE.Vector3();
@@ -77,9 +89,141 @@ export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   return { desiredPos, lookAt };
 }
 
+/**
+ * Thrown when the browser cannot create the WebGL 2 context the game needs
+ * (no GPU access, hardware acceleration off, blocklisted driver, old browser).
+ */
+export class WebGLUnavailableError extends Error {
+  constructor(cause) {
+    super('WebGL 2 is not available');
+    this.name = 'WebGLUnavailableError';
+    this.cause = cause;
+  }
+}
+
+export function isWebGLUnavailableError(error) {
+  return error?.name === 'WebGLUnavailableError';
+}
+
+// The attributes THREE.WebGLRenderer requests for the options used below.
+const WEBGL_CONTEXT_ATTRIBUTES = Object.freeze({
+  alpha: true,
+  depth: true,
+  stencil: false,
+  antialias: true,
+  premultipliedAlpha: true,
+  preserveDrawingBuffer: false,
+  powerPreference: 'high-performance',
+  failIfMajorPerformanceCaveat: false,
+});
+
+/**
+ * Asks the browser for the game's WebGL 2 context ahead of the renderer.
+ * getContext() returns quickly while the GPU process finishes creating the
+ * context in the background; requesting it early lets that overlap with
+ * model loading instead of blocking the first GL call for ~200 ms.
+ * @throws {WebGLUnavailableError} when WebGL 2 cannot be created
+ */
+export function requestWebGLContext(canvas) {
+  let context = null;
+  try {
+    context = canvas?.getContext?.('webgl2', WEBGL_CONTEXT_ATTRIBUTES) ?? null;
+  } catch (error) {
+    throw new WebGLUnavailableError(error);
+  }
+  if (!context) throw new WebGLUnavailableError(new Error('Error creating WebGL context.'));
+  return context;
+}
+
+const SHADER_WARMUP_POLL_MS = 32;
+const SHADER_TOUCH_SLICE_MS = 24;
+// Background compiles (a quality switch while the game runs) touch programs in short slices.
+const BACKGROUND_TOUCH_SLICE_MS = 6;
+const BACKGROUND_POLL_MS = 16;
+
+const BLOOM_BASE_STRENGTH = 0.46;
+const CHROMATIC_BASE_AMOUNT = 0.00022;
+// LOW drops the warm rim light and the pink halo at the cloud; a little more ambient light
+// keeps the overall brightness of the scene where it was.
+const REDUCED_LIGHT_AMBIENT_BOOST = 0.07;
+
+/**
+ * Rendering setup of the default (HIGH) tier; see QUALITY_TIERS in QualityManager.js.
+ * Only the fields used by the renderer matter here.
+ */
+const DEFAULT_RENDER_QUALITY = Object.freeze({
+  id: 'high',
+  postProcessing: true,
+  bloomResolutionScale: 1,
+  glassTransmission: true,
+  lightSet: 'full',
+  pixelRatioCap: null,
+  pixelBudget: null,
+});
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeRenderQuality(settings = {}) {
+  const source = settings ?? {};
+  const scale = Number(source.bloomResolutionScale);
+  const cap = Number(source.pixelRatioCap);
+  const budget = Number(source.pixelBudget);
+  return {
+    id: typeof source.id === 'string' ? source.id : DEFAULT_RENDER_QUALITY.id,
+    postProcessing: source.postProcessing !== false,
+    bloomResolutionScale: Number.isFinite(scale) && scale > 0 ? Math.min(1, scale) : 1,
+    glassTransmission: source.glassTransmission !== false,
+    lightSet: source.lightSet === 'reduced' ? 'reduced' : 'full',
+    pixelRatioCap: source.pixelRatioCap != null && Number.isFinite(cap) && cap > 0 ? cap : null,
+    pixelBudget: source.pixelBudget != null && Number.isFinite(budget) && budget > 0 ? budget : null,
+  };
+}
+
+/**
+ * Settings that change shader programs. Switching any of them makes three.js build new
+ * programs, so the renderer compiles them in the background before switching.
+ * - postProcessing: scene into the composer's buffer vs straight into the canvas (other
+ *   output colour space / tone mapping in every program key)
+ * - lightSet: number of lights is compiled into every lit program
+ * - glassTransmission: trunk material (transmission vs look-alike)
+ */
+function getRenderPipeline(quality) {
+  return {
+    postProcessing: quality.postProcessing,
+    lightSet: quality.lightSet,
+    glassTransmission: quality.glassTransmission,
+  };
+}
+
+function getRenderPipelineKey(pipeline) {
+  return `${pipeline.postProcessing ? 'post' : 'direct'}|${pipeline.lightSet}|${pipeline.glassTransmission ? 'transmission' : 'lookalike'}`;
+}
+
+/**
+ * Drawing-buffer pixel ratio: the device pixel ratio, capped by the viewport class and the
+ * quality tier, and lowered further when the tier has a pixel budget.
+ */
+export function computeRenderPixelRatio({ devicePixelRatio = 1, viewportCap = 1.25, width = 1, height = 1, quality = DEFAULT_RENDER_QUALITY } = {}) {
+  let ratio = Math.min(devicePixelRatio || 1, viewportCap);
+  if (quality?.pixelRatioCap != null) ratio = Math.min(ratio, quality.pixelRatioCap);
+  if (quality?.pixelBudget != null) {
+    const cssPixels = Math.max(1, width) * Math.max(1, height);
+    ratio = Math.min(ratio, Math.max(0.5, Math.sqrt(quality.pixelBudget / cssPixels)));
+  }
+  return ratio;
+}
+
 export class Renderer {
-  constructor(canvas) {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   * @param {{ context?: WebGL2RenderingContext|null }} [options] a context from requestWebGLContext(canvas)
+   */
+  constructor(canvas, { context = null } = {}) {
     this.canvas = canvas;
+    this._contextLostListeners = new Set();
+    this._contextRestoredListeners = new Set();
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xf6eaff, 0.0074);
     this.scene.background = new THREE.Color(0xf6eaff);
@@ -90,15 +234,24 @@ export class Renderer {
     this._aimCamera = new THREE.PerspectiveCamera(75, canvas.clientWidth / canvas.clientHeight, 0.08, 200);
     this._initialCameraPositioned = false;
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
-      stencil: false,
-      depth: true,
-      preserveDrawingBuffer: false,
-      logarithmicDepthBuffer: false,
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas,
+        context,
+        antialias: true,
+        powerPreference: 'high-performance',
+        stencil: false,
+        depth: true,
+        preserveDrawingBuffer: false,
+        logarithmicDepthBuffer: false,
+      });
+    } catch (error) {
+      throw new WebGLUnavailableError(error);
+    }
+    // With a supplied context three.js derives its default clear alpha from the
+    // context (alpha: true -> 0); restore the value it uses when it creates the
+    // context itself, so rendering stays identical.
+    if (context) this.renderer.setClearAlpha(1);
     this.renderer.setSize(canvas.clientWidth, canvas.clientHeight);
     this._isMobileUserAgent = /Mobi|Android/i.test(globalThis.navigator?.userAgent ?? '');
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this._isMobileUserAgent ? 1.0 : 1.25));
@@ -116,25 +269,44 @@ export class Renderer {
     }
 
     this._composer = new EffectComposer(this.renderer);
+    // The composer keeps the pixel ratio the renderer had when it was created; the HIGH tier
+    // keeps it that way (its look is the reference), lower tiers cap it.
+    this._composerBasePixelRatio = this._composer._pixelRatio ?? this.renderer.getPixelRatio();
     this._composer.setSize(canvas.clientWidth, canvas.clientHeight);
     this._renderPass = new RenderPass(this.scene, this.camera);
     this._bloomPass = new UnrealBloomPass(
       new THREE.Vector2(canvas.clientWidth, canvas.clientHeight),
-      0.46,
+      BLOOM_BASE_STRENGTH,
       0.4,
       0.9,
     );
+    // Reads every scene pixel into the bloom also when the bloom runs coarser than half size
+    // (MEDIUM, high-DPI HIGH); see bloomPrefilter.js. Sized in _syncComposerSize().
+    this._bloomPrefilter = installBloomPrefilter(this._bloomPass);
     this._chromaticPass = new ShaderPass(RGBShiftShader);
-    this._chromaticPass.uniforms.amount.value = 0.00022;
+    this._chromaticPass.uniforms.amount.value = CHROMATIC_BASE_AMOUNT;
     this._chromaticPulse = 0;
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
     this._composer.addPass(this._chromaticPass);
 
-    this._bloomBaseStrength = 0.46;
-    this._fxBudgetScale = 1;
+    this._bloomBaseStrength = BLOOM_BASE_STRENGTH;
+
+    // Quality tier (see QualityManager.js). _quality holds the settings applied right away
+    // (pixel ratio, bloom resolution); _pipeline the program-changing part currently in use.
+    this._quality = normalizeRenderQuality(DEFAULT_RENDER_QUALITY);
+    this._pipeline = getRenderPipeline(this._quality);
+    this._pendingPipeline = null;
+    this._qualityToken = 0;
+    this._compiledPipelineKeys = new Set();
+    this._pipelineCompiles = new Map();
+    this._sceneQualityListeners = new Set();
+    this._ambientBoost = 0;
 
     // lights
+    // (Three more point lights - a top glow and two weak accents - used to sit here. With the
+    // physically based falloff their light hardly reached a surface: removing them changes no
+    // pixel by more than 2/255, and each one cost a lighting loop iteration per fragment.)
     this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
     this.scene.add(this.ambientLight);
 
@@ -160,30 +332,17 @@ export class Renderer {
     this.scene.add(rimLight);
     this.rimLight = rimLight;
 
+    // Dropped on the LOW tier (lightSet 'reduced').
     const warmRim = new THREE.DirectionalLight(0xffb1d7, 0.24);
     warmRim.position.set(9, 12, -2);
     this.scene.add(warmRim);
     this.warmRim = warmRim;
 
-    const topGlow = new THREE.PointLight(0xffc7f6, 0.24, 78, 2.2);
-    topGlow.position.set(0, 16, 0);
-    this.scene.add(topGlow);
-    this.topGlow = topGlow;
-
-    const sideAccent = new THREE.PointLight(0x78dcff, 0.2, 38, 1.9);
-    sideAccent.position.set(-12, 8, 10);
-    this.scene.add(sideAccent);
-    this.sideAccent = sideAccent;
-
-    const magentaAccent = new THREE.PointLight(0xff89c8, 0.12, 30, 2.0);
-    magentaAccent.position.set(9, 6, -8);
-    this.scene.add(magentaAccent);
-    this.magentaAccent = magentaAccent;
-
     this.threatLight = new THREE.PointLight(0xc8f3ff, 0.24, 50, 1.55);
     this.threatLight.position.set(0, 10, 0);
     this.scene.add(this.threatLight);
 
+    // Dropped on the LOW tier (lightSet 'reduced').
     this.threatHalo = new THREE.PointLight(0xffb0eb, 0.15, 28, 1.85);
     this.threatHalo.position.set(0, 5.5, 0);
     this.scene.add(this.threatHalo);
@@ -191,8 +350,8 @@ export class Renderer {
     // camera state
     this._cameraMode = 'spectator';
     this._cameraTarget = new THREE.Vector3(0, 5, 0);
-    this._cameraOffset = new THREE.Vector3(0.88, 1.88, 3.2);
-    this._baseFollowOffset = new THREE.Vector3(0.88, 1.88, 3.2);
+    this._cameraOffset = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
+    this._baseFollowOffset = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
     this._baseCameraFov = 75;
 
     // reusable vectors to avoid per-frame allocations
@@ -206,6 +365,11 @@ export class Renderer {
     this._tmpCloudToCamera = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
+    // Spectator camera keep-outs (see spectatorCamera.js): tree-like obstacles, refreshed from
+    // the source Game hands over (setSpectatorObstacleSource) at most every SPECTATOR_KEEPOUT_REFRESH_SEC.
+    this._spectatorObstacleSource = null;
+    this._spectatorCapsules = [];
+    this._spectatorCapsuleAge = Infinity;
     this._freeSpectator = {
       position: new THREE.Vector3(0, 12, 20),
       yaw: Math.PI,
@@ -265,8 +429,22 @@ export class Renderer {
     this._lastViewportHeight = h;
     this._applyViewportTuning(w, h);
     this.renderer.setSize(w, h, false);
-    this._composer?.setSize(w, h);
-    this._bloomPass?.setSize(w, h);
+    this._syncComposerSize(w, h);
+  }
+
+  _syncComposerSize(w, h) {
+    const composer = this._composer;
+    if (!composer) return;
+    const quality = this._quality;
+    const ratio = quality.pixelRatioCap == null && quality.pixelBudget == null
+      ? this._composerBasePixelRatio
+      : Math.min(this._composerBasePixelRatio, this.renderer.getPixelRatio());
+    if (composer._pixelRatio !== ratio) composer.setPixelRatio(ratio);
+    composer.setSize(w, h);
+    const scale = quality.bloomResolutionScale;
+    this._bloomPass?.setSize(scale === 1 ? w : Math.max(1, Math.round(w * scale)), scale === 1 ? h : Math.max(1, Math.round(h * scale)));
+    const sceneTarget = composer.renderTarget1;
+    if (sceneTarget) this._bloomPrefilter?.update(sceneTarget.width, sceneTarget.height);
   }
 
   _ensureViewportSync() {
@@ -322,13 +500,463 @@ export class Renderer {
   }
 
   _onContextLost(event) {
+    // preventDefault tells the browser we want the context back (webglcontextrestored).
     event.preventDefault();
     this._contextLost = true;
+    this._notifyContextListeners(this._contextLostListeners, event);
   }
 
-  _onContextRestored() {
+  _onContextRestored(event) {
     this._contextLost = false;
     this._scheduleResizeSync(2);
+    this._notifyContextListeners(this._contextRestoredListeners, event);
+  }
+
+  _notifyContextListeners(listeners, event) {
+    for (const listener of [...listeners]) {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+
+  /** Calls listener when the WebGL context is lost. Returns an unsubscribe function. */
+  onContextLost(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._contextLostListeners.add(listener);
+    return () => this._contextLostListeners.delete(listener);
+  }
+
+  /** Calls listener when a lost WebGL context comes back. Returns an unsubscribe function. */
+  onContextRestored(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._contextRestoredListeners.add(listener);
+    return () => this._contextRestoredListeners.delete(listener);
+  }
+
+  isContextLost() {
+    return this._contextLost || this.renderer?.getContext?.()?.isContextLost?.() === true;
+  }
+
+  /**
+   * Compiles every shader the current scene and the post-processing chain need
+   * before the first frame, without blocking the main thread.
+   *
+   * renderer.compile() issues all compiles at once; with KHR_parallel_shader_compile
+   * the driver compiles in the background while the page stays responsive and
+   * the readiness of every program is polled. Scene materials are compiled for
+   * the render target the active quality tier draws into (the composer's buffer,
+   * or the canvas when post-processing is off), the post-processing passes for
+   * their targets - the same variants the first frame asks for. Afterwards each
+   * program is touched once, a few per task, so its first use does not stall the
+   * first frame either (this is also what spreads the work when the extension is
+   * missing).
+   *
+   * `extraQualities`: further tier settings whose programs are compiled as well,
+   * so a later switch to them costs no compile (e.g. MEDIUM's trunk look-alike).
+   *
+   * @param {{ onProgress?: (fraction: number) => void, yieldToBrowser?: () => Promise<void>, extraQualities?: object[] }} [options]
+   * @returns {Promise<boolean>} false when the context was lost meanwhile
+   */
+  async warmUpShaders({ onProgress = null, yieldToBrowser = () => waitMs(0), extraQualities = [] } = {}) {
+    const renderer = this.renderer;
+    if (typeof renderer?.compile !== 'function' || this.isContextLost()) return !this.isContextLost();
+
+    const pipelines = [this._pipeline, ...extraQualities.map((quality) => getRenderPipeline(normalizeRenderQuality(quality)))];
+    const compiledKeys = [];
+    for (const pipeline of pipelines) {
+      const key = getRenderPipelineKey(pipeline);
+      if (compiledKeys.includes(key)) continue;
+      compiledKeys.push(key);
+      this._compilePipelinePrograms(pipeline);
+    }
+
+    while (this._getProgramReadiness() < 1) {
+      if (this.isContextLost()) return false;
+      onProgress?.(this._getProgramReadiness() * 0.9);
+      await waitMs(SHADER_WARMUP_POLL_MS);
+    }
+
+    const programs = [...(renderer.info?.programs ?? [])];
+    let sliceStart = performance.now();
+    for (let i = 0; i < programs.length; i++) {
+      if (this.isContextLost()) return false;
+      programs[i].getUniforms?.();
+      if (performance.now() - sliceStart > SHADER_TOUCH_SLICE_MS) {
+        onProgress?.(0.9 + 0.1 * ((i + 1) / programs.length));
+        await yieldToBrowser();
+        sliceStart = performance.now();
+      }
+    }
+    for (const key of compiledKeys) this._compiledPipelineKeys.add(key);
+    onProgress?.(1);
+    return !this.isContextLost();
+  }
+
+  // Scene materials render into the composer's buffer, or into the canvas without post-processing.
+  _getSceneRenderTarget(pipeline = this._pipeline) {
+    return pipeline.postProcessing && this._composer ? this._composer.readBuffer : null;
+  }
+
+  /**
+   * Compiles (without waiting) the programs `pipeline` needs: switches the scene to it for the
+   * duration of renderer.compile() and back, nothing is drawn. Returns the programs it created.
+   */
+  _compilePipelinePrograms(pipeline) {
+    const renderer = this.renderer;
+    if (pipeline.lightSet !== this._pipeline.lightSet) {
+      return this._compileUnits(pipeline, this._collectCompileUnits(pipeline), 0).programs;
+    }
+    const before = new Set(renderer.info?.programs ?? []);
+    const current = this._pipeline;
+    const switching = getRenderPipelineKey(pipeline) !== getRenderPipelineKey(current);
+    const previousTarget = renderer.getRenderTarget();
+    try {
+      if (switching) this._setPipelineState(pipeline, { lights: false });
+      renderer.setRenderTarget(this._getSceneRenderTarget(pipeline));
+      renderer.compile(this.scene, this.camera);
+      if (pipeline.postProcessing) {
+        for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
+          renderer.setRenderTarget(toScreen ? null : this._composer.writeBuffer);
+          renderer.compile(new THREE.Mesh(geometry, material), this._getWarmUpQuadCamera());
+        }
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      if (switching) this._setPipelineState(current, { lights: false });
+    }
+    return (renderer.info?.programs ?? []).filter((program) => !before.has(program));
+  }
+
+  /**
+   * Stand-in scene to compile `pipeline`'s programs against: copies of the scene's lights in the
+   * tier's light set (three.js keys lit programs by the number of lights of each kind) and the
+   * scene's fog and environment. The scene's own lights - and the light state its frames are
+   * drawn with - stay untouched, so frames between compile slices do not re-check every lit
+   * material.
+   */
+  _getCompileScene(pipeline) {
+    const scene = (this._compileScene ??= new THREE.Scene());
+    const copies = (this._compileLightCopies ??= new Map());
+    const dropped = [this.warmRim, this.threatHalo];
+    const reduced = pipeline.lightSet === 'reduced';
+    scene.fog = this.scene.fog;
+    scene.environment = this.scene.environment;
+    scene.clear();
+    this.scene.traverse((object) => {
+      if (!object.isLight) return;
+      if (dropped.includes(object) ? reduced : !object.visible) return;
+      let copy = copies.get(object);
+      if (!copy) {
+        copy = object.clone(false);
+        copies.set(object, copy);
+      }
+      copy.visible = true;
+      scene.add(copy);
+    });
+    return scene;
+  }
+
+  // Everything renderer.compile() is called for when compiling a pipeline: each drawable object
+  // of the scene and, with post-processing, the passes' full-screen materials.
+  _collectCompileUnits(pipeline) {
+    const units = [];
+    const sceneTarget = () => this._getSceneRenderTarget(pipeline);
+    this.scene.traverse((object) => {
+      if (object.isMesh || object.isPoints || object.isLine || object.isSprite) {
+        units.push({ object, camera: this.camera, scene: null, target: sceneTarget });
+      }
+    });
+    if (pipeline.postProcessing) {
+      for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
+        const quad = new THREE.Mesh(geometry, material);
+        units.push({ object: quad, camera: this._getWarmUpQuadCamera(), scene: quad, target: () => (toScreen ? null : this._composer.writeBuffer) });
+      }
+    }
+    return units;
+  }
+
+  /**
+   * Compiles units from `start` on in `pipeline`'s state, nothing is drawn. Stops after
+   * `sliceMs` or, with `oneProgram`, right after a unit created a new program.
+   * @returns {{ next: number, programs: object[] }} the next unit and the programs created
+   */
+  _compileUnits(pipeline, units, start, { sliceMs = Infinity, oneProgram = false } = {}) {
+    const renderer = this.renderer;
+    const programs = renderer.info?.programs ?? [];
+    const before = new Set(programs);
+    const sliceStart = performance.now();
+    const current = this._pipeline;
+    const switching = getRenderPipelineKey(pipeline) !== getRenderPipelineKey(current);
+    const previousTarget = renderer.getRenderTarget();
+    const compileScene = this._getCompileScene(pipeline);
+    let index = start;
+    try {
+      if (switching) this._setPipelineState(pipeline, { lights: false });
+      while (index < units.length) {
+        const unit = units[index++];
+        // left the scene since the units were collected (e.g. a finished effect): skip
+        if (unit.scene === null && !unit.object.parent) continue;
+        const countBefore = programs.length;
+        renderer.setRenderTarget(unit.target());
+        renderer.compile(unit.object, unit.camera, unit.scene ?? compileScene);
+        if (oneProgram && programs.length > countBefore) break;
+        if (performance.now() - sliceStart >= sliceMs) break;
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      if (switching) this._setPipelineState(current, { lights: false });
+    }
+    return { next: index, programs: programs.filter((program) => !before.has(program)) };
+  }
+
+  // Waits until the given programs are compiled (polling KHR_parallel_shader_compile), then
+  // touches them in short slices so their first draw does not block on link / uniform lookup.
+  async _waitForPrograms(programs, sliceMs = BACKGROUND_TOUCH_SLICE_MS, pollMs = SHADER_WARMUP_POLL_MS) {
+    const alive = (program) => program && program.program !== undefined && program.usedTimes !== 0;
+    const isReady = (program) => {
+      try {
+        return !alive(program) || program.isReady?.() !== false;
+      } catch {
+        return true;
+      }
+    };
+    while (!programs.every(isReady)) {
+      if (this.isContextLost()) return false;
+      await waitMs(pollMs);
+    }
+    let sliceStart = performance.now();
+    for (const program of programs) {
+      if (this.isContextLost()) return false;
+      if (!alive(program)) continue;
+      try {
+        program.getUniforms?.();
+        program.getAttributes?.();
+      } catch (error) {
+        console.error(error);
+      }
+      if (performance.now() - sliceStart > sliceMs) {
+        await waitMs(0);
+        sliceStart = performance.now();
+      }
+    }
+    return !this.isContextLost();
+  }
+
+  /**
+   * Background version of _compilePipelinePrograms() for a running game: compiles the scene
+   * object by object in slices of at most `sliceMs`, yielding to the browser in between, and
+   * keeps one new program in flight at a time - the next compile starts once the driver
+   * finished the previous one and it was touched. A program the game itself needs meanwhile
+   * (a new effect) therefore never queues behind a batch of ~25 compiles. Frames rendered in
+   * between still use the current tier.
+   * @returns {Promise<object[]|null>} the programs it created, null when the context was lost
+   */
+  async _compilePipelineProgramsInSlices(pipeline, sliceMs = BACKGROUND_TOUCH_SLICE_MS) {
+    const units = this._collectCompileUnits(pipeline);
+    const created = [];
+    let index = 0;
+    while (index < units.length) {
+      if (this.isContextLost()) return null;
+      const { next, programs } = this._compileUnits(pipeline, units, index, { sliceMs, oneProgram: true });
+      index = next;
+      if (programs.length > 0) {
+        created.push(...programs);
+        if (!(await this._waitForPrograms(programs, sliceMs, BACKGROUND_POLL_MS))) return null;
+      } else if (index < units.length) {
+        await waitMs(0);
+      }
+    }
+    return created;
+  }
+
+  _preparePipeline(pipeline) {
+    const key = getRenderPipelineKey(pipeline);
+    if (this._compiledPipelineKeys.has(key)) return Promise.resolve(true);
+    const inFlight = this._pipelineCompiles.get(key);
+    if (inFlight) return inFlight;
+    const promise = this._compilePipelineProgramsInSlices(pipeline)
+      .then((programs) => programs !== null && !this.isContextLost())
+      .catch((error) => {
+        console.error(error);
+        return false;
+      })
+      .then((ok) => {
+        this._pipelineCompiles.delete(key);
+        if (ok) this._compiledPipelineKeys.add(key);
+        return ok;
+      });
+    this._pipelineCompiles.set(key, promise);
+    return promise;
+  }
+
+  // Puts output settings, scene materials (via listeners) and, with `lights`, the light set into
+  // `pipeline`'s state. Compiles leave the scene's lights alone (see _getCompileScene()).
+  _setPipelineState(pipeline, { lights = true } = {}) {
+    if (lights) {
+      const fullLights = pipeline.lightSet !== 'reduced';
+      if (this.warmRim) this.warmRim.visible = fullLights;
+      if (this.threatHalo) this.threatHalo.visible = fullLights;
+    }
+    // Without post-processing the scene is drawn straight into the canvas. The composer chain
+    // writes linear values to the screen (its last pass neither tone maps nor encodes), so the
+    // direct path does the same to keep every colour where it was.
+    const toneMapping = pipeline.postProcessing ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    const colorSpace = pipeline.postProcessing ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+    if (this.renderer.toneMapping !== toneMapping) this.renderer.toneMapping = toneMapping;
+    if (this.renderer.outputColorSpace !== colorSpace) {
+      // The public setter also re-assigns gl.drawingBufferColorSpace, which is 'srgb' for both
+      // values; the private field avoids touching the context during temporary switches.
+      if ('_outputColorSpace' in this.renderer) this.renderer._outputColorSpace = colorSpace;
+      else this.renderer.outputColorSpace = colorSpace;
+    }
+    this._notifySceneQuality({ glassTransmission: pipeline.glassTransmission });
+  }
+
+  _applyPipeline(pipeline) {
+    this._setPipelineState(pipeline);
+    this._pipeline = pipeline;
+    this._ambientBoost = pipeline.lightSet === 'reduced' ? REDUCED_LIGHT_AMBIENT_BOOST : 0;
+    this._compiledPipelineKeys.add(getRenderPipelineKey(pipeline));
+    if (!pipeline.postProcessing) this._releasePostProcessingTargets();
+  }
+
+  // Frees the GPU memory of the composer and bloom buffers while post-processing is off
+  // (three.js allocates them again on their next use).
+  _releasePostProcessingTargets() {
+    const targets = [
+      this._composer?.renderTarget1,
+      this._composer?.renderTarget2,
+      this._bloomPass?.renderTargetBright,
+      ...(this._bloomPass?.renderTargetsHorizontal ?? []),
+      ...(this._bloomPass?.renderTargetsVertical ?? []),
+    ];
+    for (const target of targets) target?.dispose?.();
+  }
+
+  _notifySceneQuality(state) {
+    for (const listener of [...this._sceneQualityListeners]) {
+      try {
+        listener(state);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+
+  /**
+   * listener({ glassTransmission }) applies scene-side quality settings (materials owned by
+   * other modules). It is also called for a moment while programs of another tier compile.
+   * Returns an unsubscribe function.
+   */
+  onSceneQualityChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._sceneQualityListeners.add(listener);
+    return () => this._sceneQualityListeners.delete(listener);
+  }
+
+  /** Re-sends the current scene-side settings (after the objects they apply to were built). */
+  syncSceneQuality() {
+    this._notifySceneQuality({ glassTransmission: this._pipeline.glassTransmission });
+  }
+
+  /**
+   * Applies a quality tier (see QUALITY_TIERS in QualityManager.js). Pixel ratio and bloom
+   * resolution change at once. Settings that change shader programs (post-processing on/off,
+   * light set, trunk material) switch only after their programs were compiled in the
+   * background, unless they were compiled before or `deferPrograms` is false (start-up, before
+   * the shader warm-up).
+   * @returns {Promise<boolean>} true once the tier is fully in effect, false when superseded
+   *   by a later call or when the context was lost
+   */
+  setQuality(settings, { deferPrograms = true } = {}) {
+    this._quality = normalizeRenderQuality(settings);
+    const token = ++this._qualityToken;
+    if (this._lastViewportWidth > 0) this._syncViewportFromCanvas();
+    else this._applyViewportTuning(this.canvas?.clientWidth || window.innerWidth, this.canvas?.clientHeight || window.innerHeight);
+
+    const pipeline = getRenderPipeline(this._quality);
+    const key = getRenderPipelineKey(pipeline);
+    if (key === getRenderPipelineKey(this._pipeline)) {
+      this._pendingPipeline = null;
+      return Promise.resolve(true);
+    }
+    if (!deferPrograms || this._compiledPipelineKeys.has(key) || this.isContextLost()) {
+      this._pendingPipeline = null;
+      this._applyPipeline(pipeline);
+      return Promise.resolve(!this.isContextLost());
+    }
+    this._pendingPipeline = pipeline;
+    return this._preparePipeline(pipeline).then((ok) => {
+      if (token !== this._qualityToken) return false;
+      this._pendingPipeline = null;
+      if (!ok || this.isContextLost()) return false;
+      this._applyPipeline(pipeline);
+      return true;
+    });
+  }
+
+  /** Compiles the programs of a tier in the background without switching to it. */
+  prepareQuality(settings) {
+    if (this.isContextLost()) return Promise.resolve(false);
+    return this._preparePipeline(getRenderPipeline(normalizeRenderQuality(settings)));
+  }
+
+  /** True while a tier switch waits for its programs or programs compile in the background. */
+  isQualityTransitionPending() {
+    return this._pendingPipeline !== null || this._pipelineCompiles.size > 0;
+  }
+
+  /** The tier settings last passed to setQuality() (pipeline part possibly still pending). */
+  getQuality() {
+    return { ...this._quality };
+  }
+
+  isPostProcessingEnabled() {
+    return this._pipeline.postProcessing === true;
+  }
+
+  _getProgramReadiness() {
+    const programs = this.renderer.info?.programs ?? [];
+    if (programs.length === 0) return 1;
+    let ready = 0;
+    for (const program of programs) {
+      if (program.isReady?.() !== false) ready++;
+    }
+    return ready / programs.length;
+  }
+
+  _getWarmUpQuadCamera() {
+    this._warmUpQuadCamera ??= new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    return this._warmUpQuadCamera;
+  }
+
+  // Full-screen materials of the post-processing passes, with the quad geometry
+  // they are drawn with and whether they draw to the screen.
+  _collectPostProcessingMaterials() {
+    const composer = this._composer;
+    if (!composer?.passes) return [];
+    const entries = [];
+    composer.passes.forEach((pass, index) => {
+      if (!pass?.enabled || pass === this._renderPass) return;
+      const toScreen = composer.renderToScreen === true && composer.isLastEnabledPass?.(index) === true;
+      const fsQuad = pass._fsQuad ?? pass.fsQuad;
+      this._warmUpQuadGeometry ??= new THREE.PlaneGeometry(2, 2);
+      const geometry = fsQuad?._mesh?.geometry ?? this._warmUpQuadGeometry;
+      const offscreen = [
+        pass.materialHighPassFilter,
+        ...(Array.isArray(pass.separableBlurMaterials) ? pass.separableBlurMaterials : []),
+        pass.compositeMaterial,
+        pass.blendMaterial,
+      ];
+      for (const material of offscreen) {
+        if (material?.isMaterial) entries.push({ material, geometry, toScreen: false });
+      }
+      if (pass.material?.isMaterial) entries.push({ material: pass.material, geometry, toScreen });
+    });
+    return entries;
   }
 
   refreshAfterVisibilityReturn() {
@@ -342,7 +970,13 @@ export class Renderer {
     const mobile = w <= 760 || h <= 520 || this._isMobileUserAgent;
 
     const pixelRatioCap = mobile ? 1.0 : compact ? 1.15 : 1.25;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+    this.renderer.setPixelRatio(computeRenderPixelRatio({
+      devicePixelRatio: window.devicePixelRatio || 1,
+      viewportCap: pixelRatioCap,
+      width: w,
+      height: h,
+      quality: this._quality,
+    }));
 
     const fov = mobile ? 84 : compact ? 80 : this._baseCameraFov;
     this.camera.fov = fov;
@@ -383,7 +1017,6 @@ export class Renderer {
     this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.position.set(offsetX + halfDepth * 0.28, offsetY + this._arenaConfig.height + 14, offsetZ + halfWidth * 0.22);
     getArenaCenterPoint(this._arenaConfig, this._cameraTarget);
-    this.topGlow.position.set(offsetX, offsetY + this._arenaConfig.height - 2, offsetZ);
 
     if (!this._initialCameraPositioned) {
       this._initialCameraPositioned = true;
@@ -489,31 +1122,10 @@ export class Renderer {
     this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
   }
 
-  /**
-   * Called from Game._updateRuntimePerformanceBudget to throttle GPU-heavy effects
-   * when frame-time EMA indicates the device is under load (e.g. screen recording).
-   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic.
-   */
-  setFxBudgetScale(scale) {
-    this._fxBudgetScale = THREE.MathUtils.clamp(scale, 0.35, 1);
-    if (!this._bloomPass) return;
-    // Bloom: full strength at scale 1, 55 % at scale 0.35
-    this._bloomPass.strength = this._bloomBaseStrength * THREE.MathUtils.lerp(0.55, 1.0, (this._fxBudgetScale - 0.35) / 0.65);
-    // Chromatic aberration: disable below 0.72 to save the extra shader pass overhead
-    if (this._chromaticPass?.uniforms?.amount) {
-      const chromaticBase = 0.00022;
-      this._chromaticPass.uniforms.amount.value = this._fxBudgetScale >= 0.72
-        ? chromaticBase + this._chromaticPulse * 0.0018
-        : 0;
-    }
-  }
-
   _updateChromaticPulse(dt) {
     this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
     if (!this._chromaticPass?.uniforms?.amount) return;
-    // Skip when the budget scale has disabled chromatic aberration
-    if ((this._fxBudgetScale ?? 1) < 0.72) return;
-    this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
+    this._chromaticPass.uniforms.amount.value = CHROMATIC_BASE_AMOUNT + this._chromaticPulse * 0.0018;
   }
 
   updateThreatLighting(dt, cloud) {
@@ -526,10 +1138,11 @@ export class Renderer {
     this.threatHalo.position.lerp(this._tmpThreatHaloPos, dt * 3.1);
     this.threatLight.intensity += ((0.92 * targetIntensity) - this.threatLight.intensity) * dt * 2.6;
     this.threatHalo.intensity += ((0.44 * targetIntensity) - this.threatHalo.intensity) * dt * 2.8;
-    this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06) - this.ambientLight.intensity) * dt * 1.4;
+    this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06 + this._ambientBoost) - this.ambientLight.intensity) * dt * 1.4;
     this.fillLight.intensity += ((0.28 - targetIntensity * 0.04) - this.fillLight.intensity) * dt * 1.5;
-    this.sideAccent.intensity += ((0.14 - targetIntensity * 0.03) - this.sideAccent.intensity) * dt * 1.6;
-    this.magentaAccent.intensity += ((0.06 - targetIntensity * 0.02) - this.magentaAccent.intensity) * dt * 1.6;
+    // The bloom strength starts from its base value every frame and leans a little towards the
+    // threat level (what the former per-frame FX budget call plus this line did at full budget).
+    this._bloomPass.strength = this._bloomBaseStrength;
     this._bloomPass.strength += ((0.28 + targetIntensity * 0.12) - this._bloomPass.strength) * dt * 1.8;
   }
 
@@ -566,6 +1179,51 @@ export class Renderer {
     });
   }
 
+  /**
+   * Where the spectator camera finds the trees to keep clear of (a function returning the arena's
+   * static obstacles). Without a source the camera only keeps clear of the cloud and the fairies.
+   */
+  setSpectatorObstacleSource(source) {
+    this._spectatorObstacleSource = typeof source === 'function' ? source : null;
+    this._spectatorCapsuleAge = Infinity;
+  }
+
+  _refreshSpectatorCapsules(dt = 0) {
+    this._spectatorCapsuleAge += dt;
+    if (this._spectatorCapsuleAge < SPECTATOR_KEEPOUT_REFRESH_SEC) return this._spectatorCapsules;
+    this._spectatorCapsuleAge = 0;
+    buildKeepOutCapsules(this._spectatorObstacleSource?.() ?? [], this._spectatorCapsules);
+    return this._spectatorCapsules;
+  }
+
+  _getSpectatorCeilingY() {
+    return (this._arenaConfig.visualOffset?.y ?? 0) + this._arenaConfig.height - 0.6;
+  }
+
+  /** Pushes `position` out of the tree crowns, the cloud and the fairies (see spectatorCamera.js). */
+  _clearSpectatorPosition(position, allEntities, cloud) {
+    resolveSpectatorClearance(position, {
+      capsules: this._spectatorCapsules,
+      cloud,
+      entities: allEntities,
+      maxY: this._getSpectatorCeilingY(),
+    });
+  }
+
+  /**
+   * Wall and ceiling clamp for the spectator camera. If it drags the camera back into a crown
+   * (a tree next to the wall), the camera goes over that crown instead of through it.
+   */
+  _settleSpectatorCamera() {
+    this._constrainCameraToArena();
+    const position = this.camera.position;
+    let raised = false;
+    for (const cap of this._spectatorCapsules) {
+      if (isInsideCapsule(position, cap)) raised = pushOutOfCapsule(position, cap) || raised;
+    }
+    if (raised) position.y = Math.min(position.y, this._getSpectatorCeilingY());
+  }
+
   _getSpectatorPose(allEntities, angle = this._spectatorAngle) {
     getSpectatorFocusPoint(allEntities, this._arenaConfig, this._tmpCenter);
     const maxOrbitR = Math.min(this._arenaConfig.width * 0.5, this._arenaConfig.depth * 0.5) - 4;
@@ -578,6 +1236,8 @@ export class Renderer {
       orbitY,
       this._tmpCenter.z + Math.sin(angle * 0.86) * (radius * 0.82),
     );
+    // The orbit itself stays clear of the crowns, so the camera has no reason to cut through one.
+    resolveSpectatorClearance(this._tmpDesired, { capsules: this._spectatorCapsules, maxY: this._getSpectatorCeilingY() });
     this._tmpLookAt.copy(this._tmpCenter).addScaledVector(this._tmpUp, 0.55 + Math.sin(angle * 1.2) * 0.35);
     return { desiredPos: this._tmpDesired, lookAt: this._tmpLookAt };
   }
@@ -659,11 +1319,14 @@ export class Renderer {
     }
 
     if (mode === 'spectator') {
+      this._spectatorCapsuleAge = Infinity;
+      this._refreshSpectatorCapsules(0);
       const pose = this._getSpectatorPose(allEntities, 0);
       this.camera.position.copy(pose.desiredPos);
+      this._clearSpectatorPosition(this.camera.position, allEntities, null);
       this._cameraTarget.copy(pose.lookAt);
       this.camera.lookAt(this._cameraTarget);
-      this._constrainCameraToArena();
+      this._settleSpectatorCamera();
     }
 
     this.camera.updateMatrixWorld(true);
@@ -726,9 +1389,11 @@ export class Renderer {
       return;
     }
     if (this._cameraMode === 'spectator') {
-      this._spectatorAngle += dt * 0.48;
+      this._spectatorAngle += dt * SPECTATOR_ORBIT_SPEED;
+      this._refreshSpectatorCapsules(dt);
       const pose = this._getSpectatorPose(allEntities, this._spectatorAngle);
       this.camera.position.lerp(this._tmpDesired, dt * 2.9);
+      this._clearSpectatorPosition(this.camera.position, allEntities, cloud);
 
       this._cameraTarget.lerp(pose.lookAt, dt * 3.8);
       this.camera.lookAt(this._cameraTarget);
@@ -771,7 +1436,9 @@ export class Renderer {
     // apply shake
     this.camera.position.add(this._shakeOffset);
     this._avoidCloudCameraClipping(cloud);
-    if (this._cameraMode !== 'spectator-free') {
+    if (this._cameraMode === 'spectator') {
+      this._settleSpectatorCamera();
+    } else if (this._cameraMode !== 'spectator-free') {
       this._constrainCameraToArena();
     }
   }
@@ -779,7 +1446,7 @@ export class Renderer {
   render() {
     if (this._contextLost || this.renderer.getContext()?.isContextLost?.()) return;
     this._ensureViewportSync();
-    if (this._composer) {
+    if (this._composer && this._pipeline.postProcessing) {
       this._composer.render();
       return;
     }

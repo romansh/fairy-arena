@@ -85,6 +85,249 @@ export function ensureInternalUiTheme() {
   color: #a7dfff;
 }
 
+/* Player pause menu: actions on the left, the settings rows on the right (one column when narrow). */
+.fa-ui-modal-overlay--pause {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 10px 0;
+}
+
+.fa-ui-modal-card--pause {
+  /* margin: auto centres the card, and lets a taller one (the developer block) scroll from its top. */
+  margin: auto;
+  width: min(94vw, 820px);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.fa-ui-pause-view {
+  display: block;
+}
+
+.fa-ui-pause-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 0.78fr) minmax(0, 1.5fr);
+  column-gap: clamp(20px, 4vw, 48px);
+  align-items: center;
+  text-align: left;
+}
+
+.fa-ui-pause-actions {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+}
+
+.fa-ui-pause-actions .fa-ui-action {
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+
+.fa-ui-pause-actions .fa-ui-action--big {
+  font-size: clamp(30px, 3.4vw, 42px);
+  min-height: 56px;
+  margin-bottom: 10px;
+}
+
+.fa-ui-pause-actions .fa-ui-action--small {
+  font-size: 15px;
+  min-height: 40px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.fa-ui-pause-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fa-ui-pause-row {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr) 56px;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 40px;
+  margin: 0;
+  color: #f7ecd7;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.9), 0 0 10px rgba(0,0,0,0.82);
+}
+
+.fa-ui-pause-row--toggle {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.fa-ui-pause-row--graphics {
+  grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
+}
+
+.fa-ui-pause-label {
+  color: #f7ecd7;
+  font: 800 18px / 1.1 var(--fa-ui-font-body);
+  letter-spacing: 0.4px;
+}
+
+.fa-ui-pause-value {
+  color: #cfe9ff;
+  font: 800 17px / 1 var(--fa-ui-font-body);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.fa-ui-pause-toggle,
+.fa-ui-pause-choice {
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: #cfe9ff;
+  font: 900 18px / 1 var(--fa-ui-font-body);
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.95), 0 0 10px rgba(0,0,0,0.86);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fa-ui-pause-toggle {
+  min-width: 72px;
+  text-align: right;
+}
+
+.fa-ui-pause-toggle[aria-checked="false"] {
+  color: #ffb6aa;
+}
+
+.fa-ui-pause-toggle:hover,
+.fa-ui-pause-choice:hover {
+  color: #fff2d7;
+}
+
+.fa-ui-pause-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 4px;
+}
+
+.fa-ui-pause-choice {
+  color: rgba(207, 233, 255, 0.72);
+  font-size: 16px;
+}
+
+.fa-ui-pause-choice[aria-checked="true"] {
+  color: #ffe6b0;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+
+.fa-ui-modal-card--pause .fa-ui-range {
+  height: 40px;
+  margin: 0;
+}
+
+.fa-ui-modal-card--pause :is(button, input):focus-visible {
+  outline: 2px solid rgba(255, 213, 142, 0.78);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.fa-ui-pause-confirm-actions {
+  width: min(100%, 300px);
+  margin: 0 auto;
+}
+
+.fa-ui-pause-dev {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(240, 221, 182, 0.22);
+  text-align: left;
+}
+
+.fa-ui-pause-dev-title {
+  color: #a7dfff;
+  font: 900 13px / 1 var(--fa-ui-font-head);
+  letter-spacing: 1.6px;
+  margin-bottom: 4px;
+  text-shadow: 0 2px 6px rgba(0,0,0,1);
+}
+
+.fa-ui-pause-dev-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(190px, 0.78fr);
+  column-gap: clamp(20px, 4vw, 48px);
+  align-items: start;
+}
+
+.fa-ui-pause-dev-note {
+  color: #d0c4b7;
+  font: 700 13px / 1.2 var(--fa-ui-font-body);
+  text-shadow: 0 1px 3px rgba(0,0,0,0.9);
+}
+
+@media (max-width: 639px) {
+  .fa-ui-modal-card--pause {
+    width: min(94vw, 440px);
+  }
+
+  .fa-ui-pause-layout,
+  .fa-ui-pause-dev-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fa-ui-pause-actions {
+    margin-bottom: 6px;
+  }
+
+  .fa-ui-pause-row {
+    grid-template-columns: minmax(104px, 0.9fr) minmax(0, 1.3fr) 50px;
+  }
+
+  .fa-ui-pause-row--toggle {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-height: 560px) {
+  .fa-ui-modal-overlay--pause {
+    padding: 6px 0;
+  }
+
+  .fa-ui-modal-card--pause .fa-ui-modal-title {
+    font-size: 34px;
+    margin-bottom: 4px;
+  }
+
+  .fa-ui-modal-card--pause .fa-ui-modal-subtitle {
+    margin-bottom: 8px;
+    font-size: 15px;
+  }
+
+  .fa-ui-pause-actions .fa-ui-action--big {
+    font-size: 30px;
+    min-height: 50px;
+    margin-bottom: 6px;
+  }
+
+  .fa-ui-pause-actions .fa-ui-action {
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+
+  .fa-ui-pause-actions .fa-ui-action--small {
+    font-size: 14px;
+  }
+
+  .fa-ui-pause-label {
+    font-size: 17px;
+  }
+}
+
 .fa-ui-modal-title {
   color: #fff2d7;
   font: 950 clamp(36px, 3.8vw, 56px) / 1 var(--fa-ui-font-head);
@@ -315,21 +558,6 @@ export function ensureInternalUiTheme() {
   font: 700 12px / 1.2 var(--fa-ui-font-body);
   letter-spacing: 0.2px;
   pointer-events: none;
-}
-
-.fa-ui-countdown {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -54%);
-  z-index: 24;
-  pointer-events: none;
-  font: 900 112px / 1 var(--fa-ui-font-head);
-  letter-spacing: 6px;
-  color: #fff1d1;
-  text-shadow: 0 0 24px rgba(255, 205, 134, 0.42), 0 0 48px rgba(117, 190, 226, 0.24);
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
 
 @media (max-width: 760px) {

@@ -35,8 +35,17 @@ export const LASER_PROJECTILE_LIFE = 0.42;
 export const SWARM_WIN_SCORE = 10;
 export const SWARM_TETHER_RADIUS = 3.5;
 export const DROPOFF_RADIUS = 5.0; // Base/flower dropoff area
-export const AUTO_FIRE_RANGE = 20.0;
-export const AUTO_FIRE_ANGLE = 0.5; // roughly 30 degrees
+// Player auto-fire: a burst starts by itself while an enemy is inside the lock zone, a circle
+// around the screen centre (where the crosshair rests). The player has to bring the enemy into
+// that circle and keep it there: an enemy that slips out to the side is let go.
+export const AUTO_FIRE_RANGE = 46; // just inside LASER_RANGE so the aimed shot always reaches
+// Radii are shares of the shorter half-side of the screen. Release is wider than lock, so a lock
+// does not flicker at the edge of the zone.
+export const AUTO_FIRE_LOCK_RADIUS = 0.5; // 21 deg off the view axis at the 75 deg camera
+export const AUTO_FIRE_RELEASE_RADIUS = 0.72; // 29 deg
+export const AUTO_FIRE_LOCK_DELAY = 120; // ms a new enemy has to stay locked before the first burst
+export const AUTO_FIRE_BURST_COOLDOWN = 420; // ms between burst starts while auto-fire is on
+export const AUTO_FIRE_SCAN_INTERVAL = 80; // ms between target searches
 
 // === MOMENTUM WEAPON === // Momentum is now mostly for boost and defense
 export const MOMENTUM_FIRE_THRESHOLD = 5; // Reduced since it's just cooldown now
@@ -58,8 +67,20 @@ export const DEW_DAMAGE_PER_SEC = 3;
 
 // === SPAWN ===
 export const SPAWN_PROTECTION_DURATION = 1500;
+// The player gets a longer shield than bots so a newcomer can orient before the cloud matters.
+export const PLAYER_SPAWN_PROTECTION_DURATION = 4000;
+// Preferred minimum distance (units) between a player spawn point and the cloud head/tail.
+export const PLAYER_SAFE_SPAWN_DISTANCE = 18;
 export const RESPAWN_DELAY = 2000;
 export const SPAWN_POINTS_COUNT = 8;
+
+// === LIVES ===
+// A cloud touch costs the player one life; the round is lost only with the last one.
+export const PLAYER_LIVES_PER_ROUND = 3;
+export const PLAYER_RESPAWN_DELAY_SEC = 1.0; // game time from the touch to the automatic respawn
+export const PLAYER_DEATH_BEAT_SEC = 0.5; // camera beat on the spot where the cloud caught the player
+export const LOSS_SCREEN_AUTO_CONTINUE_SEC = 2.5; // the loss screen retries the round by itself after this
+export const LOSS_SCREEN_MIN_SHOW_SEC = 0.7; // a click / Enter / Space skips the loss screen only after this
 
 // === BOTS ===
 export const BOT_COUNT = 28;
@@ -68,12 +89,6 @@ export const BOT_MEDIUM_REACTION = 400;
 export const BOT_HARD_REACTION = 200;
 export const BOT_DIFFICULTY_KILLS_MEDIUM = 2;
 export const BOT_DIFFICULTY_KILLS_HARD = 5;
-
-// === INTRO FLOW ===
-export const SPECTATOR_DURATION = 3000;
-export const ASSISTED_PHASE_1_DURATION = 2000;
-export const ASSISTED_PHASE_2_DURATION = 5000;
-export const AIM_ASSIST_FADE_DURATION = 5000;
 
 // === VISUAL / JUICE ===
 export const MAX_PARTICLES = 700;
@@ -133,3 +148,21 @@ export const TEAM_COLORS = [
   0x5ef0ff,
   0xffc65e,
 ];
+
+// === ENEMY FIRE AT THE PLAYER ===
+// An enemy bot needs a steady line on the player before it may shoot: the player's motion across
+// the bot's line of sight (rad/s as seen from the bot) has to stay under the limit for the settle
+// time. Cutting sideways breaks the aim; flying straight at or away from a bot invites the burst.
+export const PLAYER_AIM_MAX_CROSSING_RATE = 0.8; // rad/s; at 10 m and cruise speed this is a heading within ~40 deg of the line
+export const PLAYER_AIM_SETTLE_SEC = Object.freeze({ easy: 0.5, medium: 0.4, hard: 0.3 });
+export const PLAYER_AIM_UNSETTLE_RATE = 4; // seconds of settle lost per second of crossing
+// All enemies share one pause between bursts at the player, so the fire comes in separate bursts
+// with a breather in between instead of as a steady stream (ms, by the difficulty of the shooter).
+export const PLAYER_INCOMING_BURST_GAP_MS = Object.freeze({ easy: 2400, medium: 2000, hard: 1600 });
+
+// === TEAM BALANCE (allies assist, the player carries the round) ===
+export const PLAYER_KNOCKBACK_MAX_TIME = 0.6; // s, cap on the player's loss of control after a push (bots keep 1.45-1.9 s)
+export const ALLY_BOT_PUSH_FACTOR = 0.5; // share of the normal push strength that allied bots (team 0) apply
+export const ALLY_BOT_FIRE_RATE_FACTOR = 0.6; // share of the normal fire rate of allied bots (about 40% fewer bursts)
+export const PLAYER_SCOOP_CREDIT_WINDOW_MS = 6000; // a cloud capture this soon after a player hit counts as the player's scoop
+export const PLAYER_SCOOP_BONUS = 10; // objective score for an enemy the player pushed into the cloud

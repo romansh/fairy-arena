@@ -32,6 +32,9 @@ const _faceDirectionWorld = new THREE.Vector3();
 const _faceDirectionLocal = new THREE.Vector3();
 const _faceMeshInverse = new THREE.Quaternion();
 
+// The cloud drags nearby fairies toward itself; the player only feels half of that pull.
+export const PLAYER_CLOUD_PULL_SCALE = 0.5;
+
 function createSegmentMesh(radius) {
   return createCloudMesh(radius, false);
 }
@@ -57,6 +60,9 @@ export class CloudMonster {
     this._steerScale = 2.1;
     this._playerBias = -0.2;
     this._botBias = 0.2;
+    // < 1: the player's distance counts as distance / ratio when picking a target,
+    // so the cloud prefers bots unless the player is much closer. 1 = no preference.
+    this._playerTargetRatio = 1;
     this._lowTargetHeight = Math.max(4.8, ARENA_HEIGHT * 0.24);
     this._lowTargetBias = 2.9;
     this._topTargetPenalty = 0.75;
@@ -203,6 +209,9 @@ export class CloudMonster {
     this._playerBias = THREE.MathUtils.lerp(0.35, -0.8, aggression);
     this._botBias = THREE.MathUtils.lerp(-0.15, 0.45, aggression);
     this._captureEdgeGrace = THREE.MathUtils.lerp(0.2, 0.34, aggression);
+    this._playerTargetRatio = Number.isFinite(tuning.cloudPlayerTargetRatio)
+      ? THREE.MathUtils.clamp(tuning.cloudPlayerTargetRatio, 0.2, 1)
+      : 1;
     this._applyCaptureDiameter(captureDiameter);
     this.speed = this.baseSpeed;
   }
@@ -213,6 +222,7 @@ export class CloudMonster {
       aggressionMax: this._aggressionMax,
       speed: this.baseSpeed,
       captureDiameter: this._captureDiameter,
+      playerTargetRatio: this._playerTargetRatio,
     };}
 
   isActive() {
@@ -273,7 +283,7 @@ export class CloudMonster {
     return _projectedDangerPosition.copy(entity.position).addScaledVector(entity.velocity, dt);
   }
 
-  _pullEntityTowardDanger(entity, dt, captureScale = 1) {
+  _pullEntityTowardDanger(entity, dt, captureScale = 1, pullScale = 1) {
     if (!entity?.velocity || entity.isDead || entity.gameState !== 'active') return;
 
     const radius = this._getEntityCaptureRadius(entity);
@@ -302,16 +312,16 @@ export class CloudMonster {
     const speedUrgency = THREE.MathUtils.clamp(speedTowardDanger / 10, 0, 1);
     const verticalUrgency = THREE.MathUtils.clamp(Math.abs(nearest.position.y - entity.position.y) / 4.5, 0, 1);
     const pullStrength = (nearest.isHead ? 6.4 : 4.9) + urgency * 6.4 + verticalUrgency * 2.2 + speedUrgency * 2.2;
-    entity.velocity.addScaledVector(_dangerPull, pullStrength * dt);
-    entity.position.addScaledVector(_dangerPull, dt * (0.2 + urgency * 0.28 + verticalUrgency * 0.08));
+    entity.velocity.addScaledVector(_dangerPull, pullStrength * pullScale * dt);
+    entity.position.addScaledVector(_dangerPull, dt * (0.2 + urgency * 0.28 + verticalUrgency * 0.08) * pullScale);
 
     if (nearest.gap <= this._captureEdgeGrace && speedTowardDanger > 2.4) {
       _dangerVelocity.copy(entity.velocity);
       const along = _dangerVelocity.dot(_dangerPull);
       _dangerVelocity.addScaledVector(_dangerPull, -along);
       // Damp lateral slip near cloud surface so fast skims get captured instead of ricocheting out.
-      entity.velocity.addScaledVector(_dangerVelocity, -Math.min(0.26, dt * 3.8));
-      entity.position.addScaledVector(_dangerPull, dt * (0.24 + speedUrgency * 0.18));
+      entity.velocity.addScaledVector(_dangerVelocity, -Math.min(0.26, dt * 3.8) * pullScale);
+      entity.position.addScaledVector(_dangerPull, dt * (0.24 + speedUrgency * 0.18) * pullScale);
     }
   }
 
@@ -370,11 +380,13 @@ export class CloudMonster {
       let target = candidates[0];
       let bestScore = Infinity;
       for (const entity of candidates) {
-        const entityDist = this.position.distanceTo(entity.position);
         const isBot = entity.type === 'bot';
+        // Early rounds: the player only wins the comparison when much closer than any bot.
+        const playerRatio = entity === player ? this._playerTargetRatio : 1;
+        const entityDist = this.position.distanceTo(entity.position) / playerRatio;
         const keepBias = entity.id === this._targetId && this._switchCooldown > 0 ? -4.0 : 0;
         const botBias = isBot ? this._botBias : this._playerBias;
-        const lowAltitudeBias = Math.max(0, this._lowTargetHeight - entity.position.y) * this._lowTargetBias;
+        const lowAltitudeBias = Math.max(0, this._lowTargetHeight - entity.position.y) * this._lowTargetBias * playerRatio;
         const topPenalty = Math.max(0, entity.position.y - (this._maxAltitude - 2.3)) * (this._topTargetPenalty + 0.62);
         const selfTopPenalty = Math.max(0, this.position.y - (this._maxAltitude - 1.8)) * 0.28;
         const score = entityDist + botBias + keepBias - lowAltitudeBias + topPenalty;
@@ -495,7 +507,7 @@ export class CloudMonster {
     this._updateFaceGaze(candidates, dt);
 
     for (const entity of candidates) {
-      this._pullEntityTowardDanger(entity, dt, captureScale);
+      this._pullEntityTowardDanger(entity, dt, captureScale, entity === player ? PLAYER_CLOUD_PULL_SCALE : 1);
     }
 
     // Capture detection after tail motion so all segments participate.

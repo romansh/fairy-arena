@@ -17,10 +17,17 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #f6eaff; }
     #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; background: radial-gradient(circle at 50% 38%, #f8eefe 0%, #ebdcfb 48%, #d9cdf2 100%); }
+    /* Touch: the canvas is the stick area. No page scroll, pinch zoom, double-tap zoom or long-press menu. */
+    html, body { overscroll-behavior: none; }
+    /* HUD and overlay text is not selectable: a long press or a drag across the HUD on a phone
+       would otherwise open the text-selection callout over the game. (The boot error text opts back in.) */
+    body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+    #game-canvas { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
     #boot-screen {
       position: fixed;
       inset: 0;
-      z-index: 9;
+      /* above the HUD and overlays, which are built behind it stage by stage */
+      z-index: 100000;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -32,13 +39,142 @@
       text-shadow: 0 1px 0 rgba(255,255,255,0.45);
       opacity: 1;
       transition: opacity 280ms ease;
-      pointer-events: none;
+      /* catches clicks while loading so they do not start the round early */
+      pointer-events: auto;
       user-select: none;
     }
     #boot-screen.hidden {
       opacity: 0;
+      pointer-events: none;
     }
-    /* boot splash image removed — keep the boot-screen element empty */
+    #boot-screen .boot-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      width: min(900px, 92vw);
+      padding: 16px;
+      text-align: center;
+    }
+    #boot-screen .boot-splash {
+      display: block;
+      width: auto;
+      height: auto;
+      max-width: min(736px, 86vw);
+      max-height: 56vh;
+      object-fit: contain;
+      pointer-events: none;
+      filter: drop-shadow(0 18px 34px rgba(34,22,66,0.45));
+    }
+    #boot-screen .boot-progress {
+      position: relative;
+      width: min(420px, 72vw);
+      height: 14px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(46, 29, 70, 0.12);
+      box-shadow: inset 0 1px 3px rgba(46, 29, 70, 0.22), 0 1px 0 rgba(255,255,255,0.6);
+    }
+    #boot-screen .boot-progress-fill {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 55%, #f89be6 100%);
+      transform-origin: 0 50%;
+      transform: scaleX(0.04);
+      transition: transform 260ms ease-out;
+      will-change: transform;
+    }
+    /* compositor-only shimmer: keeps moving while the main thread is busy */
+    #boot-screen .boot-progress::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 38%;
+      background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.55) 50%, rgba(255,255,255,0) 100%);
+      transform: translateX(-110%);
+      animation: bootShimmer 1.35s ease-in-out infinite;
+      will-change: transform;
+    }
+    @keyframes bootShimmer {
+      from { transform: translateX(-110%); }
+      to { transform: translateX(290%); }
+    }
+    #boot-screen .boot-stage {
+      min-height: 1.2em;
+      font-size: 17px;
+      letter-spacing: 1.1px;
+      opacity: 0.86;
+    }
+    #boot-screen .boot-noscript {
+      font-size: 17px;
+    }
+    #boot-screen.boot-screen--message {
+      z-index: 2147483000;
+    }
+    #boot-screen.boot-screen--message .boot-progress,
+    #boot-screen.boot-screen--message .boot-stage {
+      display: none;
+    }
+    #boot-screen.boot-screen--message .boot-splash {
+      max-height: 34vh;
+    }
+    #boot-screen .boot-message {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      max-width: min(620px, 90vw);
+      user-select: text;
+    }
+    #boot-screen .boot-message-title {
+      font-size: 26px;
+      letter-spacing: 1px;
+    }
+    #boot-screen .boot-message-text,
+    #boot-screen .boot-message-tips {
+      font-weight: 800;
+      font-size: 17px;
+      line-height: 1.3;
+      letter-spacing: 0.3px;
+      text-transform: none;
+    }
+    #boot-screen .boot-message-tips {
+      margin: 2px 0 4px;
+      padding-left: 1.2em;
+      text-align: left;
+    }
+    #boot-screen .boot-message-tips li + li {
+      margin-top: 6px;
+    }
+    #boot-screen .boot-message-action {
+      margin-top: 6px;
+      padding: 10px 28px;
+      border: 0;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 100%);
+      color: #fff9d5;
+      font: 900 20px/1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 1.1px;
+      text-transform: uppercase;
+      text-shadow: 0 1px 2px rgba(46,29,70,0.55);
+      box-shadow: 0 8px 22px rgba(92,31,177,0.32);
+      cursor: pointer;
+      transition: transform 120ms ease, filter 120ms ease;
+    }
+    #boot-screen .boot-message-action:hover {
+      filter: brightness(1.1);
+      transform: translateY(-1px);
+    }
+    @media (max-height: 520px) {
+      #boot-screen .boot-card { gap: 8px; }
+      #boot-screen .boot-splash { max-height: 44vh; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #boot-screen .boot-progress::after { animation: none; display: none; }
+    }
     #hud {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
       pointer-events: none; z-index: 10; font-family: 'Rajdhani', 'Segoe UI', sans-serif;
@@ -63,12 +199,13 @@
       padding: 10px 14px;
       border-radius: 16px;
       border: 1px solid rgba(236, 215, 175, 0.26);
-      background: rgba(8, 14, 24, 0.10);
+      /* Plain translucent fill: backdrop-filter blur re-blurs the whole 3D scene behind every
+         entry on each frame it changes. The slightly denser fill keeps the text as readable. */
+      background: rgba(8, 14, 24, 0.16);
       color: #f4ead6;
       font: 800 14px/1 'Rajdhani', 'Segoe UI', sans-serif;
       letter-spacing: 0.35px;
       box-shadow: 0 10px 26px rgba(0,0,0,0.34);
-      backdrop-filter: blur(14px) saturate(118%);
       opacity: 0;
       transform: translateX(10px) scale(0.98);
       transition: transform 120ms ease, opacity 120ms ease;
@@ -117,7 +254,8 @@
       pointer-events: none;
       z-index: 20;
       display: none;
-      transition: all 0.12s ease-out;
+      /* size only: the position follows the auto-fire target every frame and must not lag behind it */
+      transition: width 0.12s ease-out, height 0.12s ease-out;
     }
     #crosshair.targeting {
       --crosshair-color: rgba(255, 120, 40, 0.9);
@@ -183,6 +321,89 @@
       box-shadow: var(--crosshair-glow);
       transition: all 0.12s ease-out;
     }
+    /* Top-right corner: the pause button owns the edge, the sound button sits to its left, the round
+       chip (HUD) to the left of both. Sizes and offsets are shared through these variables. */
+    :root { --corner-edge: 12px; --corner-button: 40px; --corner-gap: 8px; }
+    @media (pointer: coarse) { :root { --corner-button: 46px; } }
+    @media (max-width: 760px) { :root { --corner-edge: 8px; } }
+    /* On-screen pause button: top-right, shown by Game only while a round can be paused. */
+    #pause-button {
+      position: fixed;
+      top: var(--corner-edge);
+      right: var(--corner-edge);
+      z-index: 122;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      width: var(--corner-button);
+      height: var(--corner-button);
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(154, 220, 255, 0.34);
+      background: rgba(7, 12, 22, 0.55);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+      cursor: pointer;
+      pointer-events: auto;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      transition: border-color 120ms ease, transform 120ms ease;
+    }
+    #pause-button.visible { display: flex; }
+    #pause-button:hover { border-color: rgba(255, 213, 142, 0.62); }
+    #pause-button:active { transform: scale(0.94); }
+    #pause-button .bar {
+      width: 5px;
+      height: 16px;
+      border-radius: 2px;
+      background: rgba(233, 242, 252, 0.97);
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+      transition: background 120ms ease;
+    }
+    #pause-button:hover .bar { background: #ffd69f; }
+    /* Sound on / off (M): same round style and size as the pause button, to its left. */
+    #sound-button {
+      position: fixed;
+      top: var(--corner-edge);
+      right: calc(var(--corner-edge) + var(--corner-button) + var(--corner-gap));
+      z-index: 122;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: var(--corner-button);
+      height: var(--corner-button);
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(154, 220, 255, 0.34);
+      background: rgba(7, 12, 22, 0.55);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+      color: rgba(233, 242, 252, 0.97);
+      cursor: pointer;
+      pointer-events: auto;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      transition: border-color 120ms ease, transform 120ms ease, color 120ms ease;
+    }
+    #sound-button.visible { display: flex; }
+    #sound-button:hover { border-color: rgba(255, 213, 142, 0.62); color: #ffd69f; }
+    #sound-button:active { transform: scale(0.94); }
+    #sound-button svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.4));
+    }
+    #sound-button svg .body { fill: currentColor; }
+    #sound-button .icon-off { display: none; }
+    #sound-button.muted .icon-on { display: none; }
+    #sound-button.muted .icon-off { display: block; }
+    #sound-button.muted { color: rgba(255, 182, 170, 0.97); }
     #menu-hint {
       position: fixed;
       left: 12px;
@@ -202,51 +423,149 @@
       display: flex; align-items: center; justify-content: center;
       z-index: 20; pointer-events: none;
     }
+    /* Title screen (attract state): logo and PLAY on top, three how-to cards at the bottom, the demo
+       battle running in between. Everything is pointer-events: none, so a click on PLAY or anywhere
+       else lands on the canvas: the one gesture Input turns into the round start, the pointer lock
+       request and the audio unlock. */
     #click-prompt {
-      position: relative;
-      isolation: isolate;
-      display: flex; flex-direction: column; align-items: center; gap: 10px;
-      padding: 34px 56px;
-      border-radius: 0;
-      border: none;
-      background: transparent;
-      backdrop-filter: none;
-      box-shadow: none;
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      gap: clamp(6px, 1.6vh, 16px);
+      padding: clamp(8px, 3.2vh, 34px) clamp(10px, 2.4vw, 32px) clamp(46px, 9vh, 72px);
+      text-align: center;
+      font-family: 'Rajdhani', 'Segoe UI', sans-serif;
       opacity: 0; transition: opacity 0.5s;
-      will-change: transform, opacity;
-    }
-    #click-prompt::before,
-    #click-prompt::after {
-      content: '';
-      position: absolute;
       pointer-events: none;
-      border-radius: 20px;
-      inset: 0;
-      z-index: -2;
-    }
-    #click-prompt::before {
-      display: none;
-    }
-    #click-prompt::after {
-      display: none;
+      user-select: none; -webkit-user-select: none;
     }
     #click-prompt.visible { opacity: 1; }
-    #click-prompt .text,
-    #click-prompt .title,
-    #click-prompt .sub {
-      position: relative;
-      z-index: 2;
+    body.title-active #game-canvas { cursor: pointer; }
+    #click-prompt .ts-head {
+      display: flex; flex-direction: column; align-items: center;
+      gap: clamp(6px, 1.5vh, 14px);
     }
-    #click-prompt .title { color:#fff0cd; font:950 58px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.7px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
-    #click-prompt .text { color: rgba(222,237,246,0.98); font:860 24px/1.2 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.9px; text-align:center; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
-    #click-prompt .sub { color: rgba(240,222,192,0.96); font:840 24px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84); }
-    
+    #click-prompt .ts-logo {
+      position: relative; display: block; overflow: hidden;
+      width: clamp(216px, min(88vw, 63vh), 600px);
+      aspect-ratio: 713 / 317;
+      filter: drop-shadow(0 12px 26px rgba(34,22,66,0.45));
+    }
+    /* the art has empty margins: show only the painted part (x 16..729, y 83..400 of 736 x 491) */
+    #click-prompt .ts-logo img {
+      position: absolute; display: block; max-width: none; height: auto;
+      width: 103.226%; left: -2.244%; top: -26.183%;
+    }
+    #click-prompt .ts-play {
+      appearance: none; -webkit-appearance: none;
+      border: 0; border-radius: 999px;
+      padding: 0.46em 1.9em 0.5em;
+      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 100%);
+      color: #fff9d5;
+      font: 900 clamp(22px, 4.8vh, 40px)/1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 1.6px; text-transform: uppercase;
+      text-shadow: 0 1px 2px rgba(46,29,70,0.55);
+      box-shadow: 0 8px 22px rgba(92,31,177,0.32), 0 0 26px rgba(182,144,255,0.5);
+      pointer-events: none;
+      animation: clickPromptPulse 2.4s ease-in-out infinite;
+      transition: filter 120ms ease;
+    }
+    #click-prompt .ts-play.hover { filter: brightness(1.12); }
+    #click-prompt .ts-alt {
+      color: rgba(240,222,192,0.96);
+      font: 840 clamp(13px, 2.5vh, 19px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.4px;
+      text-shadow: 0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84);
+    }
+    #click-prompt .ts-alt:empty { display: none; }
+    /* Fairy Dust strip (LookStrip.js): balance, the fairy looks, best round. Shown once the player has
+       finished a round; the only part of the title screen that takes the pointer, and only while the
+       screen is visible. */
+    #click-prompt .ts-meta {
+      display: none; align-items: center; justify-content: center; flex-wrap: wrap;
+      column-gap: clamp(8px, 1.4vw, 16px); row-gap: 4px;
+      max-width: 100%;
+      padding: clamp(3px, 0.7vh, 7px) clamp(10px, 1.4vw, 16px);
+      border-radius: 16px;
+      border: 1px solid rgba(143,223,255,0.4);
+      background: rgba(8,14,22,0.68);
+      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
+      color: rgba(233,242,252,0.97);
+      font: 800 clamp(13px, 2.3vh, 17px)/1.1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.3px;
+    }
+    #click-prompt .ts-meta.shown { display: flex; }
+    #click-prompt.visible .ts-meta.shown { pointer-events: auto; }
+    #click-prompt .ts-wallet { color: #ffb8ee; font-weight: 900; font-size: clamp(16px, 2.8vh, 21px); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #click-prompt .ts-best { color: #fff0d1; white-space: nowrap; }
+    #click-prompt .ts-best[hidden] { display: none; }
+    #click-prompt .ts-looks { display: flex; gap: clamp(2px, 0.5vw, 6px); }
+    #click-prompt .ts-look {
+      appearance: none; -webkit-appearance: none; border: 0; background: none; margin: 0;
+      padding: 2px 3px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+      color: inherit; font: inherit; cursor: pointer;
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    }
+    #click-prompt .ts-look-gem {
+      display: grid; place-items: center;
+      width: clamp(26px, 5.6vh, 40px); height: clamp(26px, 5.6vh, 40px);
+      border-radius: 999px; border: 2px solid var(--ring);
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.16), rgba(8,14,22,0.4) 70%);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--ring) 45%, transparent);
+      transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+    }
+    #click-prompt .ts-look.is-prism .ts-look-gem { border-color: transparent; background: radial-gradient(circle, rgba(8,14,22,0.82) 56%, transparent 58%), var(--prism); }
+    #click-prompt .ts-look-gem svg { width: 64%; height: 64%; fill: var(--trail); filter: drop-shadow(0 0 4px var(--trail)); }
+    #click-prompt .ts-look.is-prism .ts-look-gem svg { fill: #fff; }
+    #click-prompt .ts-look-price {
+      min-height: 1em; color: rgba(255,226,248,0.62);
+      font: 900 clamp(10px, 1.9vh, 13px)/1 'Rajdhani', 'Segoe UI', sans-serif; white-space: nowrap;
+    }
+    #click-prompt .ts-look.is-locked .ts-look-gem { opacity: 0.4; }
+    #click-prompt .ts-look.is-affordable .ts-look-price { color: #ffb8ee; }
+    #click-prompt .ts-look.is-affordable .ts-look-gem { animation: lookReady 1.6s ease-in-out infinite; }
+    #click-prompt .ts-look.is-selected .ts-look-gem { border-color: #ffd69f; box-shadow: 0 0 0 2px rgba(255,214,159,0.35), 0 0 14px rgba(255,214,159,0.7); transform: scale(1.1); }
+    #click-prompt .ts-look:hover .ts-look-gem { transform: scale(1.1); opacity: 1; }
+    #click-prompt .ts-look.shake { animation: lookShake 320ms ease; }
+    #click-prompt .ts-look.pop .ts-look-gem { animation: lookPop 420ms ease; }
+    @keyframes lookReady { 0%, 100% { box-shadow: 0 0 6px rgba(255,184,238,0.4); } 50% { box-shadow: 0 0 14px rgba(255,184,238,0.95); } }
+    @keyframes lookShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    @keyframes lookPop { 0% { transform: scale(1.1); } 40% { transform: scale(1.35); } 100% { transform: scale(1.1); } }
+    #click-prompt .ts-cards {
+      list-style: none;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(8px, 1.5vw, 16px);
+      width: min(960px, 100%);
+    }
+    #click-prompt .ts-card {
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+      gap: clamp(3px, 0.9vh, 8px);
+      padding: clamp(7px, 1.5vh, 14px) clamp(8px, 1.2vw, 16px);
+      border-radius: 16px;
+      border: 1px solid rgba(143,223,255,0.4);
+      background: rgba(8,14,22,0.68);
+      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
+      color: rgba(233,242,252,0.97);
+      font: 800 clamp(13px, 2.1vh, 16px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.3px;
+    }
+    #click-prompt .ts-card > span:last-child { text-wrap: balance; }
+    #click-prompt .ts-icon { display: block; flex: none; width: clamp(34px, 6.4vh, 54px); height: clamp(34px, 6.4vh, 54px); }
+    #click-prompt .ts-icon svg {
+      display: block; width: 100%; height: 100%;
+      fill: none; stroke: #8fdfff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+      filter: drop-shadow(0 0 5px rgba(143,223,255,0.5));
+    }
+    #click-prompt .ts-icon svg .dot { fill: #8fdfff; stroke: none; }
+    #click-prompt .ts-icon svg .warm { stroke: #ffd69f; }
+
     @keyframes clickPromptPulse {
       0%, 100% { transform: scale(1); opacity: 1; }
       50% { transform: scale(1.02); opacity: 0.94; }
     }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
+    @media (max-height: 340px) { #click-prompt .ts-cards { display: none; } }
+    @media (prefers-reduced-motion: reduce) { #click-prompt .ts-play, #click-prompt .ts-look, #click-prompt .ts-look-gem { animation: none !important; } }
 
     @media (max-width: 1024px) {
       #kill-feed {
@@ -260,19 +579,6 @@
         font-size: 13px;
         border-radius: 14px;
       }
-
-      #click-prompt .title {
-        font-size: 44px;
-      }
-
-      #click-prompt .text {
-        font-size: 20px;
-      }
-
-      #click-prompt .sub {
-        font-size: 20px;
-      }
-
     }
 
     @media (max-width: 760px) {
@@ -304,42 +610,48 @@
         font-size: 12px;
       }
 
-      #click-prompt {
-        width: min(94vw, 480px);
-        padding: 20px 20px;
-        border-radius: 0;
-      }
-      #click-prompt::after {
-        inset: -8px;
-      }
-
-      #click-prompt .title {
-        font-size: 32px;
-        letter-spacing: 0.9px;
-      }
-
-      #click-prompt .text {
-        font-size: 16px;
-      }
-
-      #click-prompt .sub {
-        font-size: 16px;
-      }
-
       #replay-text {
         font-size: 34px;
         letter-spacing: 2px;
       }
     }
+    /* Portrait phones: the three cards stack as rows (landscape phones keep them side by side). */
+    @media (max-width: 560px) {
+      #click-prompt .ts-cards {
+        grid-template-columns: minmax(0, 1fr);
+        width: min(440px, 100%);
+        gap: 6px;
+      }
+      #click-prompt .ts-card {
+        flex-direction: row; align-items: center; justify-content: flex-start;
+        gap: 10px; padding: 6px 12px; text-align: left;
+      }
+      #click-prompt .ts-icon { width: 30px; height: 30px; }
+    }
   </style>
 </head>
 <body>
-  <div id="boot-screen"></div>
+  <div id="boot-screen" aria-busy="true">
+    <div class="boot-card">
+      <picture>
+        <source srcset="/assets/boot-splash.webp" type="image/webp" />
+        <img class="boot-splash" src="/assets/boot-splash.png" alt="Fairy Arena" width="736" height="491" fetchpriority="high" />
+      </picture>
+      <div class="boot-progress" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="4"><div class="boot-progress-fill"></div></div>
+      <div class="boot-stage" data-role="stage" aria-live="polite">Loading game files</div>
+      <noscript><div class="boot-noscript">Fairy Arena needs JavaScript to run.</div></noscript>
+    </div>
+  </div>
   <canvas id="game-canvas"></canvas>
   <div id="hud">
     <div id="kill-feed"></div>
-    <div id="menu-hint">Menu: Right Click / Space
-  Unlock The Cursor: Esc</div>
+    <div id="menu-hint">Pause: P / Esc
+  Brake: Space / Right Click</div>
+    <button id="pause-button" type="button" tabindex="-1" aria-label="Pause (P / Esc)" title="Pause (P / Esc)"><span class="bar"></span><span class="bar"></span></button>
+    <button id="sound-button" type="button" tabindex="-1" aria-label="Turn sound off (M)" title="Sound (M)">
+      <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.3 6.6a8 8 0 0 1 0 10.8"/></svg>
+      <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5"/><path d="M21 9.5l-5 5"/></svg>
+    </button>
     <div id="crosshair" aria-hidden="true">
       <div class="ring"></div>
       <div class="tick top"></div>
@@ -350,12 +662,28 @@
     </div>
   </div>
   <div id="intro-overlay">
-    <div id="click-prompt">
-      <div class="text" data-role="text">Mouse/touchpad: fly, aim & shoot. Menu: right click / space.</div>
-      <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
-      <div class="sub" data-role="sub">Click to shoot. Start the round.</div>
+    <div id="click-prompt" aria-hidden="true">
+      <div class="ts-head">
+        <picture class="ts-logo">
+          <source srcset="/assets/boot-splash.webp" type="image/webp" />
+          <img src="/assets/boot-splash.png" alt="Fairy Arena" width="736" height="491" decoding="async" draggable="false" />
+        </picture>
+        <button class="ts-play" type="button" tabindex="-1" data-role="play">Play</button>
+        <div class="ts-alt" data-role="alt">or press Enter</div>
+        <div class="ts-meta" data-role="meta"></div>
+      </div>
+      <ul class="ts-cards">
+        <li class="ts-card"><span class="ts-icon" data-role="steer-icon" aria-hidden="true"></span><span data-role="steer-text">Move the mouse or use arrow keys / WASD</span></li>
+        <li class="ts-card"><span class="ts-icon" data-role="aim-icon" aria-hidden="true"></span><span data-role="aim-text">Shooting is automatic. Keep an enemy in front of you.</span></li>
+        <li class="ts-card"><span class="ts-icon" data-role="cloud-icon" aria-hidden="true"></span><span data-role="cloud-text">Push enemies into the cloud. Don't touch it: you have 3 lives.</span></li>
+      </ul>
     </div>
   </div>
-  <script async src="https://vibej.am/2026/widget.js"></script>
+  <script nomodule>
+    (function () {
+      var stage = document.querySelector('#boot-screen [data-role="stage"]');
+      if (stage) stage.textContent = 'Please update your browser to play Fairy Arena';
+    })();
+  </script>
 </body>
 </html>

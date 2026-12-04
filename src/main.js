@@ -1,11 +1,30 @@
 import { preloadModelLibrary } from './assets/ModelLibrary.js';
 import { Game } from './core/Game.js';
+import { isWebGLUnavailableError, requestWebGLContext } from './core/Renderer.js';
 import { loadRuntimeTuning } from './core/RuntimeTuning.js';
 import { loadArenaConfig } from './core/ArenaConfig.js';
+import { runBootSequence, waitForFirstPaint, waitForNextFrame } from './core/BootSequence.js';
+import { BootScreen, BOOT_MESSAGES } from './ui/BootScreen.js';
+import { getPlatform, getAnalytics } from './platform/index.js';
 
 const canvas = document.getElementById('game-canvas');
-const bootScreen = document.getElementById('boot-screen');
+const bootScreen = new BootScreen(document.getElementById('boot-screen'));
 const GAME_SINGLETON_KEY = '__fairyArenaGameActive__';
+
+// Share of the loading bar per stage, roughly proportional to its duration.
+const STAGE_WEIGHTS = {
+  'setup-core': 6,
+  models: 10,
+  'setup-arena': 3,
+  'setup-systems': 6,
+  'setup-ui': 4,
+  'setup-state': 2,
+  world: 8,
+  fairies: 6,
+  shaders: 45,
+  'first-frame': 4,
+};
+const BOTS_PER_TASK = 2;
 
 function syncCanvasViewport() {
   const viewport = window.visualViewport;
@@ -24,18 +43,115 @@ window.visualViewport?.addEventListener?.('resize', syncCanvasViewport, { passiv
 window.visualViewport?.addEventListener?.('scroll', syncCanvasViewport, { passive: true });
 
 let game;
+let contextLost = false;
 
-function hideBootScreen() {
-  if (!bootScreen) return;
-  bootScreen.classList.add('hidden');
-  setTimeout(() => {
-    bootScreen.remove();
-  }, 320);
+function watchGraphicsContext(renderer) {
+  renderer.onContextLost(() => {
+    contextLost = true;
+    bootScreen.showMessage(BOOT_MESSAGES.contextLost);
+  });
+  renderer.onContextRestored(() => {
+    bootScreen.showMessage(BOOT_MESSAGES.contextRestored);
+  });
+}
+
+// Models download while the graphics start; the stage that needs them waits.
+function startModelLoad() {
+  const state = { fraction: 0, listener: null, promise: null };
+  state.promise = preloadModelLibrary(undefined, {
+    onProgress: (fraction) => {
+      state.fraction = fraction;
+      state.listener?.(fraction);
+    },
+  });
+  return state;
+}
+
+function buildStages(setupSteps, modelLoad) {
+  // Models first: while they download and parse, the GPU process finishes
+  // creating the WebGL context requested in bootstrap().
+  const stages = [{
+    id: 'models',
+    label: 'Loading models',
+    run: async ({ report }) => {
+      report(modelLoad.fraction);
+      modelLoad.listener = report;
+      await modelLoad.promise;
+      modelLoad.listener = null;
+    },
+  }];
+
+  for (const step of setupSteps) {
+    stages.push({
+      id: `setup-${step.id}`,
+      label: step.id === 'core' ? 'Starting the graphics' : 'Building the arena',
+      run: () => {
+        step.run();
+        if (step.id === 'core') watchGraphicsContext(game.renderer);
+      },
+    });
+  }
+
+  stages.push(
+    {
+      id: 'world',
+      label: 'Building the arena',
+      run: () => game.buildArena(),
+    },
+    {
+      id: 'fairies',
+      label: 'Summoning the fairies',
+      run: async ({ report, yieldToBrowser }) => {
+        game.createActors();
+        const total = Math.max(1, game.getQueuedBotCount());
+        while (game.createQueuedBots(BOTS_PER_TASK) > 0) {
+          report(1 - game.getQueuedBotCount() / total);
+          await yieldToBrowser();
+        }
+      },
+    },
+    {
+      id: 'shaders',
+      label: 'Warming up shaders',
+      run: async ({ report, yieldToBrowser }) => {
+        const ready = await game.warmUpRendering({ onProgress: report, yieldToBrowser });
+        if (!ready) throw new Error('The WebGL context was lost while loading');
+      },
+    },
+    {
+      id: 'first-frame',
+      label: 'Ready for battle',
+      run: async () => {
+        game.startLoop();
+        // Wait until that first frame is on screen before fading out.
+        await waitForNextFrame();
+      },
+    },
+  );
+
+  return stages.map((stage) => ({ ...stage, weight: STAGE_WEIGHTS[stage.id] ?? 2 }));
 }
 
 async function bootstrap() {
   if (globalThis[GAME_SINGLETON_KEY]) return;
   globalThis[GAME_SINGLETON_KEY] = true;
+
+  mark('boot:start');
+  // Portal SDK (a no-op outside the portal): loading starts now; init runs in the
+  // background and the facade replays these calls once the SDK is ready.
+  const platform = getPlatform();
+  platform.loadingStart();
+  platform.init();
+  // Models download (and parse) while the loading screen gets painted.
+  const modelLoad = startModelLoad();
+  // Requesting the WebGL context before the first paint would block until the
+  // page is connected to the GPU process; after it, getContext() is quick.
+  await waitForFirstPaint(500);
+  mark('boot:painted');
+
+  // Fails fast (with advice on screen) when WebGL 2 is unavailable.
+  const webglContext = requestWebGLContext(canvas);
+
   const [runtimeTuning, arenaConfig] = await Promise.all([
     loadRuntimeTuning({
       preferFile: false,
@@ -45,24 +161,48 @@ async function bootstrap() {
       preferFile: false,
       allowStoredOverrides: Boolean(import.meta.env?.DEV),
     }),
-    preloadModelLibrary(),
   ]);
 
   game = new Game(canvas, {
     runtimeTuning,
     arenaConfig,
-    allowStoredAudioOverrides: Boolean(import.meta.env?.DEV),
+    webglContext,
+    stagedSetup: true,
   });
-  game.start();
-  hideBootScreen();
+
+  let lastStageId = null;
+  await runBootSequence(buildStages(game.getSetupSteps(), modelLoad), {
+    onUpdate: ({ stageId, label, progress }) => {
+      if (stageId !== lastStageId) {
+        lastStageId = stageId;
+        mark(`boot:${stageId}`);
+      }
+      bootScreen.update(label, progress);
+    },
+  });
+  bootScreen.hide();
+  mark('boot:done');
+  platform.loadingStop();
+  getAnalytics().track('boot_loaded', { ms: Math.round(performance.now()) });
+}
+
+// User-timing marks for load profiling (visible in DevTools > Performance).
+function mark(name) {
+  try {
+    performance.mark(name);
+  } catch {
+    // Ignore: marks are diagnostics only.
+  }
 }
 
 bootstrap().catch((error) => {
   globalThis[GAME_SINGLETON_KEY] = false;
-  if (bootScreen) {
-    bootScreen.textContent = 'The Fairy Arena failed to prepare for battle';
-  }
   console.error(error);
+  getPlatform().loadingStop();
+  const webglUnavailable = isWebGLUnavailableError(error);
+  getAnalytics().track('boot_failed', { reason: contextLost ? 'context-lost' : (webglUnavailable ? 'no-webgl' : 'error') });
+  if (contextLost) return; // the context-loss message is already showing
+  bootScreen.showMessage(webglUnavailable ? BOOT_MESSAGES.webglUnavailable : BOOT_MESSAGES.loadFailed);
 });
 
 if (import.meta.hot) {

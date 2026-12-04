@@ -154,6 +154,8 @@ export class Flowers {
 
   update(dt) {
     const now = performance.now();
+    // The shake decay rates are per 60 Hz frame.
+    const frames = Number.isFinite(dt) && dt > 0 ? Math.min(dt * 60, 6) : 1;
     for (const f of this._flowers) {
       // recharge
       if (f.nectarReserve < f.maxReserve) {
@@ -179,10 +181,11 @@ export class Flowers {
       if (f.shakeAmount > 0.01) {
         f.mesh.rotation.z = Math.sin(now * 0.02) * f.shakeAmount * 0.1;
         f.mesh.rotation.x = Math.cos(now * 0.015) * f.shakeAmount * 0.08;
-        f.shakeAmount *= 0.92;
+        f.shakeAmount *= Math.pow(0.92, frames);
       } else {
-        f.mesh.rotation.z *= 0.95;
-        f.mesh.rotation.x *= 0.95;
+        const settle = Math.pow(0.95, frames);
+        f.mesh.rotation.z *= settle;
+        f.mesh.rotation.x *= settle;
       }
     }
   }

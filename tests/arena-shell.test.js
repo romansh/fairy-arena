@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import * as THREE from 'three';
 import { buildArenaShell } from '../src/arena/ArenaShell.js';
 
 function collectAccentMeshes(root, role, axis = null) {
@@ -98,5 +99,52 @@ describe('Arena shell stripe polish', () => {
     expect(dividerStripes.length).toBeGreaterThan(0);
     expect(ceilingStripes.every((mesh) => mesh.userData?.neonEnabled === true)).toBe(true);
     expect(dividerStripes.every((mesh) => mesh.userData?.neonEnabled === true)).toBe(true);
+  });
+});
+
+describe('Arena shell draw batching', () => {
+  const rectConfig = { shape: 'rectangular', width: 50, depth: 38, height: 20 };
+
+  it('draws the four rectangular corner columns as one opaque instanced mesh', () => {
+    const shell = buildArenaShell(rectConfig);
+    const columns = shell.getObjectByName('arena-corner-columns');
+
+    expect(columns?.isInstancedMesh).toBe(true);
+    expect(columns.count).toBe(4);
+    expect(columns.material.transparent).toBe(false);
+    const position = new THREE.Vector3();
+    const matrix = new THREE.Matrix4();
+    const corners = [];
+    for (let i = 0; i < columns.count; i++) {
+      columns.getMatrixAt(i, matrix);
+      position.setFromMatrixPosition(matrix);
+      corners.push([Math.sign(position.x), Math.sign(position.z)]);
+      expect(Math.abs(position.x)).toBeCloseTo(25 - 0.45, 5);
+      expect(Math.abs(position.z)).toBeCloseTo(19 - 0.45, 5);
+      expect(position.y).toBeCloseTo(10, 5);
+    }
+    expect(new Set(corners.map((c) => c.join(','))).size).toBe(4);
+  });
+
+  it('batches unlit (opaque) divider stripes without changing their count', () => {
+    for (const shape of ['rectangular', 'cylindrical']) {
+      const config = { shape, width: 52, depth: 40, height: 20 };
+      const neon = buildArenaShell({ ...config, dividerNeonEnabled: true });
+      const plain = buildArenaShell({ ...config, dividerNeonEnabled: false });
+
+      const plainMeshes = collectAccentMeshes(plain, 'divider-stripe');
+      expect(countAccentEntries(plain, 'divider-stripe')).toBe(countAccentEntries(neon, 'divider-stripe'));
+      expect(plainMeshes.every((mesh) => mesh.isInstancedMesh)).toBe(true);
+      expect(plainMeshes.every((mesh) => mesh.material.transparent === false)).toBe(true);
+      expect(plainMeshes.length).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('keeps glowing (transparent) divider stripes as separately sorted meshes', () => {
+    const shell = buildArenaShell({ shape: 'cylindrical', width: 60, depth: 60, height: 24 });
+    const stripes = collectAccentMeshes(shell, 'divider-stripe');
+
+    expect(stripes.length).toBeGreaterThan(1);
+    expect(stripes.every((mesh) => !mesh.isInstancedMesh && mesh.material.transparent)).toBe(true);
   });
 });

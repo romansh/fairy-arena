@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { Game } from '../src/core/Game.js';
+import { QualityManager, QUALITY_TIERS } from '../src/core/QualityManager.js';
 
 describe('Game music and perf state', () => {
   it('prioritizes victory music over pause and gameplay', () => {
@@ -45,24 +46,16 @@ describe('Game music and perf state', () => {
     expect(game.audio.setMusicState).toHaveBeenLastCalledWith('pause', expect.objectContaining({ fadeTime: expect.any(Number) }));
   });
 
-  it('reduces and recovers FX emission scale based on frame time', () => {
+  it('sets the particle emission of the active quality tier every frame', () => {
     const game = Object.create(Game.prototype);
-    game._frameTimeEmaMs = 16.7;
-    game._fxBudgetScale = 1;
+    game._qualityManager = new QualityManager({ storage: null, search: '?quality=low' });
+    game._qualityPauseMark = 0;
+    game._lastPauseToggleAt = 0;
+    game._qualitySceneSynced = true;
     game.particles = { setEmissionScale: vi.fn() };
 
-    for (let i = 0; i < 16; i++) {
-      game._updateRuntimePerformanceBudget(0.04);
-    }
+    game._updateRuntimePerformanceBudget(1 / 60);
 
-    const loweredScale = game._fxBudgetScale;
-    expect(loweredScale).toBeLessThan(1);
-
-    for (let i = 0; i < 30; i++) {
-      game._updateRuntimePerformanceBudget(0.012);
-    }
-
-    expect(game._fxBudgetScale).toBeGreaterThan(loweredScale);
-    expect(game.particles.setEmissionScale).toHaveBeenCalled();
+    expect(game.particles.setEmissionScale).toHaveBeenCalledWith(QUALITY_TIERS.low.particleEmissionScale);
   });
 });

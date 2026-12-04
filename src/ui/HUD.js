@@ -1,6 +1,45 @@
 import * as THREE from 'three';
+import {
+  computeEdgeInsets,
+  getViewState,
+  isInsideScreen,
+  placeOnEdge,
+  separateMarkers,
+  slideClearOfRects,
+} from './edgeIndicators.js';
+import { ScorePopupQueue, formatComboLabel, formatPopupPoints } from './scorePopups.js';
+
+// Share of the half-screen that counts as "in frame" for the enemy arrow at the screen edge.
+const ENEMY_IN_FRAME_MARGIN = 0.92;
 
 const TRAIL_RENDER_SEGMENTS = 6;
+
+// Shared look of the small translucent HUD chips (score, timer, round progress).
+const CHIP_BACKGROUND = 'rgba(8,14,22,0.68)';
+const CHIP_SHADOW = '0 8px 22px rgba(0,0,0,0.30)';
+const SOFT_TEXT_SHADOW = '0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
+const HUD_FONT = 'system-ui,sans-serif';
+
+// Seconds before the end of the round at which the timer switches to its warning colour.
+const TIMER_WARNING_SEC = 10;
+// The "Menu: right click / space" hint fades out this long after the round starts.
+const MENU_HINT_FADE_DELAY_MS = 6000;
+// The cloud arrow pulses when the cloud is closer than this (metres between surfaces).
+const CLOUD_PULSE_DISTANCE = 10;
+const EDGE_MARKER_SIZE = 28;
+// Height of the cloud badge plus its gap: the hint slot starts below it so the two never overlap.
+const HINT_CLOUD_BADGE_RESERVE = 38;
+// Space kept free at both sides of the hint slot for the edge arrows and their distance labels.
+const HINT_SIDE_MARGIN = 172;
+
+const HUD_WIDGET_CSS = `
+@keyframes faEdgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3); } }
+@keyframes faTimerWarn { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+.fa-edge-pulse { animation: faEdgePulse 520ms ease-in-out infinite; }
+.fa-timer-warn { animation: faTimerWarn 1000ms ease-in-out infinite; }
+@keyframes faHintIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes faSlotPop { 0% { opacity: 0; transform: scale(1.12); } 10% { opacity: 1; transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
+`;
 // Pre-allocated scratch pool for trail projection — avoids per-frame heap allocations.
 const _trailProjected = Array.from({ length: 64 }, () => ({ x: 0, y: 0 }));
 // Pre-allocated scratch for color mixing — avoids per-frame {r,g,b} allocations.
@@ -19,6 +58,24 @@ function _toRgba(r, g, b, a) {
   }
   return s;
 }
+// The knockback-trail canvas is sized in CSS pixels and never multiplied by devicePixelRatio
+// (cap of 1): a full-screen 2D canvas at DPR 2-3 would cost 4-9x the fill for a thin overlay.
+const TRAIL_CANVAS_PIXEL_RATIO = 1;
+// FNV-style hash over float32 bit patterns, used to tell whether a trail frame would draw
+// exactly the same pixels as the previous one (no allocation, no string building).
+const _sigFloat = new Float32Array(1);
+const _sigWord = new Uint32Array(_sigFloat.buffer);
+function _sigNumber(hash, value) {
+  _sigFloat[0] = value;
+  return Math.imul(hash ^ _sigWord[0], 16777619) >>> 0;
+}
+function _sigText(hash, text) {
+  if (typeof text !== 'string') return Math.imul(hash ^ 0x7f4a7c15, 16777619) >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+  }
+  return Math.imul(hash ^ 0x2545f491, 16777619) >>> 0;
+}
 
 export class HUD {
   constructor(renderer) {
@@ -28,6 +85,8 @@ export class HUD {
     this._hud = document.getElementById('hud');
     this._crosshair = document.getElementById('crosshair');
     this._crosshairFireTimeout = null;
+    this._crosshairOffsetX = 0;
+    this._crosshairOffsetY = 0;
     this._alertQueue = [];
     this._activeAlert = null;
     this._hasCloudSummary = false;
@@ -35,12 +94,22 @@ export class HUD {
     this._tmpProjectedPoint = new THREE.Vector3();
     this._pauseModeActive = false;
     this._infoPanelFocusMode = false;
-    this._introHintsVisible = false;
+    // true while the title screen shows the demo battle; null until Game reports it
+    this._attractMode = null;
+    this._allyColor = '#00ffff';
+    this._menuHint = document.getElementById('menu-hint');
+    this._menuHintTimer = null;
+    this._viewW = Math.max(1, window.innerWidth || 1);
+    this._viewH = Math.max(1, window.innerHeight || 1);
+    this._scratchState = {};
+    this._edgeInsetsDirty = true;
+    this._injectWidgetStyles();
     this._createPointerLockHint();
     this._createThreatGuidanceLayer();
-    this._createIntroHintsLayer();
+    this._createScoreWidgets();
     this._createAnnouncementLayer();
     this._createRoundProgress();
+    this._createEdgeIndicators();
     this._teamDotSize = 16;
     this._onResize = () => {
       this._resizeTrailCanvas();
@@ -50,25 +119,13 @@ export class HUD {
     this._applyResponsiveLayout();
   }
 
-
-
-  _getRoundPanelTargetHeight(total = 10) {
-    return 140;
+  _injectWidgetStyles() {
+    if (document.getElementById('fa-hud-widget-style')) return;
+    const style = document.createElement('style');
+    style.id = 'fa-hud-widget-style';
+    style.textContent = HUD_WIDGET_CSS;
+    document.head.appendChild(style);
   }
-
-  _syncCloudCounterHeight(total = 10) {
-    if (!this._roundProgress) return;
-    const measured = Math.max(
-      this._getRoundPanelTargetHeight(total),
-      Math.round(this._teamScoreBadge?.getBoundingClientRect?.().height ?? 0),
-    );
-    this._roundProgress.style.minHeight = `${measured}px`;
-    if (this._teamScoreBadge) {
-      this._teamScoreBadge.style.minHeight = `${Math.max(76, measured - 20)}px`;
-    }
-    this._applyResponsiveLayout();
-  }
-
 
 
   _createPointerLockHint() {
@@ -107,7 +164,7 @@ export class HUD {
       'display:flex',
       'flex-direction:column',
       'align-items:center',
-      'gap:10px',
+      'gap:8px',
       'padding:0',
       'border-radius:0',
       'background:transparent',
@@ -117,21 +174,32 @@ export class HUD {
       'z-index:132',
       'pointer-events:none',
       'transition:transform 120ms ease',
-      'width:min(700px,calc(100vw - 24px))',
+      'width:max-content',
+      'max-width:calc(100vw - 24px)',
       'box-sizing:border-box',
     ].join(';');
+    const labelStyle = `font:900 13px/1 ${HUD_FONT};letter-spacing:1.6px;text-transform:uppercase;white-space:nowrap;text-shadow:${SOFT_TEXT_SHADOW}`;
     this._teamScoreBadge.innerHTML = [
-      '<div data-role="title" style="color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)">TEAMMATES LEFT</div>',
-      '<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;width:100%;min-width:0">',
-      '<span data-role="leftDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-end"></span>',
-      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.98), 2px 2px 0 rgba(0,0,0,0.9)">0 vs 0</span>',
-      '<span data-role="rightDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:flex-start"></span>',
+      '<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;min-width:0">',
+      '<div data-role="allyGroup" style="display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0">',
+      `<span data-role="allyLabel" style="color:#bdf6ff;${labelStyle}">Allies</span>`,
+      '<span data-role="leftDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:center"></span>',
       '</div>',
+      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.98), 2px 2px 0 rgba(0,0,0,0.9)">0 - 0</span>',
+      '<div data-role="enemyGroup" style="display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0">',
+      `<span data-role="enemyLabel" style="color:#ffcfa6;${labelStyle}">Enemies</span>`,
+      '<span data-role="rightDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:center"></span>',
+      '</div>',
+      '</div>',
+      `<div data-role="timer" style="display:inline-flex;align-items:center;justify-content:center;min-width:62px;padding:3px 11px;border-radius:999px;background:${CHIP_BACKGROUND};border:1px solid rgba(170,218,255,0.36);box-shadow:${CHIP_SHADOW};color:#c8eeff;font:900 14px/1 ${HUD_FONT};letter-spacing:1px;font-variant-numeric:tabular-nums;white-space:nowrap">0:00</div>`,
     ].join('');
-    this._teamScoreTitle = this._teamScoreBadge.querySelector('[data-role="title"]');
+    this._teamScoreAllyLabel = this._teamScoreBadge.querySelector('[data-role="allyLabel"]');
+    this._teamScoreEnemyLabel = this._teamScoreBadge.querySelector('[data-role="enemyLabel"]');
     this._teamScoreLeftDots = this._teamScoreBadge.querySelector('[data-role="leftDots"]');
     this._teamScoreRightDots = this._teamScoreBadge.querySelector('[data-role="rightDots"]');
     this._teamScoreVersus = this._teamScoreBadge.querySelector('[data-role="versus"]');
+    this._matchTimerBadge = this._teamScoreBadge.querySelector('[data-role="timer"]');
+    this._matchTimerKey = '';
     document.body.appendChild(this._teamScoreBadge);
 
     this._cloudDangerBadge = document.createElement('div');
@@ -181,38 +249,76 @@ export class HUD {
     this._resizeTrailCanvas();
   }
 
-  _createIntroHintsLayer() {
-    this._introHintsLayer = document.createElement('div');
-    this._introHintsLayer.style.cssText = [
+  /** Top-left score chip, the (initially hidden) lives row, and the floating "+N" popups. */
+  _createScoreWidgets() {
+    this._scoreChip = document.createElement('div');
+    this._scoreChip.style.cssText = [
       'position:fixed',
-      'left:50%',
-      'top:190px',
-      'transform:translateX(-50%)',
+      'left:16px',
+      'top:16px',
+      'z-index:132',
+      'display:flex',
+      'align-items:center',
+      'gap:9px',
+      'padding:6px 15px 6px 13px',
+      'border-radius:999px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(143,223,255,0.4)',
+      `box-shadow:${CHIP_SHADOW}`,
+      'pointer-events:none',
+      'white-space:nowrap',
+    ].join(';');
+    this._scoreChip.innerHTML = [
+      `<span data-role="label" style="color:#fff0d1;font:900 11px/1 ${HUD_FONT};letter-spacing:1.4px;text-transform:uppercase">Score</span>`,
+      `<span data-role="value" style="display:inline-block;min-width:3ch;text-align:right;color:#ffffff;font:900 20px/1 ${HUD_FONT};font-variant-numeric:tabular-nums;text-shadow:0 0 12px rgba(143,223,255,0.5), 0 2px 3px rgba(0,0,0,0.8)">0</span>`,
+    ].join('');
+    this._scoreLabelEl = this._scoreChip.querySelector('[data-role="label"]');
+    this._scoreValueEl = this._scoreChip.querySelector('[data-role="value"]');
+    this._scoreShown = 0;
+    document.body.appendChild(this._scoreChip);
+
+    // Lives: stays hidden until setLives() is called for the first time.
+    this._livesRow = document.createElement('div');
+    this._livesRow.style.cssText = [
+      'position:fixed',
+      'left:16px',
+      'top:52px',
+      'z-index:132',
       'display:none',
-      'align-items:flex-start',
-      'justify-content:space-between',
-      'gap:16px',
-      'width:min(1000px,calc(100vw - 24px))',
-      'z-index:131',
+      'align-items:center',
+      'gap:5px',
+      'padding:5px 10px',
+      'border-radius:999px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(143,223,255,0.28)',
+      `box-shadow:${CHIP_SHADOW}`,
       'pointer-events:none',
     ].join(';');
+    this._livesState = null;
+    this._livesKey = '';
+    this._livesDotSize = 12;
+    document.body.appendChild(this._livesRow);
 
-    this._introHintsLayer.innerHTML = [
-      '<div data-role="hint-objective" style="flex:1;max-width:420px;padding:14px 16px;border-radius:14px;background:rgba(22,28,42,0.58);border:2px solid rgba(68,226,190,0.88);box-shadow:0 10px 28px rgba(0,0,0,0.25)">',
-      '<div style="color:#79f3cf;font:900 14px/1 system-ui,sans-serif;letter-spacing:1px;text-transform:uppercase">Objective</div>',
-      '<div style="margin-top:8px;color:#ffffff;font:800 34px/1.05 system-ui,sans-serif;text-shadow:0 2px 4px rgba(0,0,0,0.8)">Push enemies onto the cloud</div>',
-      '<div style="margin-top:8px;color:rgba(230,242,255,0.94);font:700 18px/1.2 system-ui,sans-serif">Shoot rivals to knock them off the arena.</div>',
-      '</div>',
-      '<div data-role="hint-controls" style="flex:1;max-width:420px;padding:14px 16px;border-radius:14px;background:rgba(24,22,34,0.58);border:2px solid rgba(255,182,57,0.9);box-shadow:0 10px 28px rgba(0,0,0,0.25)">',
-      '<div style="color:#ffd46f;font:900 14px/1 system-ui,sans-serif;letter-spacing:1px;text-transform:uppercase">Controls</div>',
-      '<div style="margin-top:8px;color:#ffffff;font:800 34px/1.05 system-ui,sans-serif;text-shadow:0 2px 4px rgba(0,0,0,0.8)">Mouse only</div>',
-      '<div style="margin-top:8px;color:rgba(230,242,255,0.94);font:700 18px/1.2 system-ui,sans-serif">Aim and fire with the mouse. No keyboard required.</div>',
-      '</div>',
-    ].join('');
-
-    this._objectiveHintCard = this._introHintsLayer.querySelector('[data-role="hint-objective"]');
-    this._controlsHintCard = this._introHintsLayer.querySelector('[data-role="hint-controls"]');
-    document.body.appendChild(this._introHintsLayer);
+    this._scorePopups = new ScorePopupQueue();
+    this._popupLayer = document.createElement('div');
+    this._popupLayer.style.cssText = 'position:fixed;inset:0;z-index:134;pointer-events:none;overflow:hidden';
+    this._popupPool = [];
+    for (let i = 0; i < this._scorePopups.maxActive; i++) {
+      const root = document.createElement('div');
+      root.style.cssText = 'position:absolute;left:0;top:0;display:none;will-change:transform';
+      const inner = document.createElement('div');
+      inner.style.cssText = `display:flex;align-items:baseline;gap:6px;white-space:nowrap;font:900 26px/1 ${HUD_FONT};opacity:0;will-change:transform,opacity`;
+      const pts = document.createElement('span');
+      pts.style.cssText = 'color:#fff3c9;text-shadow:0 2px 4px rgba(0,0,0,0.95), 0 0 14px rgba(255,214,102,0.6), 1px 1px 0 rgba(0,0,0,0.85)';
+      const combo = document.createElement('span');
+      combo.style.cssText = 'display:none;color:#8fdfff;font-size:16px;letter-spacing:0.6px;text-shadow:0 2px 3px rgba(0,0,0,0.95), 0 0 10px rgba(143,223,255,0.55)';
+      inner.appendChild(pts);
+      inner.appendChild(combo);
+      root.appendChild(inner);
+      this._popupLayer.appendChild(root);
+      this._popupPool.push({ root, inner, pts, combo, anim: null, hideTimer: null });
+    }
+    this._hud.appendChild(this._popupLayer);
   }
 
   _createAnnouncementLayer() {
@@ -232,6 +338,43 @@ export class HUD {
     ].join(';');
     this._hud.appendChild(this._captureAlertContainer);
 
+    // Top-centre slot under the round timer (and the cloud badge): the first-round hints and the
+    // commentary alerts. Nothing of the player's fairy or the other widgets sits here.
+    this._hintSlot = document.createElement('div');
+    this._hintSlot.style.cssText = [
+      'position:fixed',
+      'top:136px',
+      'left:50%',
+      'transform:translateX(-50%)',
+      'width:max-content',
+      'max-width:min(88vw,640px)',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'gap:8px',
+      'pointer-events:none',
+      'z-index:132',
+      'text-align:center',
+    ].join(';');
+    this._hintEl = document.createElement('div');
+    this._hintEl.style.cssText = [
+      'display:none',
+      'padding:7px 16px 8px',
+      'border-radius:16px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(143,223,255,0.4)',
+      `box-shadow:${CHIP_SHADOW}`,
+      'color:#fff0d1',
+      `font:800 18px/1.25 ${HUD_FONT}`,
+      'letter-spacing:0.3px',
+      'text-wrap:balance',
+      `text-shadow:${SOFT_TEXT_SHADOW}`,
+    ].join(';');
+    this._hintShown = false;
+    this._hintHideTimer = null;
+    this._hintSlot.appendChild(this._hintEl);
+    this._hud.appendChild(this._hintSlot);
+
     this._masteryOverlay = document.createElement('div');
     this._masteryOverlay.style.cssText = [
       'position:fixed',
@@ -246,68 +389,53 @@ export class HUD {
     document.body.appendChild(this._masteryOverlay);
   }
 
+  /**
+   * Compact "ROUND n / N" progress chip in the top-right corner. The dots are the rounds
+   * (gold = cleared, bright ring = the one being played); the small number inside a dot is
+   * how many attempts that round has had (the old "Round attempts" counters).
+   */
   _createRoundProgress(total = 10) {
     this._roundProgress = document.createElement('div');
     this._roundProgress.style.cssText = [
       'position:fixed',
-      'bottom:18px',
-      'left:50%',
-      'transform:translateX(-50%)',
+      'top:16px',
+      'right:16px',
       'display:flex',
       'flex-direction:column',
       'align-items:center',
       'justify-content:center',
-      'gap:12px',
-      'padding:0',
-      'border-radius:0',
-      'background:transparent',
-      'border:none',
-      'box-shadow:none',
-      'backdrop-filter:none',
+      'gap:5px',
+      'padding:6px 12px 7px',
+      'border-radius:16px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(255,223,132,0.34)',
+      `box-shadow:${CHIP_SHADOW}`,
       'z-index:133',
       'pointer-events:none',
-      `min-height:${this._getRoundPanelTargetHeight(total)}px`,
-      'width:min(700px,calc(100vw - 24px))',
+      'transform-origin:top right',
       'box-sizing:border-box',
     ].join(';');
 
-    const header = document.createElement('div');
-    header.style.cssText = 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:100%';
-
     const label = document.createElement('div');
-    label.textContent = 'Round Attempts';
-    label.style.cssText = 'color:#fff0d1;font:900 14px/1 system-ui,sans-serif;letter-spacing:1.6px;text-transform:uppercase;white-space:nowrap;text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
-    header.appendChild(label);
+    label.textContent = 'Round 1 / 1';
+    label.style.cssText = `color:#fff0d1;font:900 11px/1 ${HUD_FONT};letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap`;
+    this._roundProgress.appendChild(label);
     this._roundLabelEl = label;
-
-    this._roundProgress.appendChild(header);
 
     this._progressSlots = [];
     this._progressCounts = [];
     this._roundSlotsRow = document.createElement('div');
-    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:12px;width:100%;flex-wrap:nowrap';
+    this._roundSlotsRow.style.cssText = 'display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:nowrap';
     this._ensureRoundSlots(total);
-
     this._roundProgress.appendChild(this._roundSlotsRow);
 
+    // Total attempts across all rounds; only shown once there is something to show.
     this._totalAttemptsBadge = document.createElement('div');
-    this._totalAttemptsBadge.style.cssText = [
-      'padding:0',
-      'border-radius:0',
-      'border:none',
-      'background:transparent',
-      'color:#ffffff',
-      'font:900 36px/1 system-ui,sans-serif',
-      'letter-spacing:1px',
-      'text-transform:uppercase',
-      'white-space:nowrap',
-      'text-shadow:0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)',
-    ].join(';');
-    this._totalAttemptsBadge.textContent = 'Total: 0';
+    this._totalAttemptsBadge.style.cssText = `display:none;color:rgba(255,232,161,0.86);font:800 10px/1 ${HUD_FONT};letter-spacing:0.8px;text-transform:uppercase;white-space:nowrap`;
+    this._totalAttemptsBadge.textContent = 'Attempts: 0';
     this._roundProgress.appendChild(this._totalAttemptsBadge);
 
     document.body.appendChild(this._roundProgress);
-    this._syncCloudCounterHeight(total);
     this.updateRoundProgress(0, total, []);
   }
 
@@ -315,8 +443,11 @@ export class HUD {
     const slot = document.createElement('div');
     slot.style.cssText = [
       'position:relative',
-      'width:34px',
-      'height:34px',
+      'display:flex',
+      'align-items:center',
+      'justify-content:center',
+      'width:20px',
+      'height:20px',
       'border-radius:999px',
       'border:1px solid rgba(255,223,132,0.3)',
       'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
@@ -327,21 +458,12 @@ export class HUD {
     ].join(';');
     const countBadge = document.createElement('span');
     countBadge.style.cssText = [
-      'position:absolute',
-      'right:-6px',
-      'bottom:-5px',
-      'min-width:18px',
-      'height:18px',
-      'padding:0 4px',
-      'border-radius:999px',
       'display:none',
       'align-items:center',
       'justify-content:center',
-      'background:rgba(12,18,28,0.92)',
-      'border:1px solid rgba(255,231,140,0.38)',
       'color:#ffe8a1',
-      'font:900 11px/1 system-ui,sans-serif',
-      'box-shadow:0 0 14px rgba(255,214,84,0.24)',
+      `font:900 10px/1 ${HUD_FONT}`,
+      'text-shadow:0 1px 2px rgba(0,0,0,0.6)',
     ].join(';');
     slot.appendChild(countBadge);
     return { slot, countBadge };
@@ -351,19 +473,22 @@ export class HUD {
     const safeTotal = Math.max(1, Math.round(total) || 1);
     if (!this._roundSlotsRow || !Array.isArray(this._progressSlots) || !Array.isArray(this._progressCounts)) return;
 
+    let changed = false;
     while (this._progressSlots.length < safeTotal) {
       const { slot, countBadge } = this._createRoundSlot();
       this._roundSlotsRow.appendChild(slot);
       this._progressSlots.push(slot);
       this._progressCounts.push(countBadge);
+      changed = true;
     }
 
     while (this._progressSlots.length > safeTotal) {
       const slot = this._progressSlots.pop();
       slot?.remove?.();
       this._progressCounts.pop();
+      changed = true;
     }
-    this._applyResponsiveLayout();
+    if (changed) this._applyResponsiveLayout();
   }
 
   _getViewportProfile() {
@@ -372,70 +497,95 @@ export class HUD {
     const compact = width <= 1280 || height <= 760;
     const mobile = width <= 760;
     const micro = width <= 560 || height <= 520;
-    return { width, height, compact, mobile, micro };
+    const large = width >= 1700 && height >= 940;
+    return { width, height, compact, mobile, micro, large };
   }
 
   _applyResponsiveLayout() {
     if (!this._roundProgress || !this._teamScoreBadge || !this._cloudDangerBadge) return;
-    const { width, compact, mobile, micro } = this._getViewportProfile();
+    const { width, height, compact, mobile, micro, large } = this._getViewportProfile();
+    this._viewW = width;
+    this._viewH = height;
+    // mobile / compact / normal / large variants of a size
+    const pick = (m, c, n, l = n) => (mobile ? m : compact ? c : large ? l : n);
+    const margin = pick(10, 14, 18, 22);
 
-    const roundBottom = mobile ? 4 : compact ? 7 : 12;
-    const roundWidth = Math.max(260, Math.round(
-      mobile
-        ? width - 14
-        : compact
-          ? Math.min(660, width - 18)
-          : Math.min(700, width - 24)
-    ));
-
-    this._roundProgress.style.top = 'auto';
-    this._roundProgress.style.bottom = `${roundBottom}px`;
-    this._roundProgress.style.width = `${roundWidth}px`;
-    this._roundProgress.style.gap = mobile ? '10px' : '14px';
-
+    // Round progress chip, top right, to the left of the two buttons that own the corner: the pause
+    // button at the edge and the sound button beside it (#pause-button / #sound-button in index.html:
+    // 40 px wide, 46 px on touch, 8 px apart, 12 px from the edge, 8 px on narrow screens).
+    const cornerButtonReserve = 46 + 8;
+    const pauseButtonReserve = (width <= 760 ? 8 : 12) + 2 * cornerButtonReserve;
+    this._roundProgress.style.top = `${margin}px`;
+    this._roundProgress.style.right = `${pauseButtonReserve}px`;
+    this._roundProgress.style.padding = mobile ? '5px 9px 6px' : '6px 12px 7px';
+    this._roundProgress.style.gap = mobile ? '4px' : '5px';
     if (this._roundLabelEl) {
-      this._roundLabelEl.style.fontSize = mobile ? '11px' : compact ? '12px' : '14px';
-      this._roundLabelEl.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
+      this._roundLabelEl.style.fontSize = `${pick(9, 10, 11, 13)}px`;
+      this._roundLabelEl.style.letterSpacing = mobile ? '1.1px' : '1.4px';
     }
     if (this._totalAttemptsBadge) {
-      this._totalAttemptsBadge.style.fontSize = mobile ? '16px' : compact ? '18px' : '20px';
-      this._totalAttemptsBadge.style.letterSpacing = '0.8px';
+      this._totalAttemptsBadge.style.fontSize = `${pick(8, 9, 10, 11)}px`;
     }
-
     if (this._roundSlotsRow) {
-      this._roundSlotsRow.style.flexWrap = compact ? 'wrap' : 'nowrap';
-      this._roundSlotsRow.style.columnGap = mobile ? '7px' : compact ? '8px' : '10px';
-      this._roundSlotsRow.style.rowGap = compact ? '8px' : '0';
+      this._roundSlotsRow.style.gap = `${pick(4, 5, 6, 7)}px`;
     }
-
-    const slotSize = mobile ? 25 : compact ? 29 : 34;
+    const slotSize = pick(15, 17, 20, 24);
     for (const slot of this._progressSlots ?? []) {
       slot.style.width = `${slotSize}px`;
       slot.style.height = `${slotSize}px`;
     }
     for (const badge of this._progressCounts ?? []) {
-      if (!badge) continue;
-      const badgeSize = mobile ? 15 : 18;
-      badge.style.minWidth = `${badgeSize}px`;
-      badge.style.height = `${badgeSize}px`;
-      badge.style.right = mobile ? '-5px' : '-6px';
-      badge.style.bottom = mobile ? '-4px' : '-5px';
-      badge.style.fontSize = mobile ? '9px' : '11px';
+      if (badge) badge.style.fontSize = `${pick(8, 9, 10, 12)}px`;
     }
 
+    // Score chip and lives row, top left.
+    if (this._scoreChip) {
+      this._scoreChip.style.left = `${margin}px`;
+      this._scoreChip.style.top = `${margin}px`;
+      this._scoreChip.style.padding = mobile ? '5px 12px 5px 10px' : '6px 15px 6px 13px';
+      this._scoreChip.style.gap = mobile ? '7px' : '9px';
+      this._scoreLabelEl.style.fontSize = `${pick(9, 10, 11, 13)}px`;
+      this._scoreValueEl.style.fontSize = `${pick(16, 18, 20, 24)}px`;
+    }
+    this._livesDotSize = pick(10, 11, 12, 14);
+    if (this._livesRow) {
+      const chipHeight = Math.round(this._scoreChip?.getBoundingClientRect?.().height ?? 30);
+      this._livesRow.style.left = `${margin}px`;
+      this._livesRow.style.top = `${margin + chipHeight + 6}px`;
+      this._livesRow.style.padding = mobile ? '4px 8px' : '5px 10px';
+      this._renderLives();
+    }
+
+    // Allies - enemies widget with the round timer, top centre.
     const scoreTop = mobile ? 14 : compact ? 16 : 20;
     this._teamScoreBadge.style.top = `${scoreTop}px`;
-    this._teamScoreBadge.style.width = `${roundWidth}px`;
-    this._teamScoreBadge.style.gap = mobile ? '7px' : '10px';
-
+    this._teamScoreBadge.style.gap = mobile ? '6px' : '8px';
     this._teamDotSize = mobile ? 12 : compact ? 14 : 16;
-    if (this._teamScoreTitle) {
-      this._teamScoreTitle.style.fontSize = mobile ? '11px' : compact ? '12px' : '14px';
-      this._teamScoreTitle.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
+    const teamLabelSize = mobile ? '10px' : compact ? '12px' : '13px';
+    for (const labelEl of [this._teamScoreAllyLabel, this._teamScoreEnemyLabel]) {
+      if (!labelEl) continue;
+      labelEl.style.fontSize = teamLabelSize;
+      labelEl.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
     }
     if (this._teamScoreVersus) {
       this._teamScoreVersus.style.fontSize = mobile ? '24px' : compact ? '30px' : '36px';
     }
+    if (this._matchTimerBadge) {
+      this._matchTimerBadge.style.fontSize = `${pick(11, 12, 14, 16)}px`;
+      this._matchTimerBadge.style.padding = mobile ? '3px 9px' : '3px 11px';
+      this._matchTimerBadge.style.minWidth = mobile ? '52px' : '62px';
+    }
+
+    if (micro) {
+      this._roundProgress.style.transform = 'scale(0.95)';
+      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(0.95)';
+    } else {
+      this._roundProgress.style.transform = '';
+      this._teamScoreBadge.style.transform = 'translateX(-50%)';
+    }
+
+    // The team dots were drawn at the old size.
+    if (this._lastTeamScorePayload) this.updateTeamScoreDisplay(this._lastTeamScorePayload);
 
     const scoreRect = this._teamScoreBadge.getBoundingClientRect();
     this._cloudDangerBadge.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10))}px`;
@@ -447,46 +597,28 @@ export class HUD {
       this._captureAlertContainer.style.maxWidth = `${Math.max(220, width - (mobile ? 18 : 24))}px`;
     }
 
+    if (this._hintSlot) {
+      // Below the timer and the (sometimes visible) cloud badge, so neither is covered.
+      this._hintSlot.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10) + HINT_CLOUD_BADGE_RESERVE)}px`;
+      // Wide enough for one line, but off the side margins where the edge arrows' labels sit.
+      const slotWidth = mobile ? width * 0.94 : Math.max(240, Math.min(width * 0.88, 640, width - 2 * HINT_SIDE_MARGIN));
+      this._hintSlot.style.maxWidth = `${Math.round(slotWidth)}px`;
+      this._hintSlot.style.gap = mobile ? '6px' : '8px';
+      this._hintEl.style.fontSize = `${pick(14, 16, 18, 22)}px`;
+      this._hintEl.style.padding = mobile ? '5px 12px 6px' : '7px 16px 8px';
+      this._hintSlotFontScale = pick(0.58, 0.67, 0.75, 0.92);
+    }
+
     if (this._pointerLockHint) {
       this._pointerLockHint.style.bottom = `${mobile ? 72 : 92}px`;
       this._pointerLockHint.style.fontSize = mobile ? '12px' : '13px';
       this._pointerLockHint.style.padding = mobile ? '8px 12px' : '10px 14px';
     }
 
-    if (micro) {
-      this._roundProgress.style.transform = 'translateX(-50%) scale(0.95)';
-      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(0.95)';
-    } else {
-      this._roundProgress.style.transform = 'translateX(-50%)';
-      this._teamScoreBadge.style.transform = 'translateX(-50%)';
-    }
-
-    if (this._introHintsLayer) {
-      this._introHintsLayer.style.width = `${Math.max(260, Math.round(
-        mobile
-          ? width - 14
-          : compact
-            ? Math.min(920, width - 18)
-            : Math.min(1000, width - 24)
-      ))}px`;
-      this._introHintsLayer.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 12))}px`;
-      this._introHintsLayer.style.flexDirection = mobile ? 'column' : 'row';
-      this._introHintsLayer.style.alignItems = mobile ? 'stretch' : 'flex-start';
-      this._introHintsLayer.style.gap = mobile ? '8px' : '16px';
-
-      const titleSize = mobile ? '13px' : compact ? '13px' : '14px';
-      const headlineSize = mobile ? '20px' : compact ? '23px' : '34px';
-      const bodySize = mobile ? '14px' : compact ? '15px' : '18px';
-      for (const card of [this._objectiveHintCard, this._controlsHintCard]) {
-        if (!card) continue;
-        card.style.maxWidth = mobile ? '100%' : '420px';
-        card.style.padding = mobile ? '10px 12px' : '14px 16px';
-        const nodes = card.children;
-        if (nodes[0]) nodes[0].style.fontSize = titleSize;
-        if (nodes[1]) nodes[1].style.fontSize = headlineSize;
-        if (nodes[2]) nodes[2].style.fontSize = bodySize;
-      }
-    }
+    this._popupFontSize = pick(20, 22, 26, 30);
+    this._edgeMarkerSize = pick(22, 24, EDGE_MARKER_SIZE, 32);
+    this._applyEdgeMarkerSize();
+    this._edgeInsetsDirty = true;
   }
 
   updateCloudCatchSummary(summary = {}) {
@@ -500,6 +632,10 @@ export class HUD {
     const allyColor = `#${(summary.playerColor ?? 0xffffff).toString(16).padStart(6, '0')}`;
 
     this._hasCloudSummary = enemyTotal > 0 || allyTotal > 0;
+    if (this._allyColor !== allyColor) {
+      this._allyColor = allyColor;
+      this._renderLives();
+    }
     this.updateTeamScoreDisplay({
       allyScore: allyAlive,
       enemyScore: enemyAlive,
@@ -510,8 +646,8 @@ export class HUD {
     });
   }
 
-  _buildTeamDotsMarkup(total = 0, alive = 0, color = '#00ffff', deadFirst = false) {
-    const dotSize = Math.max(10, Math.round(this._teamDotSize ?? 16));
+  _buildTeamDotsMarkup(total = 0, alive = 0, color = '#00ffff', deadFirst = false, size = null) {
+    const dotSize = Math.max(8, Math.round(size ?? this._teamDotSize ?? 16));
     const safeTotal = Math.max(0, Math.round(total));
     const safeAlive = Math.min(safeTotal, Math.max(0, Math.round(alive)));
     const deadCount = Math.max(0, safeTotal - safeAlive);
@@ -549,10 +685,16 @@ export class HUD {
     const scoreKey = `${safeAllyScore}:${safeEnemyScore}:${safeAllyTotal}:${safeEnemyTotal}`;
     const previous = this._lastTeamScoreKey ?? scoreKey;
     this._lastTeamScoreKey = scoreKey;
+    this._lastTeamScorePayload = { allyScore, enemyScore, allyTotal, enemyTotal, allyColor, enemyColor };
+
+    // Rebuilding the dots is the expensive part; skip it when nothing visible changed.
+    const drawKey = `${scoreKey}:${allyColor}:${enemyColor}:${this._teamDotSize}`;
+    if (drawKey === this._teamScoreDrawKey) return;
+    this._teamScoreDrawKey = drawKey;
 
     this._teamScoreLeftDots.innerHTML = this._buildTeamDotsMarkup(safeAllyTotal, safeAllyScore, allyColor, true);
     this._teamScoreRightDots.innerHTML = this._buildTeamDotsMarkup(safeEnemyTotal, safeEnemyScore, enemyColor, false);
-    this._teamScoreVersus.textContent = `${safeAllyScore} vs ${safeEnemyScore}`;
+    this._teamScoreVersus.textContent = `${safeAllyScore} - ${safeEnemyScore}`;
     this._teamScoreVersus.style.color = '#ffffff';
     this._teamScoreVersus.style.textShadow = `0 0 14px rgba(0,0,0,0.92), 0 0 14px ${allyColor}66, 0 0 14px ${enemyColor}66`;
 
@@ -564,12 +706,28 @@ export class HUD {
     }
   }
 
-  updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
+  /**
+   * `roundNumber`: the round being played. Past the last scripted round (endless rounds) every
+   * slot stays gold and the label shows the real round ("Round 7"); when omitted, the last one
+   * given is kept (the coin award refreshes the slots without it).
+   */
+  updateRoundProgress(completed = 0, total = 10, clearCounts = [], roundNumber = undefined) {
     this._ensureRoundSlots?.(total);
     if (!this._progressSlots?.length) return;
-    this._syncCloudCounterHeight(total);
     const safeTotal = Math.max(1, Math.round(total) || 1);
     const completedClamped = THREE.MathUtils.clamp(Math.round(completed) || 0, 0, safeTotal);
+    if (roundNumber !== undefined) this._roundNumber = Math.round(Number(roundNumber)) || 0;
+    const endlessRound = this._roundNumber > safeTotal ? this._roundNumber : 0;
+
+    // Game refreshes this every frame while paused; do the styling work only on change.
+    let countsKey = '';
+    for (let index = 0; index < this._progressSlots.length; index++) {
+      countsKey += `${Math.max(0, Math.round(clearCounts?.[index] ?? 0))},`;
+    }
+    const progressKey = `${completedClamped}|${safeTotal}|${this._progressSlots.length}|${countsKey}|${endlessRound}`;
+    if (progressKey === this._roundProgressKey) return;
+    this._roundProgressKey = progressKey;
+
     const hasCurrentRound = completedClamped < safeTotal;
     const currentIndex = hasCurrentRound ? completedClamped : -1;
     let totalAttempts = 0;
@@ -592,26 +750,46 @@ export class HUD {
           ? 'radial-gradient(circle at 32% 30%, rgba(255,250,200,0.20) 0%, rgba(255,196,48,0.22) 36%, rgba(80,55,10,0.58) 68%, rgba(28,20,6,0.9) 100%)'
           : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
       this._progressSlots[index].style.boxShadow = active
-        ? '0 0 20px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
+        ? '0 0 12px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
         : current
-          ? '0 0 14px rgba(255,214,84,0.32), inset 0 0 8px rgba(255,196,48,0.12), inset 0 0 0 1px rgba(255,255,255,0.14)'
+          ? '0 0 10px rgba(255,214,84,0.32), inset 0 0 8px rgba(255,196,48,0.12), inset 0 0 0 1px rgba(255,255,255,0.14)'
           : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
       const badge = this._progressCounts?.[index] ?? null;
       if (badge) {
         badge.style.display = (current || active || count > 0) ? 'flex' : 'none';
         badge.textContent = `${count}`;
-        badge.style.background = 'rgba(12,18,28,0.92)';
-        badge.style.borderColor = 'rgba(255,231,140,0.38)';
-        badge.style.color = '#ffe8a1';
+        // dark digits on the gold fill, pale digits on the dark dots
+        badge.style.color = active ? '#4a2a03' : '#ffe8a1';
+        badge.style.textShadow = active ? 'none' : '0 1px 2px rgba(0,0,0,0.6)';
       }
     }
+    if (this._roundLabelEl) {
+      this._roundLabelEl.textContent = endlessRound > 0
+        ? `Round ${endlessRound}`
+        : `Round ${Math.min(completedClamped + 1, safeTotal)} / ${safeTotal}`;
+    }
     if (this._totalAttemptsBadge) {
-      this._totalAttemptsBadge.textContent = `Total: ${totalAttempts}`;
+      this._totalAttemptsBadge.textContent = `Attempts: ${totalAttempts}`;
+      const showTotal = totalAttempts > 0;
+      if (this._totalAttemptsBadge.style) {
+        const nextDisplay = showTotal ? 'block' : 'none';
+        if (this._totalAttemptsBadge.style.display !== nextDisplay) {
+          this._totalAttemptsBadge.style.display = nextDisplay;
+          this._edgeInsetsDirty = true; // the chip grows / shrinks
+        }
+      }
     }
   }
 
-  update(player, camera, cloud, wind = null) {
+  /**
+   * Per-frame HUD work while a round (or the title-screen demo) is running.
+   * `enemies` is the list of active enemy entities (anything with a `position`).
+   */
+  update(player, camera, cloud, wind = null, scoring = null, enemies = null) {
     if (!player) return;
+
+    if (scoring) this._setScoreValue(scoring.score);
+    this._updateEdgeIndicators(player, camera, cloud, enemies);
 
     // Flush all queued trail data to the canvas in one pass (zero DOM mutations).
     this._flushTrailCanvas(camera);
@@ -619,7 +797,7 @@ export class HUD {
 
   updateCloudDanger(level = 'SAFE', urgency = 0, gap = Infinity) {
     if (!this._cloudDangerBadge || !this._cloudDangerIcon || !this._cloudDangerGap) return;
-    if (level === 'SAFE' || !Number.isFinite(gap)) {
+    if (level === 'SAFE' || !Number.isFinite(gap) || this._attractMode === true) {
       this._cloudDangerBadge.style.display = 'none';
       return;
     }
@@ -639,34 +817,48 @@ export class HUD {
     this._cloudDangerBadge.style.opacity = `${Math.min(1, 0.56 + urgency * 0.5)}`;
   }
 
+  /**
+   * Round clock badge: "m:ss" counting down, warning colour for the last seconds, then
+   * "OVERTIME". Called every frame, but the DOM is only written when the shown text or
+   * colour state changes (about once per second).
+   */
   updateMatchTimer(remainingSec = 0, totalSec = 180, overtime = false) {
     if (!this._matchTimerBadge) return;
-    const safeRemaining = Math.max(0, remainingSec);
-    const minutes = Math.floor(safeRemaining / 60).toString().padStart(2, '0');
-    const seconds = Math.floor(safeRemaining % 60).toString().padStart(2, '0');
-    this._matchTimerBadge.textContent = `${minutes}:${seconds}`;
-
+    const safeRemaining = Number.isFinite(remainingSec) ? Math.max(0, remainingSec) : 0;
+    const wholeSeconds = Math.ceil(safeRemaining);
+    let state = 'normal';
+    let text;
     if (overtime) {
-      this._matchTimerBadge.style.color = '#ff889d';
-      this._matchTimerBadge.style.borderColor = 'rgba(255,120,152,0.6)';
-      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 22px rgba(255,110,152,0.45)';
-      return;
+      state = 'overtime';
+      text = 'OVERTIME';
+    } else {
+      if (wholeSeconds <= TIMER_WARNING_SEC) state = 'warning';
+      text = `${Math.floor(wholeSeconds / 60)}:${`${wholeSeconds % 60}`.padStart(2, '0')}`;
     }
 
-    const ratio = totalSec > 0 ? safeRemaining / totalSec : 0;
-    if (ratio <= 0.2) {
-      this._matchTimerBadge.style.color = '#ffb076';
-      this._matchTimerBadge.style.borderColor = 'rgba(255,155,104,0.62)';
-      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 20px rgba(255,145,98,0.36)';
-    } else if (ratio <= 0.45) {
-      this._matchTimerBadge.style.color = '#ffe39f';
-      this._matchTimerBadge.style.borderColor = 'rgba(255,216,134,0.58)';
-      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34), 0 0 16px rgba(255,211,120,0.28)';
+    const key = `${state}|${text}`;
+    if (key === this._matchTimerKey) return;
+    const previousState = this._matchTimerState;
+    this._matchTimerKey = key;
+    this._matchTimerState = state;
+
+    const badge = this._matchTimerBadge;
+    badge.textContent = text;
+    if (state === previousState) return;
+    if (state === 'overtime') {
+      badge.style.color = '#ff9aa8';
+      badge.style.borderColor = 'rgba(255,120,152,0.6)';
+      badge.style.boxShadow = `${CHIP_SHADOW}, 0 0 18px rgba(255,110,152,0.45)`;
+    } else if (state === 'warning') {
+      badge.style.color = '#ffb272';
+      badge.style.borderColor = 'rgba(255,153,93,0.68)';
+      badge.style.boxShadow = `${CHIP_SHADOW}, 0 0 16px rgba(255,126,92,0.5)`;
     } else {
-      this._matchTimerBadge.style.color = '#c8eeff';
-      this._matchTimerBadge.style.borderColor = 'rgba(170,218,255,0.36)';
-      this._matchTimerBadge.style.boxShadow = '0 10px 28px rgba(0,0,0,0.34)';
+      badge.style.color = '#c8eeff';
+      badge.style.borderColor = 'rgba(170,218,255,0.36)';
+      badge.style.boxShadow = CHIP_SHADOW;
     }
+    badge.classList?.toggle('fa-timer-warn', state !== 'normal');
   }
 
   hideCloudDanger() {
@@ -687,8 +879,15 @@ export class HUD {
     const viewport = window.visualViewport;
     const w = Math.max(1, Math.round(viewport?.width ?? window.innerWidth ?? 1));
     const h = Math.max(1, Math.round(viewport?.height ?? window.innerHeight ?? 1));
-    this._trailCanvas.width = w;
-    this._trailCanvas.height = h;
+    const width = Math.max(1, Math.round(w * TRAIL_CANVAS_PIXEL_RATIO));
+    const height = Math.max(1, Math.round(h * TRAIL_CANVAS_PIXEL_RATIO));
+    // Assigning width/height reallocates and clears the backing store, even with the same value.
+    if (this._trailCanvas.width === width && this._trailCanvas.height === height) return;
+    this._trailCanvas.width = width;
+    this._trailCanvas.height = height;
+    // The canvas is blank now: nothing is drawn, and the next frame with trails must redraw them.
+    this._trailCanvasDirty = false;
+    this._trailSignature = null;
   }
 
   _ensureKnockbackTrailPath() { /* no-op — canvas needs no per-entity DOM */ }
@@ -775,8 +974,45 @@ export class HUD {
   }
 
   /**
+   * Hash of everything a trail frame is drawn from: the camera matrices used for projection, the
+   * canvas size and every trail's world points and style. Same hash = same pixels.
+   */
+  _computeTrailSignature(camera) {
+    let hash = 2166136261;
+    const view = camera.matrixWorldInverse.elements;
+    const projection = camera.projectionMatrix.elements;
+    for (let i = 0; i < 16; i++) {
+      hash = _sigNumber(hash, view[i]);
+      hash = _sigNumber(hash, projection[i]);
+    }
+    hash = _sigNumber(hash, this._trailCanvas.width);
+    hash = _sigNumber(hash, this._trailCanvas.height);
+    for (const data of this._trailDataMap.values()) {
+      const { pointsWorld, options } = data;
+      hash = _sigNumber(hash, pointsWorld.length);
+      for (let i = 0; i < pointsWorld.length; i++) {
+        const point = pointsWorld[i];
+        hash = _sigNumber(hash, point.x);
+        hash = _sigNumber(hash, point.y);
+        hash = _sigNumber(hash, point.z);
+      }
+      hash = _sigText(hash, options.startColor);
+      hash = _sigText(hash, options.midColor);
+      hash = _sigText(hash, options.endColor);
+      hash = _sigText(hash, options.color);
+      hash = _sigNumber(hash, options.width ?? -1);
+      hash = _sigNumber(hash, options.burst ?? -1);
+      hash = _sigNumber(hash, options.opacity ?? -1);
+    }
+    return hash;
+  }
+
+  /**
    * Draw all active trails to the canvas in one pass. Called once per frame from update().
    * This replaces the SVG per-entity DOM approach with a single clearRect + canvas strokes.
+   *
+   * The canvas keeps its pixels between frames, so a frame whose inputs are identical to the last
+   * drawn one is skipped, and the canvas is wiped exactly once when the last trail goes away.
    */
   _flushTrailCanvas(camera) {
     const ctx = this._trailCtx;
@@ -787,8 +1023,13 @@ export class HUD {
         ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
         this._trailCanvasDirty = false;
       }
+      this._trailSignature = null;
       return;
     }
+
+    const signature = this._computeTrailSignature(camera);
+    if (signature === this._trailSignature) return; // nothing changed since the last draw
+    this._trailSignature = signature;
 
     const cw = this._trailCanvas.width;
     const ch = this._trailCanvas.height;
@@ -802,7 +1043,7 @@ export class HUD {
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      for (const [, data] of this._trailDataMap) {
+      for (const data of this._trailDataMap.values()) {
         const { pointsWorld, options } = data;
         const projected = this._compressTrailPoints(this._projectTrailPoints(pointsWorld, camera));
         if (projected.length < 2) continue;
@@ -848,8 +1089,10 @@ export class HUD {
   clearKnockbackTrails() {
     this._trailDataMap?.clear();
     const ctx = this._trailCtx;
-    if (ctx) ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
+    // Only wipe the canvas if something is actually on it.
+    if (ctx && this._trailCanvasDirty) ctx.clearRect(0, 0, this._trailCanvas.width, this._trailCanvas.height);
     this._trailCanvasDirty = false;
+    this._trailSignature = null;
   }
 
   showDamageNumber() { /* removed — damage numbers not used in this game mode */ }
@@ -880,6 +1123,11 @@ export class HUD {
     // Round-loss is rendered as a fullscreen round overlay in Game; drawing it
     // here duplicates messaging and can visually stack alerts.
     if (variant === 'round-loss') return;
+    // The title-screen demo battle must not queue alerts that would pop up in the real round.
+    if (this._attractMode === true) return;
+
+    // A first-round hint is on screen: it has priority over commentary.
+    if (variant === 'commentary' && this._hintShown) return;
 
     const highPriority = variant === 'round-win' || variant === 'round-loss' || variant === 'mastery';
     if (highPriority) {
@@ -893,6 +1141,70 @@ export class HUD {
     this._alertQueue.push({ message, color, variant });
     this._drainAlertQueue();
   }
+
+  /** Drop every queued and visible alert (used when the player's round starts). */
+  clearAlerts() {
+    if (this._alertQueue) this._alertQueue.length = 0;
+    if (this._activeAlert?.el?.isConnected) this._activeAlert.el.remove();
+    this._activeAlert = null;
+    if (this._captureAlertContainer) {
+      while (this._captureAlertContainer.firstChild) {
+        this._captureAlertContainer.removeChild(this._captureAlertContainer.firstChild);
+      }
+    }
+    this._removeSlotAlerts();
+  }
+
+  /** Commentary alerts sitting in the hint slot (everything in it except the hint itself). */
+  _removeSlotAlerts() {
+    const slot = this._hintSlot;
+    if (!slot) return;
+    for (const child of [...slot.children]) {
+      if (child !== this._hintEl) slot.removeChild(child);
+    }
+  }
+
+  /**
+   * First-round hint in the top-centre slot. Safe to call every frame with the same text. A
+   * hint replaces any commentary on screen and keeps commentary away while it is up.
+   */
+  showHint(text) {
+    const el = this._hintEl;
+    if (!el || typeof text !== 'string' || text === '') return;
+    if (this._hintHideTimer) {
+      clearTimeout(this._hintHideTimer);
+      this._hintHideTimer = null;
+    }
+    if (el.textContent !== text) el.textContent = text;
+    if (this._hintShown) return;
+    this._hintShown = true;
+    this._alertQueue = this._alertQueue.filter((alert) => alert.variant !== 'commentary');
+    if (this._activeAlert?.variant === 'commentary') {
+      this._activeAlert.el?.remove?.();
+      this._activeAlert = null;
+    }
+    this._removeSlotAlerts();
+    el.style.opacity = '1';
+    el.style.transition = 'none';
+    el.style.display = 'block';
+    el.style.animation = 'faHintIn 220ms ease-out';
+  }
+
+  /** Takes the hint away (a short fade). */
+  hideHint() {
+    const el = this._hintEl;
+    if (!el || !this._hintShown) return;
+    this._hintShown = false;
+    el.style.animation = 'none';
+    el.style.transition = 'opacity 200ms ease';
+    el.style.opacity = '0';
+    this._hintHideTimer = setTimeout(() => {
+      this._hintHideTimer = null;
+      if (!this._hintShown) el.style.display = 'none';
+    }, 220);
+  }
+
+  get hintVisible() { return this._hintShown === true; }
 
   _drainAlertQueue() {
     if (this._activeAlert || this._alertQueue.length === 0) return;
@@ -988,7 +1300,22 @@ export class HUD {
       'transform-origin:center',
     ].join(';');
     el.textContent = message;
-    this._captureAlertContainer.appendChild(el);
+    if (variant === 'commentary' && this._hintSlot) {
+      // Commentary sits in the top-centre slot, clear of the player's fairy; long lines wrap.
+      // Same chip as the hints: the pale text has to read on the bright sky and ceiling up here.
+      el.style.whiteSpace = 'normal';
+      el.style.textWrap = 'balance';
+      el.style.background = CHIP_BACKGROUND;
+      el.style.border = '1px solid rgba(143,223,255,0.4)';
+      el.style.borderRadius = '16px';
+      el.style.padding = '7px 16px 8px';
+      el.style.boxShadow = CHIP_SHADOW;
+      el.style.animation = 'faSlotPop 2s ease-out forwards';
+      el.style.fontSize = `${Math.round(parseFloat(style.fontSize) * (this._hintSlotFontScale ?? 1))}px`;
+      this._hintSlot.appendChild(el);
+    } else {
+      this._captureAlertContainer.appendChild(el);
+    }
     this._activeAlert = { el, variant };
     setTimeout(() => {
       el.remove();
@@ -1139,11 +1466,155 @@ export class HUD {
     this._pointerLockHint.style.opacity = '0';
   }
 
-  updateObjectiveScore() {}
+  /** Running score shown in the top-left chip. Safe to call as often as you like. */
+  updateObjectiveScore(score = 0) {
+    this._setScoreValue(score);
+  }
+
+  _setScoreValue(score) {
+    if (!this._scoreValueEl) return;
+    const rounded = Math.round(Number.isFinite(score) ? score : 0);
+    if (rounded === this._scoreShown) return;
+    this._scoreShown = rounded;
+    this._scoreValueEl.textContent = `${rounded}`;
+  }
+
+  /**
+   * Float a "+N" (or "-N") popup near the target the points came from; falls back to the
+   * crosshair when the target is off screen. Rapid hits merge into one popup and gains
+   * within ~1.5 s show a combo label (display only).
+   */
+  showScorePopup(points, worldPos = null) {
+    if (!this._scorePopups || !this._popupLayer || this._attractMode === true) return;
+    const anchor = this._getPopupAnchor(worldPos);
+    const result = this._scorePopups.push(points, performance.now(), anchor.x, anchor.y);
+    if (!result) return;
+    this._renderScorePopup(result.entry);
+    if (result.entry.positive) this._bumpScoreChip();
+  }
+
+  _getPopupAnchor(worldPos) {
+    const w = this._viewW;
+    const h = this._viewH;
+    let x = w * 0.5 + this._crosshairOffsetX;
+    let y = h * 0.5 + this._crosshairOffsetY;
+    const camera = this._renderer?.camera;
+    if (worldPos && camera) {
+      camera.updateMatrixWorld();
+      const state = getViewState(worldPos, camera, this._scratchState);
+      if (isInsideScreen(state, 0.94)) {
+        x = (state.ndcX * 0.5 + 0.5) * w;
+        y = (-state.ndcY * 0.5 + 0.5) * h;
+      }
+    }
+    // a little above the target, and clear of the top widgets and the bottom edge
+    if (this._edgeInsetsDirty && this._teamScoreBadge?.getBoundingClientRect) this._refreshEdgeInsets();
+    const topLimit = Math.max(this._edgeInsets?.top ?? 0, this._topClusterRect?.bottom ?? 0) + 28;
+    return {
+      x: Math.min(w - 60, Math.max(60, x)),
+      y: Math.min(h - 90, Math.max(topLimit, y - 30)),
+    };
+  }
+
+  _renderScorePopup(entry) {
+    const slot = this._popupPool?.[entry.slot];
+    if (!slot) return;
+    const comboLabel = entry.positive ? formatComboLabel(entry.combo) : '';
+    slot.pts.textContent = formatPopupPoints(entry.points);
+    slot.pts.style.color = entry.positive ? '#fff3c9' : '#ffb0bb';
+    slot.combo.textContent = comboLabel;
+    slot.combo.style.display = comboLabel ? 'inline' : 'none';
+    slot.inner.style.fontSize = `${this._popupFontSize ?? 26}px`;
+    slot.root.style.display = 'block';
+    slot.root.style.transform = `translate(${Math.round(entry.x + entry.jitterX)}px, ${Math.round(entry.y)}px) translate(-50%, -50%)`;
+
+    slot.anim?.cancel?.();
+    if (slot.hideTimer) clearTimeout(slot.hideTimer);
+    if (typeof slot.inner.animate === 'function') {
+      slot.anim = slot.inner.animate([
+        { transform: 'translateY(8px) scale(0.6)', opacity: 0 },
+        { transform: 'translateY(-4px) scale(1.18)', opacity: 1, offset: 0.14 },
+        { transform: 'translateY(-14px) scale(1)', opacity: 1, offset: 0.55 },
+        { transform: 'translateY(-54px) scale(1)', opacity: 0 },
+      ], { duration: this._scorePopups.lifetimeMs, easing: 'ease-out', fill: 'forwards' });
+    } else {
+      slot.anim = null;
+      slot.inner.style.opacity = '1';
+      slot.hideTimer = setTimeout(() => { slot.inner.style.opacity = '0'; }, this._scorePopups.lifetimeMs);
+    }
+  }
+
+  _bumpScoreChip() {
+    this._scoreValueEl?.animate?.(
+      [{ transform: 'scale(1)' }, { transform: 'scale(1.24)' }, { transform: 'scale(1)' }],
+      { duration: 240, easing: 'ease-out' },
+    );
+  }
+
+  _clearScorePopups() {
+    this._scorePopups?.clear();
+    for (const slot of this._popupPool ?? []) {
+      slot.anim?.cancel?.();
+      slot.anim = null;
+      if (slot.hideTimer) clearTimeout(slot.hideTimer);
+      slot.hideTimer = null;
+      slot.inner.style.opacity = '0';
+      slot.root.style.display = 'none';
+    }
+  }
+
+  /** Lives row (player-team coloured bubbles); hidden until this is called once. */
+  setLives(current = 0, max = 0) {
+    const safeMax = Math.max(0, Math.round(Number.isFinite(max) ? max : 0));
+    const safeCurrent = THREE.MathUtils.clamp(Math.round(Number.isFinite(current) ? current : 0), 0, safeMax);
+    this._livesState = { current: safeCurrent, max: safeMax };
+    this._renderLives();
+  }
+
+  /** Short bump with a warm glow on the lives row, after a life was lost. */
+  pulseLives() {
+    const row = this._livesRow;
+    if (!row || typeof row.animate !== 'function') return;
+    if (row.style) row.style.transformOrigin = 'left center';
+    this._livesPulse?.cancel?.();
+    this._livesPulse = row.animate([
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
+      { transform: 'scale(1.32)', boxShadow: '0 0 18px rgba(255,175,192,0.75), 0 8px 22px rgba(0,0,0,0.30)', borderColor: 'rgba(255,175,192,0.9)', offset: 0.22 },
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
+    ], { duration: 520, iterations: 2, easing: 'ease-out' });
+  }
+
+  _renderLives() {
+    if (!this._livesRow || !this._livesState) return;
+    const { current, max } = this._livesState;
+    const key = `${current}/${max}/${this._allyColor}/${this._livesDotSize}`;
+    if (key === this._livesKey) return;
+    this._livesKey = key;
+    const visible = max > 0;
+    if (visible) {
+      this._livesRow.innerHTML = this._buildTeamDotsMarkup(max, current, this._allyColor, false, this._livesDotSize);
+    }
+    const nextDisplay = visible ? 'flex' : 'none';
+    if (this._livesRow.style.display !== nextDisplay) {
+      this._livesRow.style.display = nextDisplay;
+      this._edgeInsetsDirty = true;
+    }
+  }
 
   setCrosshairTargeting(active = false) {
     if (!this._crosshair?.classList) return;
     this._crosshair.classList.toggle('targeting', active === true);
+  }
+
+  /** Shift the crosshair from the screen centre by whole pixels (0, 0 puts it back). */
+  setCrosshairOffset(dx = 0, dy = 0) {
+    if (!this._crosshair?.style) return;
+    const x = Math.round(Number.isFinite(dx) ? dx : 0);
+    const y = Math.round(Number.isFinite(dy) ? dy : 0);
+    if (x === this._crosshairOffsetX && y === this._crosshairOffsetY) return;
+    this._crosshairOffsetX = x;
+    this._crosshairOffsetY = y;
+    this._crosshair.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
   }
 
   setCrosshairVisible(active = true) {
@@ -1179,10 +1650,12 @@ export class HUD {
     if (this._captureAlertContainer) {
       this._captureAlertContainer.style.display = this._pauseModeActive ? 'none' : 'flex';
     }
+    if (this._hintSlot) this._hintSlot.style.display = this._pauseModeActive ? 'none' : 'flex';
     if (this._masteryOverlay) {
       this._masteryOverlay.style.visibility = this._pauseModeActive ? 'hidden' : 'visible';
     }
     this._refreshInfoPanelLayers();
+    this._applyOverlayLayerVisibility();
     if (this._pauseModeActive) {
       this.hidePointerLockHint();
     }
@@ -1196,44 +1669,375 @@ export class HUD {
     this._refreshInfoPanelLayers();
   }
 
+  /** Widgets that sit on document.body (not inside #hud): round chip, team widget, score, lives. */
+  _getInfoPanels() {
+    return [this._roundProgress, this._teamScoreBadge, this._scoreChip, this._livesRow];
+  }
+
   _refreshInfoPanelLayers() {
     if (!this._roundProgress || !this._teamScoreBadge) return;
 
     this._hud.style.opacity = '1';
-    this._roundProgress.style.opacity = '1';
-    this._teamScoreBadge.style.opacity = '1';
-
-    if (this._pauseModeActive) {
-      this._roundProgress.style.opacity = '0';
-      this._teamScoreBadge.style.opacity = '0';
-      return;
+    const panels = this._getInfoPanels();
+    for (const panel of panels) {
+      if (panel) panel.style.opacity = this._pauseModeActive ? '0' : '1';
     }
+    if (this._pauseModeActive) return;
 
-    if (this._infoPanelFocusMode) {
-      this._roundProgress.style.zIndex = '10011';
-      this._teamScoreBadge.style.zIndex = '10012';
-      if (this._introHintsLayer) this._introHintsLayer.style.zIndex = '10010';
-      return;
-    }
-
-    this._roundProgress.style.zIndex = '133';
-    this._teamScoreBadge.style.zIndex = '132';
-    if (this._introHintsLayer) this._introHintsLayer.style.zIndex = '131';
+    // While the respawn overlay is up the info panels are lifted above it.
+    const focus = this._infoPanelFocusMode;
+    this._roundProgress.style.zIndex = focus ? '10011' : '133';
+    this._teamScoreBadge.style.zIndex = focus ? '10012' : '132';
+    if (this._scoreChip) this._scoreChip.style.zIndex = focus ? '10012' : '132';
+    if (this._livesRow) this._livesRow.style.zIndex = focus ? '10012' : '132';
   }
 
+  /**
+   * The title screen shows a demo battle: hide the gameplay widgets and alerts there, and
+   * start fresh (no demo alerts, popups or hint timer) when the real round begins.
+   */
+  setAttractMode(active = false) {
+    const next = active === true;
+    if (this._attractMode === next) return;
+    this._attractMode = next;
+
+    for (const panel of this._getInfoPanels()) {
+      if (panel) panel.style.visibility = next ? 'hidden' : 'visible';
+    }
+    if (this._captureAlertContainer) {
+      this._captureAlertContainer.style.visibility = next ? 'hidden' : 'visible';
+    }
+    if (this._hintSlot) this._hintSlot.style.visibility = next ? 'hidden' : 'visible';
+    // The title screen explains the controls in its cards; the corner hint (pause / brake keys)
+    // belongs to the round and would sit on top of the cards on small screens.
+    if (this._menuHint) this._menuHint.style.visibility = next ? 'hidden' : 'visible';
+    if (next) this.hideCloudDanger();
+    this._applyOverlayLayerVisibility();
+    this.clearAlerts();
+    this._clearScorePopups();
+
+    if (next) {
+      this._resetMenuHint();
+    } else {
+      this._scheduleMenuHintFade();
+    }
+  }
+
+  /** Kept under its old name: Game passes `startFlow.shouldSpectate()` here every frame. */
   setIntroHintsVisible(active = false) {
-    this._introHintsVisible = false;
-    if (!this._introHintsLayer) return;
-    this._introHintsLayer.style.display = 'none';
+    this.setAttractMode(active);
+  }
+
+  _applyOverlayLayerVisibility() {
+    const hidden = this._attractMode === true || this._pauseModeActive === true;
+    const visibility = hidden ? 'hidden' : 'visible';
+    if (this._edgeLayer) this._edgeLayer.style.visibility = visibility;
+    if (this._popupLayer) this._popupLayer.style.visibility = visibility;
+  }
+
+  /** Text of the corner controls hint (#menu-hint), set by Game for the input mode. */
+  setMenuHintText(text) {
+    if (!this._menuHint || typeof text !== 'string') return;
+    if (this._menuHint.textContent !== text) this._menuHint.textContent = text;
+  }
+
+  _resetMenuHint() {
+    if (this._menuHintTimer) clearTimeout(this._menuHintTimer);
+    this._menuHintTimer = null;
+    if (!this._menuHint) return;
+    this._menuHint.style.transition = 'none';
+    this._menuHint.style.opacity = '1';
+  }
+
+  /** The "Menu: right click / space" hint stays for a few seconds, then fades away. */
+  _scheduleMenuHintFade() {
+    if (this._menuHintTimer) clearTimeout(this._menuHintTimer);
+    this._menuHintTimer = null;
+    if (!this._menuHint) return;
+    this._menuHint.style.transition = 'opacity 700ms ease';
+    this._menuHint.style.opacity = '1';
+    this._menuHintTimer = setTimeout(() => {
+      this._menuHintTimer = null;
+      if (this._menuHint) this._menuHint.style.opacity = '0';
+    }, MENU_HINT_FADE_DELAY_MS);
   }
 
   hide() {
     this._hud.style.opacity = '0';
     this.hideCloudDanger();
     this.clearKnockbackTrails();
-    this.setIntroHintsVisible(false);
   }
   show() { this._hud.style.opacity = '1'; }
+
+  // ---------------------------------------------------------------------------
+  // Edge indicators: arrows at the screen edge that point at the nearest enemy (only
+  // when none is in frame) and at the cloud (whenever it is out of frame).
+  // ---------------------------------------------------------------------------
+
+  _createEdgeIndicators() {
+    this._edgeLayer = document.createElement('div');
+    this._edgeLayer.style.cssText = 'position:fixed;inset:0;z-index:131;pointer-events:none;overflow:hidden';
+    this._enemyMarker = this._createEdgeMarker('#ff7a2b', 'rgba(72,24,0,0.92)', 'rgba(255,122,43,0.55)', false);
+    this._cloudMarker = this._createEdgeMarker('#f6faff', 'rgba(10,18,32,0.9)', 'rgba(220,236,255,0.5)', true);
+    this._edgeLayer.appendChild(this._enemyMarker.root);
+    this._edgeLayer.appendChild(this._cloudMarker.root);
+    this._hud.appendChild(this._edgeLayer);
+
+    this._edgeViewport = { width: this._viewW, height: this._viewH };
+    this._edgeInsets = computeEdgeInsets(this._edgeViewport, {});
+    this._edgeBounds = { left: 0, right: 0, top: 0, bottom: 0, cx: 0, cy: 0 };
+    this._topClusterRect = { left: 0, right: 0, top: 0, bottom: 0 };
+    this._cloudBadgeRect = { left: 0, right: 0, top: 0, bottom: 0 };
+    this._avoidRects = [this._topClusterRect, null];
+    this._enemyPlaced = { x: 0, y: 0, angle: 0 };
+    this._cloudPlaced = { x: 0, y: 0, angle: 0 };
+    this._edgeInsetsDirty = true;
+    this._applyEdgeMarkerSize();
+    this._applyOverlayLayerVisibility();
+  }
+
+  _createEdgeMarker(fill, stroke, glow, withLabel) {
+    const root = document.createElement('div');
+    root.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity 140ms ease;will-change:transform,opacity';
+    const arrow = document.createElement('div');
+    arrow.style.cssText = 'position:absolute;will-change:transform';
+    const glyph = document.createElement('div');
+    glyph.style.cssText = `width:100%;height:100%;filter:drop-shadow(0 0 5px ${glow}) drop-shadow(0 2px 3px rgba(0,0,0,0.5))`;
+    glyph.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" style="display:block;overflow:visible"><path d="M12 3.5 L20.5 20 L3.5 20 Z" fill="${fill}" stroke="${stroke}" stroke-width="2.4" stroke-linejoin="round"/></svg>`;
+    arrow.appendChild(glyph);
+    root.appendChild(arrow);
+
+    let label = null;
+    if (withLabel) {
+      label = document.createElement('div');
+      label.style.cssText = [
+        'position:absolute',
+        'left:0',
+        'top:0',
+        'padding:3px 8px',
+        'border-radius:999px',
+        `background:${CHIP_BACKGROUND}`,
+        `border:1px solid ${glow}`,
+        `color:${fill}`,
+        `font:900 11px/1 ${HUD_FONT}`,
+        'letter-spacing:0.9px',
+        'text-transform:uppercase',
+        'white-space:nowrap',
+        'font-variant-numeric:tabular-nums',
+        'will-change:transform',
+      ].join(';');
+      root.appendChild(label);
+    }
+    return {
+      root, arrow, glyph, label, visible: false, x: NaN, y: NaN, deg: NaN, pulse: false,
+      labelText: '', labelShown: null, lx: NaN, ly: NaN,
+    };
+  }
+
+  _applyEdgeMarkerSize() {
+    const size = this._edgeMarkerSize ?? EDGE_MARKER_SIZE;
+    for (const marker of [this._enemyMarker, this._cloudMarker]) {
+      if (!marker) continue;
+      marker.arrow.style.width = `${size}px`;
+      marker.arrow.style.height = `${size}px`;
+      marker.arrow.style.left = `${-size / 2}px`;
+      marker.arrow.style.top = `${-size / 2}px`;
+      if (marker.label) marker.label.style.fontSize = size <= 24 ? '10px' : size >= 32 ? '13px' : '11px';
+      marker.lx = NaN;
+    }
+  }
+
+  /** Re-measure the widgets the arrow ring has to stay clear of (layout read; rare). */
+  _refreshEdgeInsets() {
+    this._edgeInsetsDirty = false;
+    const width = this._viewW;
+    const height = this._viewH;
+    const half = (this._edgeMarkerSize ?? EDGE_MARKER_SIZE) / 2;
+
+    let cornersBottom = 0;
+    for (const el of [this._scoreChip, this._roundProgress, this._livesRow]) {
+      if (!el || el.style.display === 'none') continue;
+      cornersBottom = Math.max(cornersBottom, el.getBoundingClientRect().bottom);
+    }
+    const teamRect = this._teamScoreBadge.getBoundingClientRect();
+
+    this._edgeViewport.width = width;
+    this._edgeViewport.height = height;
+    this._edgeInsets = computeEdgeInsets(this._edgeViewport, { topReserve: cornersBottom + half + 8 });
+
+    const cluster = this._topClusterRect;
+    cluster.left = teamRect.left - 10;
+    cluster.right = teamRect.right + 10;
+    cluster.top = 0;
+    cluster.bottom = teamRect.bottom + 6;
+    const badge = this._cloudBadgeRect;
+    badge.left = width * 0.5 - 76;
+    badge.right = width * 0.5 + 76;
+    badge.top = cluster.bottom;
+    badge.bottom = cluster.bottom + 38;
+  }
+
+  _hideEdgeMarker(marker) {
+    if (!marker || !marker.visible) return;
+    marker.visible = false;
+    marker.root.style.opacity = '0';
+    if (marker.pulse) {
+      marker.pulse = false;
+      marker.glyph.classList.remove('fa-edge-pulse');
+    }
+  }
+
+  _showEdgeMarker(marker, placed, labelText = '', pulse = false) {
+    const px = Math.round(placed.x);
+    const py = Math.round(placed.y);
+    if (!marker.visible) {
+      marker.visible = true;
+      marker.root.style.opacity = '1';
+    }
+    if (px !== marker.x || py !== marker.y) {
+      marker.x = px;
+      marker.y = py;
+      marker.root.style.transform = `translate3d(${px}px,${py}px,0)`;
+    }
+    const deg = Math.round(placed.angle * (180 / Math.PI));
+    if (deg !== marker.deg) {
+      marker.deg = deg;
+      marker.arrow.style.transform = `rotate(${deg}deg)`;
+    }
+    if (pulse !== marker.pulse) {
+      marker.pulse = pulse;
+      marker.glyph.classList.toggle('fa-edge-pulse', pulse);
+    }
+    if (marker.label) {
+      if (labelText !== marker.labelText) {
+        marker.labelText = labelText;
+        marker.label.textContent = labelText;
+      }
+      // keep the label on the inner side of the arrow, clear of the screen edge
+      const size = this._edgeMarkerSize ?? EDGE_MARKER_SIZE;
+      const ux = Math.sin(placed.angle);
+      const uy = -Math.cos(placed.angle);
+      const labelHalfW = labelText.length * 3.9 + 9;
+      const labelHalfH = 9;
+      const reach = size * 0.5 + 8;
+      const lx = Math.round(-ux * (reach + Math.abs(ux) * labelHalfW));
+      const ly = Math.round(-uy * (reach + Math.abs(uy) * labelHalfH));
+      if (lx !== marker.lx || ly !== marker.ly || labelText !== marker.labelShown) {
+        marker.lx = lx;
+        marker.ly = ly;
+        marker.labelShown = labelText;
+        marker.label.style.transform = `translate(-50%,-50%) translate(${lx}px,${ly}px)`;
+      }
+    }
+  }
+
+  _updateEdgeIndicators(player, camera, cloud, enemies) {
+    if (!this._edgeLayer || !this._enemyMarker) return;
+    const active = this._attractMode !== true
+      && this._pauseModeActive !== true
+      && !!camera
+      && player.isDead !== true;
+    if (!active) {
+      this._hideEdgeMarker(this._enemyMarker);
+      this._hideEdgeMarker(this._cloudMarker);
+      return;
+    }
+
+    camera.updateMatrixWorld();
+    if (this._edgeInsetsDirty) this._refreshEdgeInsets();
+    const state = this._scratchState;
+
+    // Enemy arrow: only when no enemy is in frame. Hysteresis keeps it from flickering
+    // when an enemy hovers on the border of the frame.
+    let nearest = null;
+    let nearestSq = Infinity;
+    let nearDirX = 0;
+    let nearDirY = 0;
+    let anyInFrame = false;
+    const enemyLimit = this._enemyMarker.visible
+      ? ENEMY_IN_FRAME_MARGIN - 0.06
+      : Math.min(1, ENEMY_IN_FRAME_MARGIN + 0.05);
+    if (enemies) {
+      for (let i = 0; i < enemies.length; i++) {
+        const enemy = enemies[i];
+        if (!enemy?.position) continue;
+        getViewState(enemy.position, camera, state);
+        if (isInsideScreen(state, enemyLimit)) {
+          anyInFrame = true;
+          break;
+        }
+        const distSq = enemy.position.distanceToSquared(player.position);
+        if (distSq < nearestSq) {
+          nearestSq = distSq;
+          nearest = enemy;
+          nearDirX = state.dirX;
+          nearDirY = state.dirY;
+        }
+      }
+    }
+    const showEnemy = !anyInFrame && nearest !== null;
+
+    // Cloud arrow: whenever the cloud head is out of frame.
+    let showCloud = false;
+    let cloudGap = 0;
+    let cloudDirX = 0;
+    let cloudDirY = 0;
+    if (cloud?.position && (typeof cloud.isActive !== 'function' || cloud.isActive())) {
+      getViewState(cloud.position, camera, state);
+      const radius = cloud.radius ?? 0;
+      // the head is big: count it as on screen until it has (almost) left the frame
+      const apparent = state.behind
+        ? 0
+        : Math.min(3, (radius * Math.abs(camera.projectionMatrix.elements[5])) / Math.max(state.depth, 0.5));
+      const limit = (this._cloudMarker.visible ? 0.9 : 1) + apparent;
+      showCloud = !isInsideScreen(state, limit);
+      if (showCloud) {
+        cloudDirX = state.dirX;
+        cloudDirY = state.dirY;
+        const playerRadius = player.getCloudCaptureRadius?.() ?? player.radius ?? 0;
+        cloudGap = Math.max(0, cloud.position.distanceTo(player.position) - radius - playerRadius);
+      }
+    }
+
+    const viewport = this._edgeViewport;
+    const insets = this._edgeInsets;
+    const half = (this._edgeMarkerSize ?? EDGE_MARKER_SIZE) / 2;
+    const cornerRadius = Math.min(viewport.width, viewport.height) * 0.09;
+    const minX = insets.left;
+    const maxX = viewport.width - insets.right;
+    this._avoidRects[1] = this._cloudDangerBadge.style.display !== 'none' ? this._cloudBadgeRect : null;
+
+    const enemyPlaced = this._enemyPlaced;
+    const cloudPlaced = this._cloudPlaced;
+    if (showEnemy) {
+      placeOnEdge(nearDirX, nearDirY, viewport, insets, cornerRadius, enemyPlaced);
+      enemyPlaced.x = slideClearOfRects(enemyPlaced.x, enemyPlaced.y, half, this._avoidRects, minX, maxX);
+    }
+    if (showCloud) {
+      placeOnEdge(cloudDirX, cloudDirY, viewport, insets, cornerRadius, cloudPlaced);
+      cloudPlaced.x = slideClearOfRects(cloudPlaced.x, cloudPlaced.y, half, this._avoidRects, minX, maxX);
+    }
+    if (showEnemy && showCloud) {
+      const bounds = this._edgeBounds;
+      bounds.left = minX;
+      bounds.right = maxX;
+      bounds.top = insets.top;
+      bounds.bottom = viewport.height - insets.bottom;
+      bounds.cx = viewport.width * 0.5;
+      bounds.cy = viewport.height * 0.5;
+      separateMarkers(enemyPlaced, cloudPlaced, half * 2.6, bounds);
+    }
+
+    if (showEnemy) this._showEdgeMarker(this._enemyMarker, enemyPlaced);
+    else this._hideEdgeMarker(this._enemyMarker);
+
+    if (showCloud) {
+      const text = cloudGap < 10 ? `${cloudGap.toFixed(1)} m` : `${Math.round(cloudGap)} m`;
+      this._showEdgeMarker(this._cloudMarker, cloudPlaced, `Cloud ${text}`, cloudGap < CLOUD_PULSE_DISTANCE);
+    } else {
+      this._hideEdgeMarker(this._cloudMarker);
+    }
+  }
 
   _worldToScreen(worldPos, camera) {
     if (!camera) return null;
