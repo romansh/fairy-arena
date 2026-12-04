@@ -3,12 +3,17 @@ import {
   CURSOR_DEAD_ZONE,
   CURSOR_FULL_DEFLECTION,
   TOUCH_STICK_BASE_RADIUS_PX,
+  KEY_RAMP_SEC,
+  KEY_RAMP_START,
   TOUCH_STICK_DEAD_ZONE,
   clampToRadius,
+  createKeyRamp,
   cursorSteer,
   getTouchStickRadius,
+  keyRampShare,
   shapeSteerAxis,
   stickSteer,
+  updateKeyRamp,
 } from '../src/core/steering.js';
 
 describe('shapeSteerAxis', () => {
@@ -106,5 +111,57 @@ describe('touch stick', () => {
     const clamped = clampToRadius(300, 400, 70);
     expect(Math.hypot(clamped.x, clamped.y)).toBeCloseTo(70, 9);
     expect(clamped.x / clamped.y).toBeCloseTo(0.75, 9);
+  });
+});
+
+describe('key ramp', () => {
+  const DT = 1 / 60;
+
+  it('starts at the tap share, eases in and reaches the full rate after the ramp time', () => {
+    expect(keyRampShare(0)).toBe(KEY_RAMP_START);
+    expect(keyRampShare(KEY_RAMP_SEC)).toBe(1);
+    expect(keyRampShare(KEY_RAMP_SEC * 5)).toBe(1);
+    const half = keyRampShare(KEY_RAMP_SEC / 2);
+    // eased in: at half time less than half way up
+    expect(half).toBeGreaterThan(KEY_RAMP_START);
+    expect(half).toBeLessThan((KEY_RAMP_START + 1) / 2);
+  });
+
+  it('gives the first frame of a press the tap share and grows while the key is held', () => {
+    const ramp = createKeyRamp();
+    updateKeyRamp(ramp, { x: 1, y: 0 }, DT);
+    expect(ramp.x).toBe(KEY_RAMP_START);
+    expect(ramp.y).toBe(0);
+    let previous = ramp.x;
+    for (let i = 0; i < 10; i++) {
+      updateKeyRamp(ramp, { x: 1, y: 0 }, DT);
+      expect(ramp.x).toBeGreaterThan(previous);
+      previous = ramp.x;
+    }
+    for (let i = 0; i < 30; i++) updateKeyRamp(ramp, { x: 1, y: 0 }, DT);
+    expect(ramp.x).toBe(1);
+  });
+
+  it('is zero at once on release, and a new press or the opposite key starts gently again', () => {
+    const ramp = createKeyRamp();
+    for (let i = 0; i < 40; i++) updateKeyRamp(ramp, { x: -1, y: 1 }, DT);
+    expect(ramp.x).toBe(-1);
+    expect(ramp.y).toBe(1);
+
+    updateKeyRamp(ramp, { x: 0, y: 1 }, DT);
+    expect(ramp.x).toBe(0);
+    expect(ramp.y).toBe(1); // the other axis keeps its own time
+
+    updateKeyRamp(ramp, { x: -1, y: -1 }, DT);
+    expect(ramp.x).toBe(-KEY_RAMP_START);
+    expect(ramp.y).toBe(-KEY_RAMP_START);
+  });
+
+  it('survives a missing key state and a zero or broken frame time', () => {
+    const ramp = createKeyRamp();
+    expect(updateKeyRamp(ramp, null, DT)).toMatchObject({ x: 0, y: 0 });
+    updateKeyRamp(ramp, { x: 1, y: 0 }, NaN);
+    updateKeyRamp(ramp, { x: 1, y: 0 }, 0);
+    expect(ramp.x).toBe(KEY_RAMP_START);
   });
 });

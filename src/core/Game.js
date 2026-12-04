@@ -37,6 +37,7 @@ import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntim
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
+import { createKeyRamp, updateKeyRamp } from './steering.js';
 import { computeCloudDifficulty, applyCloudDifficulty, getRoundBotSpeedMultiplier } from './Difficulty.js';
 import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
 import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
@@ -107,13 +108,23 @@ const _tracerPos = new THREE.Vector3();
 const _crosshairTargetNdc = new THREE.Vector3();
 const _noSteer = { x: 0, y: 0 };
 
-// Keyboard steering (arrow keys / WASD), on top of the mouse. The analog modes (cursor-follow,
-// touch stick) use the same rates and angles scaled by their -1..1 command, so at full
-// deflection they turn exactly as fast as the keys.
-const KEY_STEER_YAW_RATE = 2.3; // rad/s while left or right is held
+// Analog steering (cursor-follow, touch stick): rates and angles at full deflection, scaled by
+// the -1..1 command.
+const KEY_STEER_YAW_RATE = 2.3; // rad/s at full left / right
 const KEY_STEER_PITCH_RATE = 2.4; // rad/s the nose moves towards the pitch below
-const KEY_STEER_CLIMB_PITCH = 0.36; // nose-up angle while up is held
-const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle while down is held
+const KEY_STEER_CLIMB_PITCH = 0.36; // nose-up angle at full up
+const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle at full down
+// Keyboard steering (arrow keys / WASD), on top of the mouse. A key press ramps up (steering.js):
+// a tap is a small correction, a held key turns faster than the analog modes do. The keys move
+// the heading directly, without the look smoothing, so the turn stops where the key is released.
+const KEY_YAW_RATE = 3.3; // rad/s once left or right has been held for the ramp time
+const KEY_PITCH_RATE = 1.7; // rad/s the nose rises or drops once up / down has been held that long
+const KEY_CLIMB_PITCH = 0.5; // nose-up limit of the keys
+const KEY_DIVE_PITCH = -0.62; // nose-down limit of the keys
+const KEY_PITCH_HOLD_SEC = 0.18; // after up / down is released the nose stays put this long...
+const KEY_PITCH_RETURN_RATE = 1.8; // ...then comes back to level at this rate (rad/s)
+// With up / down released the altitude hold fades in as the nose comes back inside this angle.
+const KEY_LEVEL_PITCH_BAND = 0.12;
 // Lift share of the thrust in free (not level) flight, see applyBalancedFlight's climbAssist.
 const FREE_FLIGHT_CLIMB_ASSIST = 0.42;
 
@@ -415,6 +426,8 @@ export class Game {
     this._targetFacingYaw = 0;
     this._targetLookPitch = 0;
     this._keySteering = false; // true while the keyboard, not the mouse, was the last to steer
+    this._keyRamp = createKeyRamp(); // how long each steering key has been held (see steering.js)
+    this._keyPitchIdleSec = KEY_PITCH_HOLD_SEC; // seconds since up / down was released
     this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
@@ -4211,6 +4224,30 @@ export class Game {
     this.input.endFrame();
   }
 
+  /**
+   * Up / down keys: while one is held the nose rises or drops at the ramped rate, up to the key
+   * limits, so the length of the press sets the angle. Released, the nose stays for a moment
+   * (taps add up) and then comes back to level. `command` is the ramped key command (-1..1).
+   */
+  _applyKeyPitch(command, dt) {
+    let pitch = this._targetLookPitch;
+    if (command !== 0) {
+      this._keyPitchIdleSec = 0;
+      // A pitch the mouse left outside the key limits is not snapped back, only not pushed further.
+      pitch = clamp(pitch + command * KEY_PITCH_RATE * dt, Math.min(pitch, KEY_DIVE_PITCH), Math.max(pitch, KEY_CLIMB_PITCH));
+    } else {
+      this._keyPitchIdleSec = (this._keyPitchIdleSec ?? KEY_PITCH_HOLD_SEC) + dt;
+      if (this._keyPitchIdleSec >= KEY_PITCH_HOLD_SEC) {
+        const step = KEY_PITCH_RETURN_RATE * dt;
+        pitch -= clamp(pitch, -step, step);
+      }
+    }
+    const delta = pitch - this._targetLookPitch;
+    if (delta === 0) return;
+    this._targetLookPitch = pitch;
+    this.player.lookPitch += delta;
+  }
+
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
@@ -4227,9 +4264,13 @@ export class Game {
     else if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
     else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
     const analogSteering = analogMode && !this._keySteering;
+    // The keys ramp up while held (a tap is a fine correction, a hold a fast turn).
+    const keyRamp = updateKeyRamp(this._keyRamp ??= createKeyRamp(), analogSteering ? _noSteer : keys, dt);
     const steer = analogSteering ? analog : keys;
+    const keyYaw = keyRamp.x * KEY_YAW_RATE * dt;
+    const analogYaw = analogSteering ? analog.x * KEY_STEER_YAW_RATE * dt : 0;
     // First-round hint "steer": the heading change the player asked for (not the wall assist's).
-    this._onboarding?.addTurn(Math.abs(lookDelta.x) * this._lookSensitivity + Math.abs(steer.x) * KEY_STEER_YAW_RATE * dt);
+    this._onboarding?.addTurn(Math.abs(lookDelta.x) * this._lookSensitivity + Math.abs(keyYaw) + Math.abs(analogYaw));
 
     // Wall assist: near the arena wall the heading eases along it instead of into it.
     this._targetFacingYaw = applyWallSteerAssist(this.player, this._targetFacingYaw, dt, lookDelta.x !== 0 || steer.x !== 0);
@@ -4239,10 +4280,10 @@ export class Game {
       this._targetFacingYaw -= lookDelta.x * this._lookSensitivity;
       this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * this._lookSensitivity * 1.52, -0.86, 0.56);
 
-      // Keys, cursor, stick: left/right turn at a steady rate scaled by the command, so
-      // up + right flies up and to the right; up/down tilt the nose towards a goal angle.
-      this._targetFacingYaw -= steer.x * KEY_STEER_YAW_RATE * dt;
-      if (this._keySteering || analogSteering) {
+      // Cursor, stick: left/right turn at a rate scaled by the command, up/down tilt the nose
+      // towards a goal angle; both go through the look smoothing below.
+      this._targetFacingYaw -= analogYaw;
+      if (analogSteering) {
         const pitchGoal = steer.y >= 0 ? steer.y * KEY_STEER_CLIMB_PITCH : -steer.y * KEY_STEER_DIVE_PITCH;
         const pitchStep = KEY_STEER_PITCH_RATE * dt;
         this._targetLookPitch += clamp(pitchGoal - this._targetLookPitch, -pitchStep, pitchStep);
@@ -4253,22 +4294,34 @@ export class Game {
       const smoothingAlpha = Math.min(1, this._lookSmoothingFactor * dt * 60); // normalize to 60fps
       this.player.facingYaw += (this._targetFacingYaw - this.player.facingYaw) * smoothingAlpha;
       this.player.lookPitch += (this._targetLookPitch - this.player.lookPitch) * smoothingAlpha;
+
+      // Keys: the ramp already is the smoothing, so they move the goal and the fairy together.
+      // Smoothed again, the view would lag behind and keep turning after the key is released.
+      if (keyYaw !== 0) {
+        this._targetFacingYaw -= keyYaw;
+        this.player.facingYaw -= keyYaw;
+      }
+      if (this._keySteering) this._applyKeyPitch(keyRamp.y, dt);
     }
 
-    // With the keys released a keyboard pilot holds altitude: digital keys cannot
-    // make the constant small corrections a mouse does to keep from climbing or sinking.
+    // With up / down released a keyboard pilot holds altitude: digital keys cannot make the
+    // constant small corrections a mouse does to keep from climbing or sinking. The hold fades
+    // in while the nose comes back to level, so the climb or dive ends smoothly.
     const handoff = this.startFlow?.isHandoff?.() === true;
-    const keyLevelFlight = this._keySteering && steer.y === 0 && !handoff;
+    const keyLevel = this._keySteering && steer.y === 0 && !handoff
+      ? 1 - Math.min(1, Math.abs(this._targetLookPitch) / KEY_LEVEL_PITCH_BAND)
+      : 0;
     // Analog: centred holds altitude like released keys, and that hold fades out as the
     // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
     // dive instead of a jump from "level" to the free-flight lift.
     const analogLevel = analogSteering && !handoff ? 1 - Math.min(1, Math.abs(steer.y)) : 0;
+    const levelShare = Math.max(keyLevel, analogLevel);
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
-    if (keyLevelFlight) {
-      _playerMoveDir.y = 0;
+    if (keyLevel > 0) {
+      _playerMoveDir.y *= 1 - keyLevel;
     }
     if (this.startFlow?.isHandoff?.()) {
       _playerMoveDir.y = Math.max(_playerMoveDir.y, 0.12);
@@ -4281,8 +4334,8 @@ export class Game {
     // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
     const levelClimbAssist = -GRAVITY / playerThrust;
     let climbAssist = FREE_FLIGHT_CLIMB_ASSIST;
-    if (keyLevelFlight) climbAssist = levelClimbAssist;
-    else if (analogLevel > 0) climbAssist += (levelClimbAssist - FREE_FLIGHT_CLIMB_ASSIST) * analogLevel;
+    if (levelShare >= 1) climbAssist = levelClimbAssist;
+    else if (levelShare > 0) climbAssist += (levelClimbAssist - FREE_FLIGHT_CLIMB_ASSIST) * levelShare;
 
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
       thrust: playerThrust,
@@ -4291,10 +4344,10 @@ export class Game {
       climbAssist,
       diveAssist: 0.7,
     });
-    if (analogLevel > 0 && _playerMoveDir.y < 0) {
+    if (levelShare > 0 && levelShare < 1 && _playerMoveDir.y < 0) {
       // Nose down gets no lift from climbAssist: cancel gravity by the same share there, so
       // a small downward command sinks gently instead of dropping at full gravity.
-      this.player.velocity.y -= GRAVITY * dt * analogLevel;
+      this.player.velocity.y -= GRAVITY * dt * levelShare;
     }
 
     if (this.startFlow?.isHandoff?.()) {

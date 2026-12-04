@@ -12,6 +12,7 @@ const { StartFlowController } = await import('../src/ui/StartFlowController.js')
 const { getControlCopy } = await import('../src/ui/controlCopy.js');
 const { applyBalancedFlight } = await import('../src/systems/FlightModel.js');
 const { GRAVITY } = await import('../src/constants.js');
+const { KEY_RAMP_START, KEY_RAMP_SEC } = await import('../src/core/steering.js');
 
 // The three ways to play, as Game sees them through Input.
 const MODES = {
@@ -471,13 +472,10 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
 
   beforeEach(() => applyBalancedFlight.mockClear());
 
-  it('full right turns exactly as fast as the right arrow key, left the other way', () => {
+  it('full right turns at the analog rate, left the other way', () => {
     const cursorRight = createPilot({ analog: { active: true, x: 1, y: 0 } });
     cursorRight._handlePlayerInput(DT);
-    const keyRight = createPilot({ keys: { x: 1, y: 0 } });
-    keyRight._handlePlayerInput(DT);
-    expect(cursorRight._targetFacingYaw).toBeLessThan(0);
-    expect(cursorRight._targetFacingYaw).toBeCloseTo(keyRight._targetFacingYaw, 12);
+    expect(cursorRight._targetFacingYaw).toBeCloseTo(-2.3 * DT, 12);
 
     const cursorLeft = createPilot({ analog: { active: true, x: -1, y: 0 } });
     cursorLeft._handlePlayerInput(DT);
@@ -549,11 +547,105 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
     expect(game._targetFacingYaw).toBeLessThan(0);
   });
 
+  describe('keyboard', () => {
+    const frames = (game, count) => { for (let i = 0; i < count; i++) game._handlePlayerInput(DT); };
+    const rampFrames = Math.ceil(KEY_RAMP_SEC / DT) + 2;
+
+    it('a tap is a small correction, a held key ends up turning faster than a full cursor command', () => {
+      const game = createPilot({ keys: { x: 1, y: 0 } });
+      game._handlePlayerInput(DT);
+      expect(game._targetFacingYaw).toBeCloseTo(-KEY_RAMP_START * 3.3 * DT, 12);
+
+      frames(game, rampFrames);
+      const before = game._targetFacingYaw;
+      game._handlePlayerInput(DT);
+      expect(game._targetFacingYaw - before).toBeCloseTo(-3.3 * DT, 12);
+      expect(3.3).toBeGreaterThan(2.3); // the analog full rate
+    });
+
+    it('turns the fairy itself, so the turn stops on the frame the key is released', () => {
+      const keys = { x: -1, y: 0 };
+      const game = createPilot({ keys });
+      frames(game, 30);
+      expect(game.player.facingYaw).toBeGreaterThan(0.5);
+      expect(game.player.facingYaw).toBeCloseTo(game._targetFacingYaw, 12);
+
+      keys.x = 0;
+      const released = game.player.facingYaw;
+      frames(game, 20);
+      expect(game.player.facingYaw).toBe(released);
+    });
+
+    it('switching to the opposite key starts gently again', () => {
+      const keys = { x: 1, y: 0 };
+      const game = createPilot({ keys });
+      frames(game, rampFrames);
+      keys.x = -1;
+      const before = game._targetFacingYaw;
+      game._handlePlayerInput(DT);
+      expect(game._targetFacingYaw - before).toBeCloseTo(KEY_RAMP_START * 3.3 * DT, 12);
+    });
+
+    it('up and down: the length of the press sets the angle, up to the key limits', () => {
+      const tap = createPilot({ keys: { x: 0, y: 1 } });
+      frames(tap, 6); // a 0.1 s tap
+      expect(tap._targetLookPitch).toBeGreaterThan(0.05);
+      expect(tap._targetLookPitch).toBeLessThan(0.1);
+      expect(tap.player.lookPitch).toBeCloseTo(tap._targetLookPitch, 12);
+
+      const up = createPilot({ keys: { x: 0, y: 1 } });
+      frames(up, 60);
+      expect(up._targetLookPitch).toBeCloseTo(0.5, 9);
+
+      const down = createPilot({ keys: { x: 0, y: -1 } });
+      frames(down, 60);
+      expect(down._targetLookPitch).toBeCloseTo(-0.62, 9);
+    });
+
+    it('up + right flies up and to the right', () => {
+      const game = createPilot({ keys: { x: 1, y: 1 } });
+      frames(game, 20);
+      expect(game._targetFacingYaw).toBeLessThan(0);
+      expect(game._targetLookPitch).toBeGreaterThan(0);
+    });
+
+    it('released, the nose stays for a moment, then levels, and the altitude hold fades in', () => {
+      const keys = { x: 0, y: 1 };
+      const game = createPilot({ keys });
+      frames(game, 60);
+      expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12); // free flight while climbing
+
+      keys.y = 0;
+      frames(game, 6); // 0.1 s: still inside the hold
+      expect(game._targetLookPitch).toBeCloseTo(0.5, 9);
+      expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12);
+
+      frames(game, 60);
+      expect(game._targetLookPitch).toBeCloseTo(0, 9);
+      expect(game.player.lookPitch).toBeCloseTo(0, 9);
+      const options = lastFlightOptions();
+      expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9);
+    });
+
+    it('does not snap back a pitch the mouse left beyond the key limits', () => {
+      const keys = { x: 0, y: -1 };
+      const game = createPilot({ keys });
+      game._targetLookPitch = -0.8;
+      game.player.lookPitch = -0.8;
+      frames(game, 10);
+      expect(game._targetLookPitch).toBeCloseTo(-0.8, 9);
+
+      keys.y = 1;
+      frames(game, 10);
+      expect(game._targetLookPitch).toBeGreaterThan(-0.8);
+    });
+  });
+
   it('under pointer lock nothing changes: mouse deltas plus keys, the mouse keeps its pitch', () => {
     const game = createPilot({ look: { x: 10, y: -20 }, keys: { x: 1, y: 0 } });
     game._handlePlayerInput(DT);
     expect(game._keySteering).toBe(false);
-    expect(game._targetFacingYaw).toBeCloseTo(-10 * 0.0032 - 2.3 * DT, 12);
+    expect(game._targetFacingYaw).toBeCloseTo(-10 * 0.0032 - KEY_RAMP_START * 3.3 * DT, 12);
     expect(game._targetLookPitch).toBeCloseTo(20 * 0.0032 * 1.52, 12);
     expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12);
   });
