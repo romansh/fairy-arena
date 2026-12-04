@@ -63,6 +63,7 @@ import {
 } from '../ui/rewardedOffer.js';
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
+import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -262,6 +263,7 @@ export class Game {
     this.renderer = new Renderer(canvas, { context: this._webglContext });
     this.renderer.setArenaConfig(this.arenaConfig);
     this.renderer.onContextLost?.(() => this._handleContextLost());
+    this._setupQuality();
     this.input = new Input(canvas);
     // Mouse capture (pointer lock) or cursor-follow; see setMouseCaptureEnabled.
     this._mouseCaptureEnabled = this._loadMouseCapturePreference();
@@ -387,8 +389,6 @@ export class Game {
     this._holdThrustCooldown = 0;
     this._hitStopTimer = 0;
     this._activeMusicState = 'none';
-    this._frameTimeEmaMs = 16.7;
-    this._fxBudgetScale = 1;
     this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._countedCloudCaptureBotIds = new Set();
     this._lookSensitivity = BASE_LOOK_SENSITIVITY * (this.settings?.get?.('sensitivity') ?? 1);
@@ -1884,7 +1884,13 @@ export class Game {
    * does not stall on shader compilation.
    */
   warmUpRendering(options = {}) {
-    return this.renderer.warmUpShaders(options);
+    // The arena exists now: it gets the tier's trunk material before the shaders compile.
+    this.renderer.syncSceneQuality?.();
+    this._qualitySceneSynced = true;
+    // From HIGH the first automatic step goes to MEDIUM, which only needs the trunk look-alike:
+    // compile it now as well (one program), so that step costs no compile.
+    const extraQualities = this._qualityManager?.getActiveTier?.() === 'high' ? [QUALITY_TIERS.medium] : [];
+    return this.renderer.warmUpShaders({ ...options, extraQualities });
   }
 
   startLoop() {
@@ -2402,22 +2408,97 @@ export class Game {
     this._activeMusicState = nextState;
   }
 
-  _updateRuntimePerformanceBudget(rawDt = 1 / 60) {
-    const frameMs = Math.max(1, rawDt * 1000);
-    // Use separate fast/slow EMAs: fast alpha for rising (detect drops quickly),
-    // slow alpha for recovery (avoid flickering budget scale back up prematurely).
-    const rising = frameMs > this._frameTimeEmaMs;
-    const alpha = rising ? 0.18 : 0.06;
-    this._frameTimeEmaMs = this._frameTimeEmaMs * (1 - alpha) + frameMs * alpha;
+  // --- Rendering quality (tiers and auto selection: see QualityManager.js) ---
 
-    if (this._frameTimeEmaMs > 26) {
-      this._fxBudgetScale = Math.max(0.58, this._fxBudgetScale - rawDt * 0.95);
-    } else if (this._frameTimeEmaMs < 20) {
-      this._fxBudgetScale = Math.min(1, this._fxBudgetScale + rawDt * 0.52);
+  _setupQuality() {
+    this._qualityManager = new QualityManager();
+    this._qualityApplyToken = 0;
+    this._qualityPauseMark = 0;
+    this._qualitySceneSynced = false;
+    // Scene-side settings: the glass tree trunks belong to the arena.
+    this.renderer.onSceneQualityChange?.((state) => {
+      this.arena?.setGlassTransmissionEnabled?.(state.glassTransmission);
+    });
+    // Before the shader warm-up everything applies at once; the warm-up compiles this tier.
+    this.renderer.setQuality?.(this._qualityManager.getActiveSettings(), { deferPrograms: false });
+  }
+
+  /**
+   * Quality preference for a settings UI: 'auto' (default: picks the tier from frame times)
+   * or a fixed 'high' | 'medium' | 'low'. Stored for later sessions; ends a ?quality= override.
+   * @returns {string} the tier in use afterwards
+   */
+  setQualityPreference(preference) {
+    if (!this._qualityManager) return null;
+    const before = this._qualityManager.getActiveTier();
+    const tier = this._qualityManager.setPreference(preference);
+    if (tier !== before) this._applyQualityTier(tier, 'preference');
+    return tier;
+  }
+
+  /** 'auto' | 'high' | 'medium' | 'low' */
+  getQualityPreference() {
+    return this._qualityManager?.getPreference() ?? 'auto';
+  }
+
+  /** The tier in use: 'high' | 'medium' | 'low' (in auto mode the one it picked). */
+  getActiveQualityTier() {
+    return this._qualityManager?.getActiveTier() ?? 'high';
+  }
+
+  _applyQualityTier(tier, reason) {
+    const settings = getQualityTierSettings(tier);
+    const manager = this._qualityManager;
+    this.particles?.setEmissionScale?.(settings.particleEmissionScale);
+    const token = ++this._qualityApplyToken;
+    // Pixel ratio and bloom size change now; program changes after a background compile.
+    const applied = this.renderer?.setQuality?.(settings) ?? Promise.resolve(true);
+    manager?.noteTierApplied(performance.now());
+    Promise.resolve(applied).then((ok) => {
+      if (ok && token === this._qualityApplyToken) manager?.noteTierApplied(performance.now());
+    }).catch((error) => console.error(error));
+    this.analytics?.track?.('quality_changed', { tier, reason });
+  }
+
+  // Frame times count only while a round is really being played.
+  _isQualitySampleEligible() {
+    return Boolean(
+      this.startFlow?.isGameplayActive?.()
+      && !this._freeSpectatorState?.active
+      && !this.respawnFlow?.isBlockingGameplay?.()
+      && this.player && !this.player.isDead
+      && !this._finalVictoryCelebration?.active
+      && !this._roundResetPending
+      && !this._isGamePaused?.()
+      && !this.arenaEditor?.isOpen
+      && !globalThis.document?.hidden
+      && !this.renderer?.isQualityTransitionPending?.(),
+    );
+  }
+
+  // The quality tier replaces the former frame-time EMA "FX budget": particles follow the tier,
+  // and in auto mode the tier follows the measured frame times (QualityManager).
+  _updateRuntimePerformanceBudget() {
+    const manager = this._qualityManager;
+    if (!manager) return;
+    this.particles?.setEmissionScale?.(manager.getActiveSettings().particleEmissionScale);
+    if (!this._qualitySceneSynced) {
+      this.renderer?.syncSceneQuality?.();
+      this._qualitySceneSynced = true;
     }
-
-    this.particles?.setEmissionScale?.(this._fxBudgetScale);
-    this.renderer?.setFxBudgetScale?.(this._fxBudgetScale);
+    const now = performance.now();
+    // A pause opened or closed since the last frame (paused frames never get here).
+    if (this._lastPauseToggleAt !== this._qualityPauseMark) {
+      this._qualityPauseMark = this._lastPauseToggleAt;
+      manager.noteDiscontinuity(now);
+    }
+    // An earned step up waits for a round boundary (between rounds or on the title screen).
+    if (manager.hasPendingStepUp() && (this._roundResetPending || this.startFlow?.shouldSpectate?.())) {
+      const stepUp = manager.takeStepUpAtRoundBoundary(now);
+      if (stepUp) this._applyQualityTier(stepUp.tier, stepUp.reason);
+    }
+    const change = manager.sampleFrame(now, this._isQualitySampleEligible());
+    if (change) this._applyQualityTier(change.tier, change.reason);
   }
 
   _getTrailPalette(entity) {
@@ -3808,6 +3889,7 @@ export class Game {
     // update arena
     t0 = performance.now();
     this.arena.update(dt);
+    this.arena.updateWallProximity?.(roundInteractive ? this.player.position : null, rawDt);
     this.arena.updateWind(dt, physicsEntities, this.particles);
     this.perf.section('arena', performance.now() - t0);
 

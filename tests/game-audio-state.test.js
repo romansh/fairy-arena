@@ -689,14 +689,18 @@ describe('developer controls', () => {
 });
 
 describe('pause menu state and the settings rows', () => {
-  it('shows the player settings, and no Graphics row while the quality API is missing', () => {
+  it('shows the player settings, and the Graphics row only when the quality API exists', () => {
     const game = createGame();
     game.arenaConfig = { shape: 'spherical', width: 48, depth: 48, height: 25, roundCount: 10 };
     game.runtimeTuning = { initialTeamSize: 3 };
     game.settings.set({ musicOn: false, volume: 0.6, sensitivity: 1.5 });
     const state = game._buildPauseSettingsState();
     expect(state).toMatchObject({ soundOn: true, musicOn: false, volume: 0.6, sensitivity: 1.5, mouseCapture: true, showMouseCapture: true, soundMutedByPortal: false });
-    expect(state.graphics).toEqual({ available: false, preference: 'auto', activeTier: null });
+    // Game's own quality API (no quality manager set up in this stub: auto on HIGH)
+    expect(state.graphics).toEqual({ available: true, preference: 'auto', activeTier: 'high' });
+
+    game.setQualityPreference = undefined;
+    expect(game._buildPauseSettingsState().graphics).toEqual({ available: false, preference: 'auto', activeTier: null });
   });
 
   it('shows the Graphics row with the active tier when the quality API exists (stub)', () => {

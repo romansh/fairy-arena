@@ -136,9 +136,82 @@ export function requestWebGLContext(canvas) {
 
 const SHADER_WARMUP_POLL_MS = 32;
 const SHADER_TOUCH_SLICE_MS = 24;
+// Background compiles (a quality switch while the game runs) touch programs in short slices.
+const BACKGROUND_TOUCH_SLICE_MS = 6;
+const BACKGROUND_POLL_MS = 16;
+
+const BLOOM_BASE_STRENGTH = 0.46;
+const CHROMATIC_BASE_AMOUNT = 0.00022;
+// LOW drops the warm rim light and the pink halo at the cloud; a little more ambient light
+// keeps the overall brightness of the scene where it was.
+const REDUCED_LIGHT_AMBIENT_BOOST = 0.07;
+
+/**
+ * Rendering setup of the default (HIGH) tier; see QUALITY_TIERS in QualityManager.js.
+ * Only the fields used by the renderer matter here.
+ */
+const DEFAULT_RENDER_QUALITY = Object.freeze({
+  id: 'high',
+  postProcessing: true,
+  bloomResolutionScale: 1,
+  glassTransmission: true,
+  lightSet: 'full',
+  pixelRatioCap: null,
+  pixelBudget: null,
+});
 
 function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeRenderQuality(settings = {}) {
+  const source = settings ?? {};
+  const scale = Number(source.bloomResolutionScale);
+  const cap = Number(source.pixelRatioCap);
+  const budget = Number(source.pixelBudget);
+  return {
+    id: typeof source.id === 'string' ? source.id : DEFAULT_RENDER_QUALITY.id,
+    postProcessing: source.postProcessing !== false,
+    bloomResolutionScale: Number.isFinite(scale) && scale > 0 ? Math.min(1, scale) : 1,
+    glassTransmission: source.glassTransmission !== false,
+    lightSet: source.lightSet === 'reduced' ? 'reduced' : 'full',
+    pixelRatioCap: source.pixelRatioCap != null && Number.isFinite(cap) && cap > 0 ? cap : null,
+    pixelBudget: source.pixelBudget != null && Number.isFinite(budget) && budget > 0 ? budget : null,
+  };
+}
+
+/**
+ * Settings that change shader programs. Switching any of them makes three.js build new
+ * programs, so the renderer compiles them in the background before switching.
+ * - postProcessing: scene into the composer's buffer vs straight into the canvas (other
+ *   output colour space / tone mapping in every program key)
+ * - lightSet: number of lights is compiled into every lit program
+ * - glassTransmission: trunk material (transmission vs look-alike)
+ */
+function getRenderPipeline(quality) {
+  return {
+    postProcessing: quality.postProcessing,
+    lightSet: quality.lightSet,
+    glassTransmission: quality.glassTransmission,
+  };
+}
+
+function getRenderPipelineKey(pipeline) {
+  return `${pipeline.postProcessing ? 'post' : 'direct'}|${pipeline.lightSet}|${pipeline.glassTransmission ? 'transmission' : 'lookalike'}`;
+}
+
+/**
+ * Drawing-buffer pixel ratio: the device pixel ratio, capped by the viewport class and the
+ * quality tier, and lowered further when the tier has a pixel budget.
+ */
+export function computeRenderPixelRatio({ devicePixelRatio = 1, viewportCap = 1.25, width = 1, height = 1, quality = DEFAULT_RENDER_QUALITY } = {}) {
+  let ratio = Math.min(devicePixelRatio || 1, viewportCap);
+  if (quality?.pixelRatioCap != null) ratio = Math.min(ratio, quality.pixelRatioCap);
+  if (quality?.pixelBudget != null) {
+    const cssPixels = Math.max(1, width) * Math.max(1, height);
+    ratio = Math.min(ratio, Math.max(0.5, Math.sqrt(quality.pixelBudget / cssPixels)));
+  }
+  return ratio;
 }
 
 export class Renderer {
@@ -195,25 +268,41 @@ export class Renderer {
     }
 
     this._composer = new EffectComposer(this.renderer);
+    // The composer keeps the pixel ratio the renderer had when it was created; the HIGH tier
+    // keeps it that way (its look is the reference), lower tiers cap it.
+    this._composerBasePixelRatio = this._composer._pixelRatio ?? this.renderer.getPixelRatio();
     this._composer.setSize(canvas.clientWidth, canvas.clientHeight);
     this._renderPass = new RenderPass(this.scene, this.camera);
     this._bloomPass = new UnrealBloomPass(
       new THREE.Vector2(canvas.clientWidth, canvas.clientHeight),
-      0.46,
+      BLOOM_BASE_STRENGTH,
       0.4,
       0.9,
     );
     this._chromaticPass = new ShaderPass(RGBShiftShader);
-    this._chromaticPass.uniforms.amount.value = 0.00022;
+    this._chromaticPass.uniforms.amount.value = CHROMATIC_BASE_AMOUNT;
     this._chromaticPulse = 0;
     this._composer.addPass(this._renderPass);
     this._composer.addPass(this._bloomPass);
     this._composer.addPass(this._chromaticPass);
 
-    this._bloomBaseStrength = 0.46;
-    this._fxBudgetScale = 1;
+    this._bloomBaseStrength = BLOOM_BASE_STRENGTH;
+
+    // Quality tier (see QualityManager.js). _quality holds the settings applied right away
+    // (pixel ratio, bloom resolution); _pipeline the program-changing part currently in use.
+    this._quality = normalizeRenderQuality(DEFAULT_RENDER_QUALITY);
+    this._pipeline = getRenderPipeline(this._quality);
+    this._pendingPipeline = null;
+    this._qualityToken = 0;
+    this._compiledPipelineKeys = new Set();
+    this._pipelineCompiles = new Map();
+    this._sceneQualityListeners = new Set();
+    this._ambientBoost = 0;
 
     // lights
+    // (Three more point lights - a top glow and two weak accents - used to sit here. With the
+    // physically based falloff their light hardly reached a surface: removing them changes no
+    // pixel by more than 2/255, and each one cost a lighting loop iteration per fragment.)
     this.ambientLight = new THREE.AmbientLight(0xffecfb, 0.62);
     this.scene.add(this.ambientLight);
 
@@ -239,30 +328,17 @@ export class Renderer {
     this.scene.add(rimLight);
     this.rimLight = rimLight;
 
+    // Dropped on the LOW tier (lightSet 'reduced').
     const warmRim = new THREE.DirectionalLight(0xffb1d7, 0.24);
     warmRim.position.set(9, 12, -2);
     this.scene.add(warmRim);
     this.warmRim = warmRim;
 
-    const topGlow = new THREE.PointLight(0xffc7f6, 0.24, 78, 2.2);
-    topGlow.position.set(0, 16, 0);
-    this.scene.add(topGlow);
-    this.topGlow = topGlow;
-
-    const sideAccent = new THREE.PointLight(0x78dcff, 0.2, 38, 1.9);
-    sideAccent.position.set(-12, 8, 10);
-    this.scene.add(sideAccent);
-    this.sideAccent = sideAccent;
-
-    const magentaAccent = new THREE.PointLight(0xff89c8, 0.12, 30, 2.0);
-    magentaAccent.position.set(9, 6, -8);
-    this.scene.add(magentaAccent);
-    this.magentaAccent = magentaAccent;
-
     this.threatLight = new THREE.PointLight(0xc8f3ff, 0.24, 50, 1.55);
     this.threatLight.position.set(0, 10, 0);
     this.scene.add(this.threatLight);
 
+    // Dropped on the LOW tier (lightSet 'reduced').
     this.threatHalo = new THREE.PointLight(0xffb0eb, 0.15, 28, 1.85);
     this.threatHalo.position.set(0, 5.5, 0);
     this.scene.add(this.threatHalo);
@@ -349,8 +425,20 @@ export class Renderer {
     this._lastViewportHeight = h;
     this._applyViewportTuning(w, h);
     this.renderer.setSize(w, h, false);
-    this._composer?.setSize(w, h);
-    this._bloomPass?.setSize(w, h);
+    this._syncComposerSize(w, h);
+  }
+
+  _syncComposerSize(w, h) {
+    const composer = this._composer;
+    if (!composer) return;
+    const quality = this._quality;
+    const ratio = quality.pixelRatioCap == null && quality.pixelBudget == null
+      ? this._composerBasePixelRatio
+      : Math.min(this._composerBasePixelRatio, this.renderer.getPixelRatio());
+    if (composer._pixelRatio !== ratio) composer.setPixelRatio(ratio);
+    composer.setSize(w, h);
+    const scale = quality.bloomResolutionScale;
+    this._bloomPass?.setSize(scale === 1 ? w : Math.max(1, Math.round(w * scale)), scale === 1 ? h : Math.max(1, Math.round(h * scale)));
   }
 
   _ensureViewportSync() {
@@ -450,43 +538,39 @@ export class Renderer {
    * Compiles every shader the current scene and the post-processing chain need
    * before the first frame, without blocking the main thread.
    *
-   * renderer.compileAsync() issues all compiles at once and polls
-   * KHR_parallel_shader_compile, so the driver compiles in the background
-   * while the page stays responsive. Scene materials are compiled for the
-   * composer's render target (tone mapping and sRGB output happen in the final
-   * pass), the final pass for the screen - the same variants the first
-   * composer.render() asks for. Afterwards each program is touched once, a few
-   * per task, so its first use does not stall the first frame either (this is
-   * also what spreads the work when the extension is missing).
+   * renderer.compile() issues all compiles at once; with KHR_parallel_shader_compile
+   * the driver compiles in the background while the page stays responsive and
+   * the readiness of every program is polled. Scene materials are compiled for
+   * the render target the active quality tier draws into (the composer's buffer,
+   * or the canvas when post-processing is off), the post-processing passes for
+   * their targets - the same variants the first frame asks for. Afterwards each
+   * program is touched once, a few per task, so its first use does not stall the
+   * first frame either (this is also what spreads the work when the extension is
+   * missing).
    *
-   * @param {{ onProgress?: (fraction: number) => void, yieldToBrowser?: () => Promise<void> }} [options]
+   * `extraQualities`: further tier settings whose programs are compiled as well,
+   * so a later switch to them costs no compile (e.g. MEDIUM's trunk look-alike).
+   *
+   * @param {{ onProgress?: (fraction: number) => void, yieldToBrowser?: () => Promise<void>, extraQualities?: object[] }} [options]
    * @returns {Promise<boolean>} false when the context was lost meanwhile
    */
-  async warmUpShaders({ onProgress = null, yieldToBrowser = () => waitMs(0) } = {}) {
+  async warmUpShaders({ onProgress = null, yieldToBrowser = () => waitMs(0), extraQualities = [] } = {}) {
     const renderer = this.renderer;
-    if (typeof renderer?.compileAsync !== 'function' || this.isContextLost()) return !this.isContextLost();
+    if (typeof renderer?.compile !== 'function' || this.isContextLost()) return !this.isContextLost();
 
-    const previousTarget = renderer.getRenderTarget();
-    const pending = [];
-    try {
-      renderer.setRenderTarget(this._getSceneRenderTarget());
-      pending.push(renderer.compileAsync(this.scene, this.camera));
-      for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
-        renderer.setRenderTarget(toScreen ? null : this._composer.writeBuffer);
-        pending.push(renderer.compileAsync(new THREE.Mesh(geometry, material), this._getWarmUpQuadCamera()));
-      }
-    } finally {
-      renderer.setRenderTarget(previousTarget);
+    const pipelines = [this._pipeline, ...extraQualities.map((quality) => getRenderPipeline(normalizeRenderQuality(quality)))];
+    const compiledKeys = [];
+    for (const pipeline of pipelines) {
+      const key = getRenderPipelineKey(pipeline);
+      if (compiledKeys.includes(key)) continue;
+      compiledKeys.push(key);
+      this._compilePipelinePrograms(pipeline);
     }
 
-    let compiled = false;
-    const allCompiled = Promise.all(pending).then(() => {
-      compiled = true;
-    });
-    while (!compiled) {
+    while (this._getProgramReadiness() < 1) {
       if (this.isContextLost()) return false;
       onProgress?.(this._getProgramReadiness() * 0.9);
-      await Promise.race([allCompiled, waitMs(SHADER_WARMUP_POLL_MS)]);
+      await waitMs(SHADER_WARMUP_POLL_MS);
     }
 
     const programs = [...(renderer.info?.programs ?? [])];
@@ -500,13 +584,332 @@ export class Renderer {
         sliceStart = performance.now();
       }
     }
+    for (const key of compiledKeys) this._compiledPipelineKeys.add(key);
     onProgress?.(1);
     return !this.isContextLost();
   }
 
-  // Scene materials render into the composer's buffer, not to the screen.
-  _getSceneRenderTarget() {
-    return this._composer ? this._composer.readBuffer : null;
+  // Scene materials render into the composer's buffer, or into the canvas without post-processing.
+  _getSceneRenderTarget(pipeline = this._pipeline) {
+    return pipeline.postProcessing && this._composer ? this._composer.readBuffer : null;
+  }
+
+  /**
+   * Compiles (without waiting) the programs `pipeline` needs: switches the scene to it for the
+   * duration of renderer.compile() and back, nothing is drawn. Returns the programs it created.
+   */
+  _compilePipelinePrograms(pipeline) {
+    const renderer = this.renderer;
+    if (pipeline.lightSet !== this._pipeline.lightSet) {
+      return this._compileUnits(pipeline, this._collectCompileUnits(pipeline), 0).programs;
+    }
+    const before = new Set(renderer.info?.programs ?? []);
+    const current = this._pipeline;
+    const switching = getRenderPipelineKey(pipeline) !== getRenderPipelineKey(current);
+    const previousTarget = renderer.getRenderTarget();
+    try {
+      if (switching) this._setPipelineState(pipeline, { lights: false });
+      renderer.setRenderTarget(this._getSceneRenderTarget(pipeline));
+      renderer.compile(this.scene, this.camera);
+      if (pipeline.postProcessing) {
+        for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
+          renderer.setRenderTarget(toScreen ? null : this._composer.writeBuffer);
+          renderer.compile(new THREE.Mesh(geometry, material), this._getWarmUpQuadCamera());
+        }
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      if (switching) this._setPipelineState(current, { lights: false });
+    }
+    return (renderer.info?.programs ?? []).filter((program) => !before.has(program));
+  }
+
+  /**
+   * Stand-in scene to compile `pipeline`'s programs against: copies of the scene's lights in the
+   * tier's light set (three.js keys lit programs by the number of lights of each kind) and the
+   * scene's fog and environment. The scene's own lights - and the light state its frames are
+   * drawn with - stay untouched, so frames between compile slices do not re-check every lit
+   * material.
+   */
+  _getCompileScene(pipeline) {
+    const scene = (this._compileScene ??= new THREE.Scene());
+    const copies = (this._compileLightCopies ??= new Map());
+    const dropped = [this.warmRim, this.threatHalo];
+    const reduced = pipeline.lightSet === 'reduced';
+    scene.fog = this.scene.fog;
+    scene.environment = this.scene.environment;
+    scene.clear();
+    this.scene.traverse((object) => {
+      if (!object.isLight) return;
+      if (dropped.includes(object) ? reduced : !object.visible) return;
+      let copy = copies.get(object);
+      if (!copy) {
+        copy = object.clone(false);
+        copies.set(object, copy);
+      }
+      copy.visible = true;
+      scene.add(copy);
+    });
+    return scene;
+  }
+
+  // Everything renderer.compile() is called for when compiling a pipeline: each drawable object
+  // of the scene and, with post-processing, the passes' full-screen materials.
+  _collectCompileUnits(pipeline) {
+    const units = [];
+    const sceneTarget = () => this._getSceneRenderTarget(pipeline);
+    this.scene.traverse((object) => {
+      if (object.isMesh || object.isPoints || object.isLine || object.isSprite) {
+        units.push({ object, camera: this.camera, scene: null, target: sceneTarget });
+      }
+    });
+    if (pipeline.postProcessing) {
+      for (const { material, geometry, toScreen } of this._collectPostProcessingMaterials()) {
+        const quad = new THREE.Mesh(geometry, material);
+        units.push({ object: quad, camera: this._getWarmUpQuadCamera(), scene: quad, target: () => (toScreen ? null : this._composer.writeBuffer) });
+      }
+    }
+    return units;
+  }
+
+  /**
+   * Compiles units from `start` on in `pipeline`'s state, nothing is drawn. Stops after
+   * `sliceMs` or, with `oneProgram`, right after a unit created a new program.
+   * @returns {{ next: number, programs: object[] }} the next unit and the programs created
+   */
+  _compileUnits(pipeline, units, start, { sliceMs = Infinity, oneProgram = false } = {}) {
+    const renderer = this.renderer;
+    const programs = renderer.info?.programs ?? [];
+    const before = new Set(programs);
+    const sliceStart = performance.now();
+    const current = this._pipeline;
+    const switching = getRenderPipelineKey(pipeline) !== getRenderPipelineKey(current);
+    const previousTarget = renderer.getRenderTarget();
+    const compileScene = this._getCompileScene(pipeline);
+    let index = start;
+    try {
+      if (switching) this._setPipelineState(pipeline, { lights: false });
+      while (index < units.length) {
+        const unit = units[index++];
+        // left the scene since the units were collected (e.g. a finished effect): skip
+        if (unit.scene === null && !unit.object.parent) continue;
+        const countBefore = programs.length;
+        renderer.setRenderTarget(unit.target());
+        renderer.compile(unit.object, unit.camera, unit.scene ?? compileScene);
+        if (oneProgram && programs.length > countBefore) break;
+        if (performance.now() - sliceStart >= sliceMs) break;
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      if (switching) this._setPipelineState(current, { lights: false });
+    }
+    return { next: index, programs: programs.filter((program) => !before.has(program)) };
+  }
+
+  // Waits until the given programs are compiled (polling KHR_parallel_shader_compile), then
+  // touches them in short slices so their first draw does not block on link / uniform lookup.
+  async _waitForPrograms(programs, sliceMs = BACKGROUND_TOUCH_SLICE_MS, pollMs = SHADER_WARMUP_POLL_MS) {
+    const alive = (program) => program && program.program !== undefined && program.usedTimes !== 0;
+    const isReady = (program) => {
+      try {
+        return !alive(program) || program.isReady?.() !== false;
+      } catch {
+        return true;
+      }
+    };
+    while (!programs.every(isReady)) {
+      if (this.isContextLost()) return false;
+      await waitMs(pollMs);
+    }
+    let sliceStart = performance.now();
+    for (const program of programs) {
+      if (this.isContextLost()) return false;
+      if (!alive(program)) continue;
+      try {
+        program.getUniforms?.();
+        program.getAttributes?.();
+      } catch (error) {
+        console.error(error);
+      }
+      if (performance.now() - sliceStart > sliceMs) {
+        await waitMs(0);
+        sliceStart = performance.now();
+      }
+    }
+    return !this.isContextLost();
+  }
+
+  /**
+   * Background version of _compilePipelinePrograms() for a running game: compiles the scene
+   * object by object in slices of at most `sliceMs`, yielding to the browser in between, and
+   * keeps one new program in flight at a time - the next compile starts once the driver
+   * finished the previous one and it was touched. A program the game itself needs meanwhile
+   * (a new effect) therefore never queues behind a batch of ~25 compiles. Frames rendered in
+   * between still use the current tier.
+   * @returns {Promise<object[]|null>} the programs it created, null when the context was lost
+   */
+  async _compilePipelineProgramsInSlices(pipeline, sliceMs = BACKGROUND_TOUCH_SLICE_MS) {
+    const units = this._collectCompileUnits(pipeline);
+    const created = [];
+    let index = 0;
+    while (index < units.length) {
+      if (this.isContextLost()) return null;
+      const { next, programs } = this._compileUnits(pipeline, units, index, { sliceMs, oneProgram: true });
+      index = next;
+      if (programs.length > 0) {
+        created.push(...programs);
+        if (!(await this._waitForPrograms(programs, sliceMs, BACKGROUND_POLL_MS))) return null;
+      } else if (index < units.length) {
+        await waitMs(0);
+      }
+    }
+    return created;
+  }
+
+  _preparePipeline(pipeline) {
+    const key = getRenderPipelineKey(pipeline);
+    if (this._compiledPipelineKeys.has(key)) return Promise.resolve(true);
+    const inFlight = this._pipelineCompiles.get(key);
+    if (inFlight) return inFlight;
+    const promise = this._compilePipelineProgramsInSlices(pipeline)
+      .then((programs) => programs !== null && !this.isContextLost())
+      .catch((error) => {
+        console.error(error);
+        return false;
+      })
+      .then((ok) => {
+        this._pipelineCompiles.delete(key);
+        if (ok) this._compiledPipelineKeys.add(key);
+        return ok;
+      });
+    this._pipelineCompiles.set(key, promise);
+    return promise;
+  }
+
+  // Puts output settings, scene materials (via listeners) and, with `lights`, the light set into
+  // `pipeline`'s state. Compiles leave the scene's lights alone (see _getCompileScene()).
+  _setPipelineState(pipeline, { lights = true } = {}) {
+    if (lights) {
+      const fullLights = pipeline.lightSet !== 'reduced';
+      if (this.warmRim) this.warmRim.visible = fullLights;
+      if (this.threatHalo) this.threatHalo.visible = fullLights;
+    }
+    // Without post-processing the scene is drawn straight into the canvas. The composer chain
+    // writes linear values to the screen (its last pass neither tone maps nor encodes), so the
+    // direct path does the same to keep every colour where it was.
+    const toneMapping = pipeline.postProcessing ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    const colorSpace = pipeline.postProcessing ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+    if (this.renderer.toneMapping !== toneMapping) this.renderer.toneMapping = toneMapping;
+    if (this.renderer.outputColorSpace !== colorSpace) {
+      // The public setter also re-assigns gl.drawingBufferColorSpace, which is 'srgb' for both
+      // values; the private field avoids touching the context during temporary switches.
+      if ('_outputColorSpace' in this.renderer) this.renderer._outputColorSpace = colorSpace;
+      else this.renderer.outputColorSpace = colorSpace;
+    }
+    this._notifySceneQuality({ glassTransmission: pipeline.glassTransmission });
+  }
+
+  _applyPipeline(pipeline) {
+    this._setPipelineState(pipeline);
+    this._pipeline = pipeline;
+    this._ambientBoost = pipeline.lightSet === 'reduced' ? REDUCED_LIGHT_AMBIENT_BOOST : 0;
+    this._compiledPipelineKeys.add(getRenderPipelineKey(pipeline));
+    if (!pipeline.postProcessing) this._releasePostProcessingTargets();
+  }
+
+  // Frees the GPU memory of the composer and bloom buffers while post-processing is off
+  // (three.js allocates them again on their next use).
+  _releasePostProcessingTargets() {
+    const targets = [
+      this._composer?.renderTarget1,
+      this._composer?.renderTarget2,
+      this._bloomPass?.renderTargetBright,
+      ...(this._bloomPass?.renderTargetsHorizontal ?? []),
+      ...(this._bloomPass?.renderTargetsVertical ?? []),
+    ];
+    for (const target of targets) target?.dispose?.();
+  }
+
+  _notifySceneQuality(state) {
+    for (const listener of [...this._sceneQualityListeners]) {
+      try {
+        listener(state);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+
+  /**
+   * listener({ glassTransmission }) applies scene-side quality settings (materials owned by
+   * other modules). It is also called for a moment while programs of another tier compile.
+   * Returns an unsubscribe function.
+   */
+  onSceneQualityChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._sceneQualityListeners.add(listener);
+    return () => this._sceneQualityListeners.delete(listener);
+  }
+
+  /** Re-sends the current scene-side settings (after the objects they apply to were built). */
+  syncSceneQuality() {
+    this._notifySceneQuality({ glassTransmission: this._pipeline.glassTransmission });
+  }
+
+  /**
+   * Applies a quality tier (see QUALITY_TIERS in QualityManager.js). Pixel ratio and bloom
+   * resolution change at once. Settings that change shader programs (post-processing on/off,
+   * light set, trunk material) switch only after their programs were compiled in the
+   * background, unless they were compiled before or `deferPrograms` is false (start-up, before
+   * the shader warm-up).
+   * @returns {Promise<boolean>} true once the tier is fully in effect, false when superseded
+   *   by a later call or when the context was lost
+   */
+  setQuality(settings, { deferPrograms = true } = {}) {
+    this._quality = normalizeRenderQuality(settings);
+    const token = ++this._qualityToken;
+    if (this._lastViewportWidth > 0) this._syncViewportFromCanvas();
+    else this._applyViewportTuning(this.canvas?.clientWidth || window.innerWidth, this.canvas?.clientHeight || window.innerHeight);
+
+    const pipeline = getRenderPipeline(this._quality);
+    const key = getRenderPipelineKey(pipeline);
+    if (key === getRenderPipelineKey(this._pipeline)) {
+      this._pendingPipeline = null;
+      return Promise.resolve(true);
+    }
+    if (!deferPrograms || this._compiledPipelineKeys.has(key) || this.isContextLost()) {
+      this._pendingPipeline = null;
+      this._applyPipeline(pipeline);
+      return Promise.resolve(!this.isContextLost());
+    }
+    this._pendingPipeline = pipeline;
+    return this._preparePipeline(pipeline).then((ok) => {
+      if (token !== this._qualityToken) return false;
+      this._pendingPipeline = null;
+      if (!ok || this.isContextLost()) return false;
+      this._applyPipeline(pipeline);
+      return true;
+    });
+  }
+
+  /** Compiles the programs of a tier in the background without switching to it. */
+  prepareQuality(settings) {
+    if (this.isContextLost()) return Promise.resolve(false);
+    return this._preparePipeline(getRenderPipeline(normalizeRenderQuality(settings)));
+  }
+
+  /** True while a tier switch waits for its programs or programs compile in the background. */
+  isQualityTransitionPending() {
+    return this._pendingPipeline !== null || this._pipelineCompiles.size > 0;
+  }
+
+  /** The tier settings last passed to setQuality() (pipeline part possibly still pending). */
+  getQuality() {
+    return { ...this._quality };
+  }
+
+  isPostProcessingEnabled() {
+    return this._pipeline.postProcessing === true;
   }
 
   _getProgramReadiness() {
@@ -561,7 +964,13 @@ export class Renderer {
     const mobile = w <= 760 || h <= 520 || this._isMobileUserAgent;
 
     const pixelRatioCap = mobile ? 1.0 : compact ? 1.15 : 1.25;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+    this.renderer.setPixelRatio(computeRenderPixelRatio({
+      devicePixelRatio: window.devicePixelRatio || 1,
+      viewportCap: pixelRatioCap,
+      width: w,
+      height: h,
+      quality: this._quality,
+    }));
 
     const fov = mobile ? 84 : compact ? 80 : this._baseCameraFov;
     this.camera.fov = fov;
@@ -602,7 +1011,6 @@ export class Renderer {
     this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.position.set(offsetX + halfDepth * 0.28, offsetY + this._arenaConfig.height + 14, offsetZ + halfWidth * 0.22);
     getArenaCenterPoint(this._arenaConfig, this._cameraTarget);
-    this.topGlow.position.set(offsetX, offsetY + this._arenaConfig.height - 2, offsetZ);
 
     if (!this._initialCameraPositioned) {
       this._initialCameraPositioned = true;
@@ -708,31 +1116,10 @@ export class Renderer {
     this._chromaticPulse = Math.max(this._chromaticPulse, THREE.MathUtils.clamp(intensity, 0, 1));
   }
 
-  /**
-   * Called from Game._updateRuntimePerformanceBudget to throttle GPU-heavy effects
-   * when frame-time EMA indicates the device is under load (e.g. screen recording).
-   * scale 1.0 = full quality; scale 0.58 = reduced bloom + chromatic.
-   */
-  setFxBudgetScale(scale) {
-    this._fxBudgetScale = THREE.MathUtils.clamp(scale, 0.35, 1);
-    if (!this._bloomPass) return;
-    // Bloom: full strength at scale 1, 55 % at scale 0.35
-    this._bloomPass.strength = this._bloomBaseStrength * THREE.MathUtils.lerp(0.55, 1.0, (this._fxBudgetScale - 0.35) / 0.65);
-    // Chromatic aberration: disable below 0.72 to save the extra shader pass overhead
-    if (this._chromaticPass?.uniforms?.amount) {
-      const chromaticBase = 0.00022;
-      this._chromaticPass.uniforms.amount.value = this._fxBudgetScale >= 0.72
-        ? chromaticBase + this._chromaticPulse * 0.0018
-        : 0;
-    }
-  }
-
   _updateChromaticPulse(dt) {
     this._chromaticPulse = Math.max(0, this._chromaticPulse - dt * 10);
     if (!this._chromaticPass?.uniforms?.amount) return;
-    // Skip when the budget scale has disabled chromatic aberration
-    if ((this._fxBudgetScale ?? 1) < 0.72) return;
-    this._chromaticPass.uniforms.amount.value = 0.00022 + this._chromaticPulse * 0.0018;
+    this._chromaticPass.uniforms.amount.value = CHROMATIC_BASE_AMOUNT + this._chromaticPulse * 0.0018;
   }
 
   updateThreatLighting(dt, cloud) {
@@ -745,10 +1132,11 @@ export class Renderer {
     this.threatHalo.position.lerp(this._tmpThreatHaloPos, dt * 3.1);
     this.threatLight.intensity += ((0.92 * targetIntensity) - this.threatLight.intensity) * dt * 2.6;
     this.threatHalo.intensity += ((0.44 * targetIntensity) - this.threatHalo.intensity) * dt * 2.8;
-    this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06) - this.ambientLight.intensity) * dt * 1.4;
+    this.ambientLight.intensity += ((0.42 - targetIntensity * 0.06 + this._ambientBoost) - this.ambientLight.intensity) * dt * 1.4;
     this.fillLight.intensity += ((0.28 - targetIntensity * 0.04) - this.fillLight.intensity) * dt * 1.5;
-    this.sideAccent.intensity += ((0.14 - targetIntensity * 0.03) - this.sideAccent.intensity) * dt * 1.6;
-    this.magentaAccent.intensity += ((0.06 - targetIntensity * 0.02) - this.magentaAccent.intensity) * dt * 1.6;
+    // The bloom strength starts from its base value every frame and leans a little towards the
+    // threat level (what the former per-frame FX budget call plus this line did at full budget).
+    this._bloomPass.strength = this._bloomBaseStrength;
     this._bloomPass.strength += ((0.28 + targetIntensity * 0.12) - this._bloomPass.strength) * dt * 1.8;
   }
 
@@ -1052,7 +1440,7 @@ export class Renderer {
   render() {
     if (this._contextLost || this.renderer.getContext()?.isContextLost?.()) return;
     this._ensureViewportSync();
-    if (this._composer) {
+    if (this._composer && this._pipeline.postProcessing) {
       this._composer.render();
       return;
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { normalizeArenaConfig } from '../core/ArenaConfig.js';
+import { WallProximityGrid } from './WallProximityGrid.js';
 
 const _textureCache = new Map();
 const _textureVariantCache = new Map();
@@ -1389,6 +1390,12 @@ export function buildArenaShell(configValue, options = {}) {
   if (!options.debug) {
     wallMaterial.side = config.shape === 'rectangular' ? THREE.FrontSide : THREE.BackSide;
     ceilingMaterial.side = THREE.DoubleSide;
+    if (!options.wallMaterial) {
+      // Distance cue when the player flies at the wall (see WallProximityGrid.js).
+      const wallGrid = new WallProximityGrid(config);
+      wallGrid.patchMaterial(wallMaterial);
+      root.userData.wallProximityGrid = wallGrid;
+    }
   }
 
   const ground = createGround(config);

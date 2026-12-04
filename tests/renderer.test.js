@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { FOLLOW_CAMERA_OFFSET, Renderer, buildFollowCameraPose, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
+import { FOLLOW_CAMERA_OFFSET, Renderer, buildFollowCameraPose, computeRenderPixelRatio, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
+import { QUALITY_TIERS } from '../src/core/QualityManager.js';
 
 describe('Renderer follow camera', () => {
   it('uses an over-the-shoulder follow pose instead of a centered chase pose', () => {
@@ -152,5 +153,15 @@ describe('Renderer follow camera', () => {
     renderer._updateChromaticPulse(0.5);
     expect(renderer._chromaticPulse).toBe(0);
     expect(renderer._chromaticPass.uniforms.amount.value).toBeCloseTo(0.00022, 6);
+  });
+
+  it('keeps the HIGH pixel ratio and caps it on lower quality tiers', () => {
+    const base = { devicePixelRatio: 2, viewportCap: 1.25, width: 1920, height: 1080 };
+    expect(computeRenderPixelRatio({ ...base, quality: QUALITY_TIERS.high })).toBe(1.25);
+    expect(computeRenderPixelRatio({ ...base, quality: QUALITY_TIERS.medium })).toBe(1);
+    const low = computeRenderPixelRatio({ ...base, quality: QUALITY_TIERS.low });
+    expect(1920 * 1080 * low * low).toBeLessThanOrEqual(QUALITY_TIERS.low.pixelBudget + 1);
+    expect(computeRenderPixelRatio({ ...base, width: 854, height: 480, quality: QUALITY_TIERS.low })).toBe(1);
+    expect(computeRenderPixelRatio({ ...base, width: 8000, height: 8000, quality: QUALITY_TIERS.low })).toBe(0.5);
   });
 });

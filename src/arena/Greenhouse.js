@@ -209,6 +209,7 @@ export class Greenhouse {
     // One InstancedMesh for the crown orbs of every tree (null until trees exist).
     this._glassTreeCrowns = null;
     this._glassTransmissionEnabled = true;
+    this._wallProximityGrid = null;
     // Camera used to order the tree bubbles by view depth. The first bubble band drawn after an
     // update records the camera rendering the arena (the main view; the arena preview renders
     // later in the frame). Game moves that camera before arena.update(), so the next update reads
@@ -304,6 +305,14 @@ export class Greenhouse {
     return this._glassTransmissionEnabled;
   }
 
+  /**
+   * Wall proximity grid: pass the player's fairy position while a round is played (null hides
+   * the grid). Returns the current grid strength (0..1).
+   */
+  updateWallProximity(position, dt = 1 / 60) {
+    return this._wallProximityGrid?.update(position ?? null, dt) ?? 0;
+  }
+
   _applyTrunkGlassMode(tree) {
     const shell = tree?.trunkShell;
     if (!shell) return;
@@ -341,6 +350,7 @@ export class Greenhouse {
       shellOffset.z,
     );
     this._shellRoot.add(visualShell);
+    this._wallProximityGrid = visualShell.userData?.wallProximityGrid ?? null;
     this._shellBubbleColumns = visualShell.userData?.animatedBubbleColumns ?? [];
     this._shellRoot.userData.animatedAudience = visualShell.userData?.animatedAudience ?? [];
     for (const obstacle of visualShell.userData?.glassColumnObstacles ?? []) {
