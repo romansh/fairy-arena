@@ -19,6 +19,9 @@
     #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; background: radial-gradient(circle at 50% 38%, #f8eefe 0%, #ebdcfb 48%, #d9cdf2 100%); }
     /* Touch: the canvas is the stick area. No page scroll, pinch zoom, double-tap zoom or long-press menu. */
     html, body { overscroll-behavior: none; }
+    /* HUD and overlay text is not selectable: a long press or a drag across the HUD on a phone
+       would otherwise open the text-selection callout over the game. (The boot error text opts back in.) */
+    body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     #game-canvas { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
     #boot-screen {
       position: fixed;
