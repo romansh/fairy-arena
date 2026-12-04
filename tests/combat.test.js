@@ -74,3 +74,23 @@ describe('Combat knockback', () => {
     expect(far.velocity.length()).toBeGreaterThan(15);
   });
 });
+describe('Combat push filter', () => {
+  it('lets the filter change the push before it reaches the target', () => {
+    const combat = new CombatSystem();
+    const seen = [];
+    combat.setPushFilter((target, push) => { seen.push(target); push.set(0, -5, 0); });
+    const victim = {
+      isDead: false, isInvulnerable: false, type: 'bot', teamId: 1, radius: 0.42,
+      position: new THREE.Vector3(), velocity: new THREE.Vector3(),
+    };
+
+    combat.processLaserHit({
+      owner: { type: 'player' }, power: 1, distance: 6,
+      endPoint: new THREE.Vector3(-0.3, 0, 0), direction: new THREE.Vector3(1, 0, 0),
+      hitEntity: victim, sideSign: 1,
+    }, [victim]);
+
+    expect(seen).toEqual([victim]);
+    expect(victim.velocity.toArray()).toEqual([0, -5, 0]);
+  });
+});

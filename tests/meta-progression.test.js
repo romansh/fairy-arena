@@ -312,21 +312,13 @@ describe('MetaProgress', () => {
     expect(meta.profile.balance).toBe(42 + Math.round(5 * 1.08));
   });
 
-  it('doubles the last reward once and reports the bonus', () => {
-    const { meta, analytics } = create();
-    expect(meta.doubleLastReward()).toBe(0); // nothing to double yet
+  it('reports the last reward without any bonus', () => {
+    const { meta } = create();
+    expect(meta.getLastReward()).toBe(null);
     meta.beginRound();
     meta.settleRound({ won: false, roundNumber: 1, stats: { pushes: 25, survivedSec: 60 } });
-    expect(meta.doubleLastReward()).toBe(12);
-    expect(meta.doubleLastReward()).toBe(0);
-    expect(meta.profile.balance).toBe(24);
-    expect(meta.getLastReward()).toEqual({ round: 1, won: false, amount: 12, bonus: 12, doubled: true, total: 24 });
-    expect(meta.rewardView()).toMatchObject({ amount: 12, doubled: true });
-    expect(analytics.track).toHaveBeenCalledWith(META_EVENTS.REWARD_DOUBLED, { round: 1, bonus: 12, balance: 24 });
-
-    meta.beginRound();
-    meta.settleRound({ won: false, roundNumber: 1, stats: {} });
-    expect(meta.getLastReward().doubled).toBe(false); // the next round can be doubled again
+    expect(meta.getLastReward()).toEqual({ round: 1, won: false, amount: 12, total: 12 });
+    expect(meta.rewardView()).toMatchObject({ amount: 12 });
   });
 
   it('after a revive, pays only the rest of the round and counts it once', () => {
@@ -432,9 +424,8 @@ describe('endless difficulty', () => {
 });
 
 describe('reward lines', () => {
-  it('formats the reward, the doubled reward and the hint', () => {
+  it('formats the reward and the hint', () => {
     expect(formatRewardText({ amount: 42 })).toBe('+42 Fairy Dust');
-    expect(formatRewardText({ amount: 42, doubled: true })).toBe('+84 Fairy Dust (x2)');
     expect(formatRewardHint({ missing: 14 })).toBe('14 more for a new look');
     expect(formatRewardHint({ missing: 0 })).toBe('New look ready on the title screen');
     expect(formatRewardHint(null)).toBe('');

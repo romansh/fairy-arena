@@ -5,15 +5,19 @@ import {
   TOUCH_STICK_BASE_RADIUS_PX,
   KEY_RAMP_SEC,
   KEY_RAMP_START,
+  MOUSE_TAKEOVER_COUNTS,
+  MOUSE_TAKEOVER_WINDOW_SEC,
   TOUCH_STICK_DEAD_ZONE,
   clampToRadius,
   createKeyRamp,
+  createMouseTakeover,
   cursorSteer,
   getTouchStickRadius,
   keyRampShare,
   shapeSteerAxis,
   stickSteer,
   updateKeyRamp,
+  updateMouseTakeover,
 } from '../src/core/steering.js';
 
 describe('shapeSteerAxis', () => {
@@ -163,5 +167,44 @@ describe('key ramp', () => {
     updateKeyRamp(ramp, { x: 1, y: 0 }, NaN);
     updateKeyRamp(ramp, { x: 1, y: 0 }, 0);
     expect(ramp.x).toBe(KEY_RAMP_START);
+  });
+});
+
+describe('captured mouse taking the steering back from the keys', () => {
+  const DT = 1 / 60;
+
+  it('a stray count or two from a resting hand is not a move', () => {
+    const state = createMouseTakeover();
+    expect(updateMouseTakeover(state, 1, 0, DT)).toBe(false);
+    for (let i = 0; i < 40; i++) updateMouseTakeover(state, 0, 0, DT);
+    expect(updateMouseTakeover(state, -1, 1, DT)).toBe(false);
+    // one count every half second never adds up
+    for (let k = 0; k < 20; k++) {
+      for (let i = 0; i < 30; i++) updateMouseTakeover(state, 0, 0, DT);
+      expect(updateMouseTakeover(state, 1, 0, DT)).toBe(false);
+    }
+  });
+
+  it('a real move takes over at once, also a slow one within a few frames', () => {
+    expect(updateMouseTakeover(createMouseTakeover(), 12, -3, DT)).toBe(true);
+    const slow = createMouseTakeover();
+    let frames = 0;
+    while (!updateMouseTakeover(slow, 1, 0, DT)) frames++;
+    expect(frames).toBeLessThan(10); // 1 count per frame = 60 counts/s
+  });
+
+  it('only while the mouse moves: a key can take over right after the mouse stops', () => {
+    const state = createMouseTakeover();
+    expect(updateMouseTakeover(state, 40, 0, DT)).toBe(true);
+    expect(updateMouseTakeover(state, 0, 0, DT)).toBe(false);
+    expect(state.travel).toBeGreaterThan(MOUSE_TAKEOVER_COUNTS); // the window still remembers it...
+    for (let i = 0; i < Math.ceil((MOUSE_TAKEOVER_WINDOW_SEC * 4) / DT); i++) updateMouseTakeover(state, 0, 0, DT);
+    expect(updateMouseTakeover(state, 1, 0, DT)).toBe(false); // ...for a short while only
+  });
+
+  it('survives broken input', () => {
+    const state = createMouseTakeover();
+    expect(updateMouseTakeover(state, NaN, undefined, NaN)).toBe(false);
+    expect(Number.isFinite(state.travel)).toBe(true);
   });
 });

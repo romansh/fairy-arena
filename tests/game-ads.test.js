@@ -170,6 +170,47 @@ describe('midgame ad at a won round', () => {
     expect(game.analytics.track).toHaveBeenCalledWith('ad_result', expect.objectContaining({ type: 'midgame', placement: 'round_win', shown: true }));
   });
 
+  it('an ad that took the captured mouse: the overlay is not frozen, the next round waits behind ROUND N / PLAY', async () => {
+    const { game, platform, requests } = await winBreak();
+    game._resetCombatLoop = vi.fn();
+    game.input = { isTouchDevice: false, isPointerLocked: true, wantsPointerLock: true, resetPointerState: vi.fn() };
+    game._pointerLockHeldThisRound = true;
+    game._syncPauseButton = vi.fn();
+    game._refreshPauseMenuSettings = vi.fn();
+    await vi.advanceTimersByTimeAsync(2800);
+
+    platform.emitAdState(true, 'midgame');
+    game.input.isPointerLocked = false; // the ad took the lock
+    platform.emitAdState(false, 'midgame');
+    expect(game._awaitingRelockClick).toBeFalsy(); // still in the break: nothing to hold yet
+
+    requests.midgame[0]({ shown: true });
+    await flush();
+    expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    expect(game._awaitingRelockClick).toBe(true);
+    expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
+    expect(game._isGamePaused()).toBe(true);
+
+    // the click gets the lock back: play
+    game.input.isPointerLocked = true;
+    game._handlePointerLockChange(true);
+    game._updateControlWait();
+    expect(game._isGamePaused()).toBe(false);
+    expect(game._controlWait).toBeNull();
+  });
+
+  it('a captured mouse that kept its lock starts the next round straight away', async () => {
+    const { game, requests } = await winBreak();
+    game._resetCombatLoop = vi.fn();
+    game.input = { isTouchDevice: false, isPointerLocked: true, wantsPointerLock: true };
+    game._pointerLockHeldThisRound = true;
+    await vi.advanceTimersByTimeAsync(2800);
+    requests.midgame[0]({ shown: false, reason: 'adCooldown' });
+    await flush();
+    expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    expect(game._awaitingRelockClick).toBeFalsy();
+  });
+
   it('adds no delay when the ad is not shown: the next round starts within the same task', async () => {
     const { game, platform, requests } = await winBreak();
     game._resetCombatLoop = vi.fn();
@@ -554,7 +595,28 @@ describe('rewarded revive', () => {
       await flush();
 
       expect(game._awaitingRelockClick).toBe(true);
+      expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
       expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a watched revive ad that took the captured mouse waits behind "+1 LIFE / PLAY"', async () => {
+    const { game, requests } = await createAdGame();
+    game._resetCombatLoop = vi.fn();
+    game.input = { isPointerLocked: false, wantsPointerLock: true, isTouchDevice: false };
+    vi.stubGlobal('document', { pointerLockElement: {} });
+    try {
+      loseTheRound(game);
+      clickReviveButton(game);
+      requests.rewarded[0]({ rewarded: true });
+      await flush();
+
+      expect(game._doRespawn).toHaveBeenCalled();
+      expect(game._awaitingRelockClick).toBe(true);
+      expect(game._controlWait).toEqual({ kind: 'lock', revive: true });
+      expect(game._platformLive).toBe(false); // the click reports the start
     } finally {
       vi.unstubAllGlobals();
     }

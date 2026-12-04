@@ -299,6 +299,31 @@ export class HUD {
     this._livesDotSize = 12;
     document.body.appendChild(this._livesRow);
 
+    // The active round boost (src/meta/RoundBoosts.js), under the lives: hidden without one.
+    this._boostChip = document.createElement('div');
+    this._boostChip.setAttribute('data-role', 'boost-chip');
+    this._boostChip.style.cssText = [
+      'position:fixed',
+      'left:16px',
+      'top:84px',
+      'z-index:132',
+      'display:none',
+      'align-items:center',
+      'gap:6px',
+      'padding:4px 11px 4px 8px',
+      'border-radius:999px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(255,228,154,0.45)',
+      `box-shadow:${CHIP_SHADOW}`,
+      `font:900 13px/1 ${HUD_FONT}`,
+      'letter-spacing:0.8px',
+      'text-transform:uppercase',
+      'white-space:nowrap',
+      'pointer-events:none',
+    ].join(';');
+    this._boostChipHtml = '';
+    document.body.appendChild(this._boostChip);
+
     this._scorePopups = new ScorePopupQueue();
     this._popupLayer = document.createElement('div');
     this._popupLayer.style.cssText = 'position:fixed;inset:0;z-index:134;pointer-events:none;overflow:hidden';
@@ -555,6 +580,8 @@ export class HUD {
       this._livesRow.style.padding = mobile ? '4px 8px' : '5px 10px';
       this._renderLives();
     }
+    this._boostChipFontSize = pick(11, 12, 13, 15);
+    this._layoutBoostChip(margin);
 
     // Allies - enemies widget with the round timer, top centre.
     const scoreTop = mobile ? 14 : compact ? 16 : 20;
@@ -1598,6 +1625,7 @@ export class HUD {
     if (this._livesRow.style.display !== nextDisplay) {
       this._livesRow.style.display = nextDisplay;
       this._edgeInsetsDirty = true;
+      this._layoutBoostChip();
     }
   }
 
@@ -1669,9 +1697,32 @@ export class HUD {
     this._refreshInfoPanelLayers();
   }
 
-  /** Widgets that sit on document.body (not inside #hud): round chip, team widget, score, lives. */
+  /** Widgets that sit on document.body (not inside #hud): round chip, team widget, score, lives, boost. */
   _getInfoPanels() {
-    return [this._roundProgress, this._teamScoreBadge, this._scoreChip, this._livesRow];
+    return [this._roundProgress, this._teamScoreBadge, this._scoreChip, this._livesRow, this._boostChip];
+  }
+
+  /** The active round boost: chip markup (icon + name), '' / null hides the chip. */
+  setBoostChip(html = '') {
+    const next = typeof html === 'string' ? html : '';
+    if (!this._boostChip || next === this._boostChipHtml) return;
+    this._boostChipHtml = next;
+    this._boostChip.innerHTML = next;
+    this._boostChip.style.display = next ? 'flex' : 'none';
+    this._layoutBoostChip();
+  }
+
+  /** Under the lives row (or the score chip while the lives are hidden), left-aligned with both. */
+  _layoutBoostChip(margin = this._boostChipMargin ?? 16) {
+    if (!this._boostChip) return;
+    this._boostChipMargin = margin;
+    if (this._boostChipFontSize) this._boostChip.style.fontSize = `${this._boostChipFontSize}px`;
+    if (!this._boostChipHtml) return;
+    const above = this._livesRow?.style?.display === 'flex' ? this._livesRow : this._scoreChip;
+    const rect = above?.getBoundingClientRect?.();
+    const top = rect && rect.height > 0 ? Math.round(rect.bottom + 6) : margin + 70;
+    this._boostChip.style.left = `${margin}px`;
+    this._boostChip.style.top = `${top}px`;
   }
 
   _refreshInfoPanelLayers() {

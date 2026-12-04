@@ -45,6 +45,8 @@ export class CombatSystem {
   constructor(events) {
     this.events = events; // event emitter
     this.recentExplosions = [];
+    this._pushFilter = null;
+    this._playerPushScale = 1; // the Power Shot boost (src/meta/RoundBoosts.js)
   }
 
   setFreezeDuration(seconds) {
@@ -57,6 +59,16 @@ export class CombatSystem {
 
   setShotPower(multiplier = 1) {
     _shotPowerMultiplier = multiplier;
+  }
+
+  /** Extra push of the player's own shots (1 = normal). */
+  setPlayerPushScale(scale = 1) {
+    this._playerPushScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
+  /** `filter(target, push)` may change a shot's push vector in place before it is applied. */
+  setPushFilter(filter = null) {
+    this._pushFilter = typeof filter === 'function' ? filter : null;
   }
 
   processRocketHit(rocket, entities, cloud = null) {
@@ -220,7 +232,9 @@ export class CombatSystem {
       }
     }
     _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power * _shotPowerMultiplier;
-    target.velocity.addScaledVector(_pushDir, getShotPushScale(shot.owner));
+    this._pushFilter?.(target, _pushDir);
+    const ownerScale = shot.owner?.type === 'player' ? this._playerPushScale : 1;
+    target.velocity.addScaledVector(_pushDir, getShotPushScale(shot.owner) * ownerScale);
     applyKnockbackTimer(target, 1.45 + closeRangeBlend * 0.45);
 
     return results;

@@ -25,6 +25,66 @@ export const WALL_ASSIST_MANUAL_SCALE = 0.35;
 // A head-on hit keeps the original (lower) retention; angles in between blend.
 const PLAYER_WALL_GRAZE_RETENTION = 1;
 
+// Wall ricochet: a knocked-back enemy that hits the side wall or the ceiling bounces off toward the
+// cloud. Before, every hit also lifted the enemy, the ceiling stopped it dead and the side wall sent
+// it straight back at the shooter, so under steady fire it stayed pressed against the ceiling or a
+// wall (in a 150 s seek-pilot run: 89% of the time under fire, for up to 5 s at a stretch) - no
+// closer to the cloud, and the chase stalled. Glancing touches (little speed into the surface)
+// keep the plain bounce.
+export const WALL_RICOCHET = Object.freeze({
+  minIntoWallSpeed: 3, // u/s into the wall below which the plain bounce is kept
+  cloudShare: 0.7, // how far the rebound turns from the wall normal toward the cloud (0..1)
+  minInward: 0.35, // the rebound always leaves the wall at least this steeply (cosine)
+  speedRetention: 0.8, // share of the impact speed the rebound keeps
+  minSpeed: 9,
+  maxSpeed: 28,
+  // A shot on an enemy closer than this to the wall / ceiling is turned the same way at the hit
+  // (Physics.deflectPushOffWalls), so it doesn't press the enemy in first.
+  deflectRange: 3,
+});
+
+const _ricochetToCloud = new THREE.Vector3();
+const _ceilingNormal = new THREE.Vector3(0, 1, 0);
+const _deflectNormal = new THREE.Vector3();
+const _deflectVelocity = new THREE.Vector3();
+
+/**
+ * Rebound velocity off a wall or the ceiling toward `target`. `normal`: the surface's outward
+ * normal (unit; horizontal for the side wall, up for the ceiling); `velocity`: the velocity at
+ * impact. Writes into `out` (may be `velocity` itself) and returns it. Pure: used by the tests.
+ */
+export function getWallRicochetVelocity(position, velocity, normal, target, out = new THREE.Vector3(), table = WALL_RICOCHET) {
+  // read before `out` is written: the caller may pass the same vector for both
+  const speed = THREE.MathUtils.clamp(velocity.length() * table.speedRetention, table.minSpeed, table.maxSpeed);
+  const inwardX = -normal.x;
+  const inwardY = -normal.y;
+  const inwardZ = -normal.z;
+  _ricochetToCloud.subVectors(target, position);
+  const distance = _ricochetToCloud.length();
+  if (distance > 0.0001) _ricochetToCloud.multiplyScalar(1 / distance);
+  else _ricochetToCloud.set(inwardX, inwardY, inwardZ);
+  const keep = 1 - table.cloudShare;
+  out.set(
+    inwardX * keep + _ricochetToCloud.x * table.cloudShare,
+    inwardY * keep + _ricochetToCloud.y * table.cloudShare,
+    inwardZ * keep + _ricochetToCloud.z * table.cloudShare,
+  );
+  if (out.lengthSq() < 0.0001) out.set(inwardX, inwardY, inwardZ);
+  out.normalize();
+  // Keep it off the surface: when the cloud lies along it (or behind it), add inward until the
+  // rebound leaves at least at `minInward`.
+  for (let i = 0; i < 3; i++) {
+    const inward = out.x * inwardX + out.y * inwardY + out.z * inwardZ;
+    if (inward >= table.minInward - 1e-6) break;
+    const lift = (table.minInward - inward) * 1.6;
+    out.x += inwardX * lift;
+    out.y += inwardY * lift;
+    out.z += inwardZ * lift;
+    out.normalize();
+  }
+  return out.multiplyScalar(speed);
+}
+
 function wrapAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
@@ -198,6 +258,83 @@ export function sampleArenaPointAtHeight(y, entityRadius = 0, config = _arenaCon
 export class Physics {
   constructor(config = _arenaConfig) {
     this._arenaConfig = setArenaConfig(config);
+    this._wallRicochetTarget = null;
+    this._wallRicochetTable = WALL_RICOCHET;
+  }
+
+  /**
+   * `getTarget(entity)` -> the point a knocked-back fairy rebounds toward when it hits the side
+   * wall or the ceiling (Vector3), or null for the plain bounce. Game points enemies at the cloud.
+   * `table`: WALL_RICOCHET or a variant of it.
+   */
+  setWallRicochetTarget(getTarget = null, table = WALL_RICOCHET) {
+    this._wallRicochetTarget = typeof getTarget === 'function' ? getTarget : null;
+    this._wallRicochetTable = table ?? WALL_RICOCHET;
+  }
+
+  /**
+   * A shot pushing an enemy that is already close to the side wall or the ceiling: the part of
+   * the push that would drive it into that surface is turned toward the ricochet target instead
+   * (fully at the surface, fading out WALL_RICOCHET.deflectRange away), so the hit carries it
+   * along the wall toward the cloud rather than pressing it in. The push keeps its strength.
+   * Changes `push` in place.
+   */
+  deflectPushOffWalls(entity, push) {
+    if (!this._wallRicochetTarget || !entity?.position || !push) return push;
+    const table = this._wallRicochetTable ?? WALL_RICOCHET;
+    const range = table.deflectRange ?? 0;
+    if (!(range > 0)) return push;
+    const config = this._arenaConfig ?? _arenaConfig;
+    const strength = push.length();
+    let target = null;
+
+    const wall = getArenaWallProximity(entity.position, this._getHorizontalCollisionRadius(entity), config);
+    _deflectNormal.set(wall.normalX, 0, wall.normalZ);
+    const intoWall = push.dot(_deflectNormal);
+    if (wall.distance < range && intoWall > 0) {
+      target = this._wallRicochetTarget(entity);
+      if (!target) return push;
+      this._deflectPushPart(entity, push, _deflectNormal, intoWall, 1 - Math.max(0, wall.distance) / range, target, table);
+    }
+
+    const offsetY = config.collisionOffset?.y ?? 0;
+    const ceilingClearanceY = entity.mesh?.userData?.ceilingClearanceY ?? Math.max(0.35, entity.radius * 1.1);
+    const ceilingGap = offsetY + config.height - ceilingClearanceY - entity.position.y;
+    const intoCeiling = push.y;
+    if (ceilingGap < range && intoCeiling > 0) {
+      target = target ?? this._wallRicochetTarget(entity);
+      if (!target) return push;
+      this._deflectPushPart(entity, push, _ceilingNormal, intoCeiling, 1 - Math.max(0, ceilingGap) / range, target, table);
+    }
+    // turned, not weakened: the shot keeps its strength
+    if (target && push.lengthSq() > 1e-8) push.setLength(strength);
+    return push;
+  }
+
+  _deflectPushPart(entity, push, normal, into, proximity, target, table) {
+    const share = THREE.MathUtils.clamp(proximity, 0, 1);
+    if (share <= 0) return;
+    // the direction a rebound off this surface would take (unit), scaled to the converted part
+    if (this._deflectTableSource !== table) {
+      this._deflectTableSource = table;
+      this._deflectTable = { ...table, minSpeed: 0, maxSpeed: Infinity, speedRetention: 1 };
+    }
+    _deflectVelocity.copy(normal).multiplyScalar(into);
+    getWallRicochetVelocity(entity.position, _deflectVelocity, normal, target, _deflectVelocity, this._deflectTable);
+    const converted = into * share;
+    push.addScaledVector(normal, -converted);
+    if (_deflectVelocity.lengthSq() > 1e-8) push.addScaledVector(_deflectVelocity.normalize(), converted);
+  }
+
+  /** Rebounds `entity` toward its ricochet target; false (nothing changed) for the plain bounce. */
+  _applyWallRicochet(entity, normal, outwardSpeed) {
+    if (!this._wallRicochetTarget || !(entity.knockbackTimer > 0)) return false;
+    const table = this._wallRicochetTable ?? WALL_RICOCHET;
+    if (outwardSpeed < table.minIntoWallSpeed) return false;
+    const target = this._wallRicochetTarget(entity);
+    if (!target) return false;
+    getWallRicochetVelocity(entity.position, entity.velocity, normal, target, entity.velocity, table);
+    return true;
   }
 
   setArenaConfig(nextConfig) {
@@ -564,11 +701,15 @@ export class Physics {
       const hadRecentRecoil = (entity.recoilRedirectTimer ?? 0) > 0;
       const impactSpeed = Math.max(0, entity.velocity.y);
       entity.position.y = ceilingY;
-      entity.velocity.y = hadRecentRecoil
-        ? -Math.max(0.45, impactSpeed * 0.18)
-        : -Math.abs(entity.velocity.y) * 0.12;
+      // A knocked-back enemy bounces off the ceiling toward the cloud; everything else stops there.
+      const ricocheted = this._applyWallRicochet(entity, _ceilingNormal, impactSpeed);
+      if (!ricocheted) {
+        entity.velocity.y = hadRecentRecoil
+          ? -Math.max(0.45, impactSpeed * 0.18)
+          : -Math.abs(entity.velocity.y) * 0.12;
+      }
 
-      if (hadRecentRecoil) {
+      if (hadRecentRecoil && !ricocheted) {
         _tmpCeilingLateral.copy(entity.recoilShotDirection ?? _tmpV).setY(0);
         const lateralLengthSq = _tmpCeilingLateral.lengthSq();
         if (lateralLengthSq > 0.0001) {
@@ -623,7 +764,8 @@ export class Physics {
         if (normal.lengthSq() < 0.0001) normal.set(1, 0, 0);
         normal.normalize();
         const outwardSpeed = entity.velocity.dot(normal);
-        if (outwardSpeed > 0) {
+        const ricocheted = outwardSpeed > 0 && this._applyWallRicochet(entity, normal, outwardSpeed);
+        if (outwardSpeed > 0 && !ricocheted) {
           const knockback = entity.knockbackTimer > 0;
           const graze = getPlayerWallGraze(entity, outwardSpeed, knockback);
           const bounceScale = knockback ? 1.72 : 1.24;
@@ -660,7 +802,8 @@ export class Physics {
         localZ / Math.max(0.001, constrainedHalfDepth * constrainedHalfDepth),
       ).normalize();
       const outwardSpeed = entity.velocity.dot(normal);
-      if (outwardSpeed > 0) {
+      const ricocheted = outwardSpeed > 0 && this._applyWallRicochet(entity, normal, outwardSpeed);
+      if (outwardSpeed > 0 && !ricocheted) {
         const knockback = entity.knockbackTimer > 0;
         const graze = getPlayerWallGraze(entity, outwardSpeed, knockback);
         const bounceScale = knockback ? 1.84 : (1.24 - roofEdgeBlend * 0.1);

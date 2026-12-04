@@ -19,6 +19,10 @@ const TOUCH_MOUSE_GRACE_MS = 800;
 // The cursor has to really move (px) before it takes steering back from the keys: browsers
 // send synthetic mousemoves at the same spot when the page under a resting cursor changes.
 const CURSOR_MOVE_THRESHOLD_PX = 2;
+// ...and a hand resting on the mouse while the other one steers with the keys nudges it by a few
+// px now and then: the cursor takes steering back once it is this far (px) from where it was
+// when the keys took over.
+export const CURSOR_TAKEOVER_PX = 12;
 // A touch that ends this quickly and this close to where it started is a tap (= a click).
 const TOUCH_TAP_MAX_MOVE_PX = 18;
 const TOUCH_TAP_MAX_DURATION_MS = 320;
@@ -77,6 +81,9 @@ export class Input {
     this._analogSteer = { x: 0, y: 0, active: false };
     // 'pointer' (mouse / finger) or 'keys': whichever steered last owns the analog modes.
     this._lastSteerDevice = 'pointer';
+    // Where the cursor rested when the keys last took the steering (see CURSOR_TAKEOVER_PX).
+    this._keysAnchorX = null;
+    this._keysAnchorY = null;
     // Brake: held right mouse button, or Space unless Space was just used for something else.
     this._rightHeld = false;
     this._brakeKeySwallowed = false;
@@ -157,7 +164,7 @@ export class Input {
     // Typing in a pause-menu field or dragging a slider with the arrows is not steering.
     if (isFormControl(e.target)) return;
     if (!e.repeat) this.setInputMode('keyboard');
-    if (STEER_KEYS.has(e.code) && !this._keysPressed.has(e.code)) this._lastSteerDevice = 'keys';
+    if (STEER_KEYS.has(e.code) && !this._keysPressed.has(e.code)) this._giveSteeringToKeys();
     this._keysPressed.add(e.code);
     // Arrow keys would otherwise scroll the page the game is embedded in.
     if (ARROW_KEYS.has(e.code)) e.preventDefault?.();
@@ -344,6 +351,14 @@ export class Input {
     if (this._lastClientX !== null) this.setInputMode('mouse'); // a real move, not the first report
     this._lastClientX = clientX;
     this._lastClientY = clientY;
+    // A nudge of a resting hand leaves the steering with the keys. The keys took over before
+    // the cursor was ever reported: its first report is where it rests.
+    if (this._lastSteerDevice === 'keys' && this._keysAnchorX == null) {
+      this._keysAnchorX = clientX;
+      this._keysAnchorY = clientY;
+    }
+    const keysKeepSteering = this._lastSteerDevice === 'keys'
+      && Math.hypot(clientX - this._keysAnchorX, clientY - this._keysAnchorY) < CURSOR_TAKEOVER_PX;
 
     const rect = this._canvas.getBoundingClientRect?.() ?? { left: 0, top: 0, width: 0, height: 0 };
     const width = Math.max(0, rect.width || 0);
@@ -358,7 +373,14 @@ export class Input {
     this._cursorActive = width > 0 && height > 0
       && this._mouseX >= 0 && this._mouseX <= width
       && this._mouseY >= 0 && this._mouseY <= height;
-    this._lastSteerDevice = 'pointer';
+    if (!keysKeepSteering) this._lastSteerDevice = 'pointer';
+  }
+
+  /** A fresh steering key press (or a keyboard start): the keys steer until the cursor really moves. */
+  _giveSteeringToKeys() {
+    this._lastSteerDevice = 'keys';
+    this._keysAnchorX = this._lastClientX ?? null;
+    this._keysAnchorY = this._lastClientY ?? null;
   }
 
   _onWindowMouseOut(e) {
@@ -627,7 +649,7 @@ export class Input {
   registerKeyboardClick(code) {
     this._clicked = true;
     this._pressTime = now();
-    this._lastSteerDevice = 'keys';
+    this._giveSteeringToKeys();
     if (code === 'Space') this.swallowBrakeKey();
     this._triggerFirstInteraction();
   }

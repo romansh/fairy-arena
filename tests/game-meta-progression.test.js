@@ -176,25 +176,6 @@ describe('Fairy Dust wiring', () => {
     expect(game._getMeta().profile.balance).toBe(42);
   });
 
-  it('doubles the last reward once and rewrites the line on screen', () => {
-    const line = { innerHTML: 'old' };
-    const game = createGame({ stats: { pushes: 25, survivedSec: 60 }, _roundOverlay: { querySelector: vi.fn(() => line) } });
-    expect(game.doubleLastRoundReward()).toBe(0);
-    game._getMeta().beginRound();
-    game._settleRoundMeta(false);
-
-    expect(game.doubleLastRoundReward()).toBe(12);
-    expect(game._roundOverlay.querySelector).toHaveBeenCalledWith('[data-role="round-reward"]');
-    expect(line.innerHTML).toContain('+24 Fairy Dust (x2)');
-    expect(game.getLastRoundReward()).toMatchObject({ amount: 12, bonus: 12, doubled: true, total: 24 });
-    expect(game.startFlow.setMeta).toHaveBeenLastCalledWith(expect.objectContaining({ balance: 24 }));
-
-    line.innerHTML = 'kept';
-    expect(game.doubleLastRoundReward()).toBe(0);
-    expect(line.innerHTML).toBe('kept');
-    expect(game._getMeta().profile.balance).toBe(24);
-  });
-
   it('buys and selects a look from the title strip and puts it on the player', () => {
     const storage = memoryStorage({ [PROFILE_STORAGE_KEY]: JSON.stringify({ balance: 50, roundsPlayed: 2 }) });
     const backAura = { material: { color: { setHex: vi.fn() } } };

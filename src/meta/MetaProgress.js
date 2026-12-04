@@ -10,8 +10,6 @@ import { formatRewardHint } from '../ui/roundReward.js';
 // Analytics event names (snake_case like the funnel events).
 export const META_EVENTS = Object.freeze({
   ROUND_REWARD: 'round_reward',
-  REWARD_DOUBLED: 'round_reward_doubled',
-  DOUBLE_OFFERED: 'double_reward_offered',
   LOOK_UNLOCK: 'cosmetic_unlock',
   LOOK_SELECT: 'cosmetic_select',
   ENDLESS_ROUND: 'endless_round',
@@ -73,8 +71,6 @@ export class MetaProgress {
       round: Math.max(1, Math.round(roundNumber) || 1),
       won: won === true,
       amount: paid + result.added,
-      bonus: 0,
-      doubled: false,
       breakdown: reward,
       newBestRound: sameAttempt ? last.newBestRound : result.newBestRound,
       previousBestRound: sameAttempt ? last.previousBestRound : result.previousBestRound,
@@ -92,21 +88,7 @@ export class MetaProgress {
   getLastReward() {
     const last = this._lastReward;
     if (!last) return null;
-    return { round: last.round, won: last.won, amount: last.amount, bonus: last.bonus, doubled: last.doubled, total: last.amount + last.bonus };
-  }
-
-  /**
-   * Pays the last round's reward a second time (the rewarded-ad bonus). Once per round: later
-   * calls return 0. Returns the bonus actually granted.
-   */
-  doubleLastReward() {
-    const last = this._lastReward;
-    if (!last || last.doubled || !(last.amount > 0)) return 0;
-    const bonus = this.profile.earn(last.amount);
-    last.doubled = true;
-    last.bonus = bonus;
-    this.analytics?.track?.(META_EVENTS.REWARD_DOUBLED, { round: last.round, bonus, balance: this.profile.balance });
-    return bonus;
+    return { round: last.round, won: last.won, amount: last.amount, total: last.amount };
   }
 
   /** What the reward line shows for `record` (default: the last reward). */
@@ -114,7 +96,6 @@ export class MetaProgress {
     if (!record) return null;
     return {
       amount: record.amount,
-      doubled: record.doubled === true,
       hint: formatRewardHint(getNextLookProgress(this.profile.data, this.looks)),
     };
   }

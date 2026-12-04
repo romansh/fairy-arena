@@ -37,7 +37,7 @@ import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntim
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
-import { createKeyRamp, updateKeyRamp } from './steering.js';
+import { createKeyRamp, updateKeyRamp, createMouseTakeover, updateMouseTakeover } from './steering.js';
 import { computeCloudDifficulty, applyCloudDifficulty, getRoundBotSpeedMultiplier } from './Difficulty.js';
 import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
 import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
@@ -53,12 +53,13 @@ import {
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { createAdBreaks } from '../systems/AdBreaks.js';
+import { ContinuePrompt, buildContinuePromptCopy, getControlWait } from '../ui/ContinuePrompt.js';
 import {
   REWARDED_PLACEMENTS,
   REVIVE_OFFER_COUNTDOWN_SEC,
   REVIVE_DECLINED_MIN_COUNTDOWN_SEC,
-  DOUBLE_REWARD_OFFER_SHOW_MS,
-  DOUBLE_REWARD_RESULT_SHOW_MS,
+  ROUND_BOOST_OFFER_SHOW_MS,
+  ROUND_BOOST_RESULT_SHOW_MS,
 } from '../systems/AdPlacements.js';
 import {
   buildRewardedOfferButton,
@@ -72,17 +73,19 @@ import {
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
-import { META_EVENTS, MetaProgress } from '../meta/MetaProgress.js';
+import { MetaProgress } from '../meta/MetaProgress.js';
+import { RoundBoostState, getRoundBoostEffects } from '../meta/RoundBoosts.js';
+import {
+  buildBoostOffer,
+  buildBoostGrantedNote,
+  buildBoostChipInner,
+  formatBoostStartMessage,
+  parseBoostOfferId,
+} from '../ui/boostOffer.js';
 import { readWithLegacyCopy } from '../meta/Profile.js';
 import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
 import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
-import {
-  buildRoundRewardLine,
-  buildRoundRewardInner,
-  ROUND_REWARD_ROLE,
-  DOUBLE_REWARD_OFFER_ID,
-  formatDoubleRewardLabel,
-} from '../ui/roundReward.js';
+import { buildRoundRewardLine } from '../ui/roundReward.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -118,13 +121,24 @@ const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle at full down
 // a tap is a small correction, a held key turns faster than the analog modes do. The keys move
 // the heading directly, without the look smoothing, so the turn stops where the key is released.
 const KEY_YAW_RATE = 3.3; // rad/s once left or right has been held for the ramp time
-const KEY_PITCH_RATE = 1.7; // rad/s the nose rises or drops once up / down has been held that long
+const KEY_PITCH_RATE = 2.4; // rad/s the nose rises or drops once up / down has been held that long
 const KEY_CLIMB_PITCH = 0.5; // nose-up limit of the keys
 const KEY_DIVE_PITCH = -0.62; // nose-down limit of the keys
-const KEY_PITCH_HOLD_SEC = 0.18; // after up / down is released the nose stays put this long...
-const KEY_PITCH_RETURN_RATE = 1.8; // ...then comes back to level at this rate (rad/s)
-// With up / down released the altitude hold fades in as the nose comes back inside this angle.
-const KEY_LEVEL_PITCH_BAND = 0.12;
+const KEY_PITCH_HOLD_SEC = 0.12; // after up / down is released the nose stays put this long (taps add up)...
+const KEY_PITCH_RETURN_RATE = 3; // ...then comes back to level at this rate (rad/s)
+// Up / down move the fairy up and down the way left / right turn it: the altitude changes while
+// the key is held and stops where it is released. Before, the vertical speed built up slowly
+// and coasted on for ~1.5 s, so most of the change came after the release (a 0.4 s press:
+// 0.5 m while held, 3-5 m after) and the view overshot the enemy it was brought to.
+// Held: the vertical speed follows the nose, up to these speeds (m/s) at the nose limits, at
+// this rate (1/s)...
+const KEY_CLIMB_SPEED = 9;
+const KEY_DIVE_SPEED = 11;
+const KEY_CLIMB_RESPONSE = 9;
+// ...released: the keys fly level at once (the nose follows) and the vertical speed left over
+// decays at this rate (1/s) for this long (s).
+const KEY_CLIMB_STOP_RATE = 8;
+const KEY_CLIMB_STOP_SEC = 0.6;
 // Lift share of the thrust in free (not level) flight, see applyBalancedFlight's climbAssist.
 const FREE_FLIGHT_CLIMB_ASSIST = 0.42;
 
@@ -331,6 +345,10 @@ export class Game {
     this.weapon = new MomentumWeapon();
     this.weapon.setAutoFireFilter((entity) => this._isEnemyForCrosshair(entity));
     this.cloud = new CloudMonster(this.renderer.scene);
+    // Enemies knocked into a wall or the ceiling rebound toward the cloud (Physics WALL_RICOCHET).
+    this.physics.setWallRicochetTarget((entity) => this._getWallRicochetTarget(entity));
+    // ...and a shot on an enemy already at the wall turns that way at once instead of pressing it in.
+    this.combat.setPushFilter((target, push) => this.physics.deflectPushOffWalls(target, push));
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
     this.tracers = new TracerSystem(this.renderer.scene);
@@ -428,6 +446,8 @@ export class Game {
     this._keySteering = false; // true while the keyboard, not the mouse, was the last to steer
     this._keyRamp = createKeyRamp(); // how long each steering key has been held (see steering.js)
     this._keyPitchIdleSec = KEY_PITCH_HOLD_SEC; // seconds since up / down was released
+    this._keyLevelSec = 0; // seconds the keys have flown level (see KEY_CLIMB_STOP_SEC)
+    this._mouseTakeover = createMouseTakeover(); // captured-mouse travel: a real move or a stray count
     this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
@@ -520,6 +540,7 @@ export class Game {
     this._pointerLockLostPending = false; // lock lost while a pause was not allowed yet
     this._keyboardRound = false; // round started from the keyboard and no lock gained since
     this._awaitingRelockClick = false; // menu closed with Esc: frozen until a click re-locks the mouse
+    this._controlWait = null; // after an ad / offer: { kind: 'lock' | 'focus', revive } (see _holdForControl)
     this._brakeFactor = 1; // 1 = full speed, eased towards the brake factor while braking
     this._pauseListenersAttached = false;
 
@@ -699,6 +720,17 @@ export class Game {
     }
 
     if (this._photoPauseActive) return;
+
+    // The "PLAY" prompt after an ad: Enter / Space answer it like the click (a key press is a user
+    // activation, so the pointer lock can be asked for right here).
+    if (this._controlWait?.kind === 'lock' && this._awaitingRelockClick === true && !this.pauseMenu?.isPaused) {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+        preventOnce();
+        this.input?.swallowBrakeKey?.(); // the Space that answers the prompt must not brake
+        this._requestPointerLockSafely({ force: true });
+        return;
+      }
+    }
 
     if (this._roundResetClickOnly && !this.pauseMenu?.isPaused) {
       const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
@@ -976,28 +1008,11 @@ export class Game {
   }
 
   /**
-   * The reward of the round that ended last: { round, won, amount, bonus, doubled, total },
-   * or null before the first round ended.
+   * The reward of the round that ended last: { round, won, amount, total }, or null before the
+   * first round ended.
    */
   getLastRoundReward() {
     return this._getMeta().getLastReward();
-  }
-
-  /**
-   * Seam for the rewarded-ad button: pays the Fairy Dust of the round that just ended a second
-   * time and updates the reward line on screen and the title-screen balance. Once per round;
-   * returns the bonus granted (0 when there is nothing to double or it was doubled already).
-   * @returns {number}
-   */
-  doubleLastRoundReward() {
-    const bonus = this._getMeta().doubleLastReward();
-    if (bonus > 0) {
-      const line = this._roundOverlay?.querySelector?.(`[data-role="${ROUND_REWARD_ROLE}"]`);
-      const view = this._getMeta().rewardView();
-      if (line && view) line.innerHTML = buildRoundRewardInner(view);
-      this._syncTitleMeta();
-    }
-    return bonus;
   }
 
   /** A click on a look in the title-screen strip: select it, buy it, or shake it when locked. */
@@ -1174,7 +1189,7 @@ export class Game {
   /**
    * An ad starts: the game freezes (no menu opens) and goes silent. It ends: both are undone, unless
    * the pause menu was open already, which then simply stays. The pointer lock is never asked for
-   * here (that needs a click): a lock that went away during the ad is handled below.
+   * here (that needs a click): control that went away during the ad is handled below.
    */
   _handleAdState(active) {
     if (active === this._adActive && active === (this._adPaused === true)) return;
@@ -1190,20 +1205,92 @@ export class Game {
     this._lastTime = performance.now();
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this._pauseResumePending = false;
-    // A captured mouse may have lost its lock while the ad had the focus. Only a click can take it
-    // back, so the game waits for one ("Click to continue flying", the same wait as after Esc).
-    // Cursor-follow and touch have no lock to wait for and simply play on.
-    const lockLost = this._expectsPointerLock()
-      && this._pointerLockHeldThisRound === true
-      && this.input?.isPointerLocked !== true;
     this._pointerLockLostPending = false;
-    if (lockLost && this.pauseMenu?.isPaused !== true && this.startFlow?.isGameplayActive?.() === true) {
-      this._awaitingRelockClick = true;
-      this._setPointerLockHintMessage();
-      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
-    }
+    // A captured mouse may have lost its lock while the ad had the focus (and keyboard play the
+    // focus itself). Only a click can take them back, so a live round waits for one behind the
+    // big PLAY prompt (_holdForControl). An ad in a break (the midgame ad before the next round, a
+    // rewarded offer on a round overlay) has no live round to hold: the wait comes with the round
+    // start or the revive (_resetAfterAdBreak, _reviveInPlace), so the round-clear overlay is not
+    // frozen under it. Cursor-follow and touch have nothing to wait for and simply play on.
+    if (this._roundResetPending !== true) this._holdForControl();
     this._syncPauseButton();
     this._refreshPauseMenuSettings();
+  }
+
+  /**
+   * A round starts or goes on after a break, an ad or a rewarded offer. When the player cannot
+   * steer yet (see getControlWait: the captured mouse lost its lock, keyboard play lost the focus)
+   * the game stays frozen behind the "ROUND N / PLAY" prompt until one click (or Enter / Space)
+   * gives control back; otherwise nothing happens. `captured`: the lock was given back on purpose
+   * for an offer button (the player did fly with the captured mouse). `revive`: the round goes on
+   * after the rewarded revive (the prompt says "+1 LIFE"). Returns true when the game now waits.
+   */
+  _holdForControl({ captured = false, revive = false } = {}) {
+    const input = this.input;
+    if (!input || this._running === false) return false;
+    if (this.pauseMenu?.isPaused === true) return false; // resuming from the menu takes the lock
+    if (this.startFlow?.isGameplayActive?.() !== true) return false; // title screen: PLAY is the click
+    const kind = getControlWait({
+      touch: input.isTouchDevice === true,
+      expectsLock: this._expectsPointerLock(),
+      capturedThisRound: captured === true || this._pointerLockHeldThisRound === true,
+      locked: input.isPointerLocked === true,
+      lockRequestPending: input.isLockRequestPending === true,
+      keyboardRound: this._keyboardRound === true,
+      hasFocus: this._documentHasFocus(),
+    });
+    if (!kind) return false;
+    this._awaitingRelockClick = true;
+    this._controlWait = { kind, revive: revive === true || this._controlWait?.revive === true };
+    this._updateControlWait();
+    this._syncPauseButton?.();
+    return true;
+  }
+
+  /** document.hasFocus(); true where it cannot be asked (no document). */
+  _documentHasFocus() {
+    const doc = globalThis.document;
+    if (typeof doc?.hasFocus !== 'function') return true;
+    try {
+      return doc.hasFocus() === true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Every frame, frozen or not: shows the PLAY prompt while _holdForControl's wait lasts and drops
+   * it once anything ended the wait (lock gained or refused, capture switched off, a menu resume).
+   * The click on the prompt lands on the canvas, where Input asks for the lock; a click inside
+   * Input's re-request window after the lock was lost is asked for again here.
+   */
+  _updateControlWait() {
+    const wait = this._controlWait;
+    if (!wait) return;
+    if (this._awaitingRelockClick !== true) {
+      this._controlWait = null;
+      this._continuePrompt?.hide();
+      return;
+    }
+    if (this.pauseMenu?.isPaused === true) {
+      this._continuePrompt?.hide(); // the menu is on top; its resume decides what comes next
+      return;
+    }
+    if (wait.kind === 'focus' && this._documentHasFocus()) {
+      // The click into the frame (or the portal) gave the keyboard back: play on.
+      this._awaitingRelockClick = false;
+      this._controlWait = null;
+      this._continuePrompt?.hide();
+      this._lastTime = performance.now();
+      this._syncPauseButton?.();
+      return;
+    }
+    if (wait.kind === 'lock' && this.input?.wasClicked === true && this.input?.isPointerLocked !== true) {
+      this._requestPointerLockSafely({ force: true });
+    }
+    this._continuePrompt ??= new ContinuePrompt();
+    this._continuePrompt.show(buildContinuePromptCopy({ roundNumber: this._getRoundNumber?.(), revive: wait.revive, kind: wait.kind }));
+    this.hud?.hidePointerLockHint?.(); // the small "Click to continue flying" pill says less
   }
 
   /** M key and the speaker button: flips the Sound setting and says so. */
@@ -3003,7 +3090,7 @@ export class Game {
 
   _syncLivesHud() {
     const lives = this._getLives();
-    this.hud?.setLives?.(lives.lives, lives.maxLives);
+    this.hud?.setLives?.(lives.lives, lives.roundMaxLives ?? lives.maxLives);
   }
 
   _getTeamCapturedCount(teamId) {
@@ -3087,7 +3174,9 @@ export class Game {
 
   /**
    * The crosshair shows who auto-fire is shooting at: it sits on the locked
-   * enemy and turns orange, and rests white in the centre when nobody is in frame.
+   * enemy as four corner brackets (index.html, #crosshair.targeting), and rests as a
+   * ring in the centre when nobody is in frame. It stays white either way: an orange
+   * mark disappeared on the orange enemy it was meant to point out.
    */
   _updateAutoFireCrosshair(active) {
     const camera = this.renderer?.camera;
@@ -3140,6 +3229,14 @@ export class Game {
   _maybeShowRoundCommentary() {
     if (!this.startFlow?.isGameplayActive?.()) return;
     if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
+
+    // The round's boost, first thing once the player flies.
+    const boost = this._boostAnnouncement;
+    if (boost) {
+      this._boostAnnouncement = null;
+      this.hud?.showCaptureAlert?.(formatBoostStartMessage(boost), boost.color, 'commentary');
+      return;
+    }
 
     const elapsed = this.scoring?.roundTime ?? 0;
     const enemyRemaining = this._getTeamActiveCount(1);
@@ -3297,17 +3394,17 @@ export class Game {
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
       }
-      // Rewarded "double the Fairy Dust" offer under the reward line, when the ad policy allows one.
-      const doubleOffer = this._createDoubleRewardOffer();
+      // Rewarded round-boost cards under the reward line, when the ad policy allows an offer.
+      const boostOffer = this._createBoostOffer(nextRound);
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
-        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildDoubleRewardOfferSlot(doubleOffer)),
-        doubleOffer ? DOUBLE_REWARD_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
+        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildBoostOfferSlot(boostOffer)),
+        boostOffer ? ROUND_BOOST_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
-        doubleOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(doubleOffer); } : enterNextRound,
+        boostOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(boostOffer); } : enterNextRound,
         { overlayOptions: { showClickHint: false, allowClickSkip: false } },
       );
-      if (doubleOffer) this._openDoubleRewardOffer(doubleOffer);
+      if (boostOffer) this._openBoostOffer(boostOffer);
       return;
     }
 
@@ -3395,14 +3492,12 @@ export class Game {
 
   /**
    * The round goes on (or restarts) without the player having clicked into the canvas, so a lock
-   * given back for the offer is still missing: wait for the click that takes it, like after an ad.
+   * given back for the offer is still missing: wait for the click that takes it, like after an ad
+   * (the PLAY prompt, see _holdForControl). `revive`: the same round goes on after the revive.
    */
-  _holdForRelockAfterOffer(offer) {
-    if (offer?.releasedLock !== true) return;
-    if (this.input?.isPointerLocked || !this._expectsPointerLock() || this._keyboardRound === true) return;
-    if (this.startFlow?.isGameplayActive?.() !== true) return;
-    this._awaitingRelockClick = true;
-    this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+  _holdForRelockAfterOffer(offer, { revive = false } = {}) {
+    if (offer?.releasedLock !== true) return false;
+    return this._holdForControl({ captured: true, revive });
   }
 
   /** Click on a rewarded-offer button inside the round overlay (one listener for every offer). */
@@ -3413,8 +3508,9 @@ export class Game {
     e.stopPropagation?.();
     button.blur?.(); // a focused button would be clicked again by Space
     if (button.disabled) return;
-    if (button.dataset?.offer === REVIVE_OFFER_ID) this._startReviveOffer();
-    else if (button.dataset?.offer === DOUBLE_REWARD_OFFER_ID) this._startDoubleRewardOffer();
+    const offerId = button.dataset?.offer;
+    if (offerId === REVIVE_OFFER_ID) this._startReviveOffer();
+    else if (parseBoostOfferId(offerId)) this._startBoostOffer(parseBoostOfferId(offerId));
   }
 
   /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
@@ -3492,7 +3588,8 @@ export class Game {
     this._updateTeamObjectivesUI();
     this._respawnPlayerAfterLifeLoss(); // safe spawn, spawn shield, camera fly-in
     this._lastTime = performance.now();
-    this._holdForRelockAfterOffer(offer);
+    // The ad (or the offer button) took the captured mouse: "+1 LIFE / PLAY" until a click.
+    this._holdForControl({ captured: offer.releasedLock === true, revive: true });
 
     // Gameplay is live again. If the game waits for a click first (see above), the pause hook
     // reports the start when that click comes.
@@ -3515,63 +3612,96 @@ export class Game {
     }
   }
 
-  // --- rewarded ads: double the round's Fairy Dust on the round-clear overlay ---------------------
+  // --- rewarded ads: a boost for the next round, picked on the round-clear overlay ---------------
   //
-  // Same flow as the revive: one button in the overlay's offer slot, the pointer lock given back
-  // while it is up. The overlay still ends on its own timer; only while the ad is being requested
-  // (and watched) it waits, then stays a moment so the doubled amount can be read.
+  // Same flow as the revive: the cards sit in the overlay's offer slot and the pointer lock is
+  // given back while they are up. The overlay still ends on its own timer (the bar under the cards
+  // shows it); only while the picked card's ad is being requested (and watched) it waits, then
+  // stays a moment so the result can be read. The boost itself starts with the next round
+  // (_beginRoundBoost). Boosts: src/meta/RoundBoosts.js, cards: src/ui/boostOffer.js.
 
-  /** The offer for this round clear, or null when none is allowed (no ads, adblock, nothing to double). */
-  _createDoubleRewardOffer() {
+  /** The offer for this round clear, or null when none is allowed (no ads, adblock, offered already). */
+  _createBoostOffer(nextRound) {
     const ads = this._getAdBreaks();
-    const reward = this.getLastRoundReward();
-    if (!ads || !(reward?.amount > 0) || reward.doubled) return null;
-    const decision = ads.placements.canOfferDoubleReward({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!ads) return null;
+    const decision = ads.placements.canOfferRoundBoost({ adsAvailable: this.platform?.adsAvailable?.() === true });
     if (!decision.allowed) return null;
-    ads.placements.noteDoubleRewardOffered();
-    this.analytics?.track?.(META_EVENTS.DOUBLE_OFFERED, { round: reward.round, amount: reward.amount });
-    return { id: DOUBLE_REWARD_OFFER_ID, label: formatDoubleRewardLabel(reward.amount), state: 'ready', releasedLock: false };
+    ads.placements.noteRoundBoostOffered();
+    this.analytics?.track?.('round_boost_offered', { round: nextRound });
+    return { id: 'round-boost', round: nextRound, boosts: this._getRoundBoosts().boosts, state: 'ready', picked: null, releasedLock: false };
   }
 
-  _buildDoubleRewardOfferSlot(offer) {
+  _buildBoostOfferSlot(offer) {
     if (!offer) return '';
-    return buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label }), { marginTop: 10 });
+    return buildRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_OFFER_SHOW_MS }), { marginTop: 10 });
   }
 
-  /** The offer is on screen: a captured mouse cannot click it, so the lock is given back (see _openReviveOffer). */
-  _openDoubleRewardOffer(offer) {
-    this._doubleRewardOffer = offer;
+  /** The cards are on screen: a captured mouse cannot click them, so the lock is given back (see _openReviveOffer). */
+  _openBoostOffer(offer) {
+    this._boostOffer = offer;
     offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
     if (offer.releasedLock) this._releasePointerLockForOverlayClick();
   }
 
-  /** The button was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
-  _startDoubleRewardOffer() {
-    const offer = this._doubleRewardOffer;
+  /** A card was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
+  _startBoostOffer(boostId) {
+    const offer = this._boostOffer;
     if (!offer || offer.state !== 'ready' || this._roundResetPending !== true || !this._roundResetTimer) return;
+    const boost = offer.boosts.find((candidate) => candidate.id === boostId);
+    if (!boost) return;
     offer.state = 'busy';
+    offer.picked = boost;
     clearTimeout(this._roundResetTimer);
     this._roundResetTimer = null;
-    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, busyId: boost.id }));
+    this.analytics?.track?.('round_boost_picked', { round: offer.round, boost: boost.id });
     this._requestRewardedOffer(
-      REWARDED_PLACEMENTS.DOUBLE_REWARD,
-      () => this._finishDoubleRewardOffer(offer, true),
-      () => this._finishDoubleRewardOffer(offer, false),
+      REWARDED_PLACEMENTS.ROUND_BOOST,
+      () => this._finishBoostOffer(offer, true),
+      () => this._finishBoostOffer(offer, false),
     );
   }
 
-  /** Pays on a watched ad only; the button goes either way and the overlay moves on by itself. */
-  _finishDoubleRewardOffer(offer, rewarded) {
-    if (rewarded) this.doubleLastRoundReward(); // once per round, also if the round moved on meanwhile
-    if (this._doubleRewardOffer !== offer) return;
+  /** Grants the boost on a watched ad only; the cards go either way and the overlay moves on by itself. */
+  _finishBoostOffer(offer, rewarded) {
+    // Granted also if the round moved on meanwhile: the ad was watched.
+    if (rewarded && offer.picked) {
+      this._getRoundBoosts().grant(offer.picked.id);
+      this.analytics?.track?.('round_boost_granted', { round: offer.round, boost: offer.picked.id });
+    }
+    if (this._boostOffer !== offer) return;
     offer.state = 'done';
-    this._setRewardedOfferSlot(rewarded ? '' : buildRewardedOfferNote());
+    this._setRewardedOfferSlot(rewarded && offer.picked ? buildBoostGrantedNote(offer.picked, offer.round) : buildRewardedOfferNote());
     const proceed = this._pendingResetCallback;
     if (this._roundResetPending !== true || this._roundResetTimer || !proceed) return;
     this._roundResetTimer = setTimeout(() => {
       this._roundResetTimer = null;
       if (this._pendingResetCallback === proceed) proceed();
-    }, DOUBLE_REWARD_RESULT_SHOW_MS);
+    }, ROUND_BOOST_RESULT_SHOW_MS);
+  }
+
+  _getRoundBoosts() {
+    this._roundBoosts ??= new RoundBoostState();
+    return this._roundBoosts;
+  }
+
+  /**
+   * A round starts (or a retry): the boost granted in the break becomes active for it, the last
+   * one ends. `playing` false (title screen, spectating): nothing is active and a granted boost
+   * keeps waiting for the next real round. Applies the effects and the HUD chip; returns the boost.
+   */
+  _beginRoundBoost({ playing = true } = {}) {
+    const boosts = this._getRoundBoosts();
+    if (playing) boosts.beginRound();
+    else boosts.clearActive();
+    const boost = boosts.active;
+    const effects = getRoundBoostEffects(boost);
+    this.combat?.setPlayerPushScale?.(effects.pushScale);
+    this.cloud?.setEnemyMagnet?.(effects.cloudMagnet);
+    this.hud?.setBoostChip?.(buildBoostChipInner(boost));
+    // Said once the player is flying (after the fly-in and any PLAY prompt): _maybeShowRoundCommentary.
+    this._boostAnnouncement = boost;
+    return boost;
   }
 
   /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
@@ -3657,6 +3787,17 @@ export class Game {
     if (this._isTeamFullyCaptured(bot.teamId)) {
       this._handleFullTeamCapture(bot.teamId);
     }
+  }
+
+  /**
+   * Where an enemy knocked into the side wall or the ceiling bounces to: the nearest part of the
+   * cloud. Pressed straight back at the shooter, the next burst pinned it to the same wall: no
+   * closer to the cloud and the chase stalled. The player and allies keep the plain bounce.
+   */
+  _getWallRicochetTarget(entity) {
+    if (entity?.type !== 'bot' || this._isPlayerTeam(entity)) return null;
+    if (!this.cloud?.isActive?.()) return null;
+    return this.cloud.getNearestBodyPoint(entity.position);
   }
 
   _forceCloudCaptureAfterHit(entity) {
@@ -3803,10 +3944,12 @@ export class Game {
       this._syncRoundProgressHud();
       this.hud?.setCrosshairVisible?.(false);
       this.touchStick?.hide?.();
+      this._updateControlWait(); // the PLAY prompt after an ad (may end the wait)
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
     }
+    this._updateControlWait(); // drops the prompt once the wait is over
 
     if (this._frozenSince != null) {
       this._shiftWallClockTimers(performance.now() - this._frozenSince);
@@ -4248,6 +4391,22 @@ export class Game {
     this.player.lookPitch += delta;
   }
 
+  /**
+   * Up / down held: pulls the vertical speed towards the climb (or dive) speed of the current
+   * nose angle, up to KEY_CLIMB_SPEED / KEY_DIVE_SPEED (times the flight speed multiplier) at
+   * the key limits. Only speeds the climb up, never holds back a faster one (the flight model,
+   * wind, a fan).
+   */
+  _followKeyClimb(dt, speedMul = 1) {
+    const pitch = this.player.lookPitch;
+    const target = speedMul * (pitch >= 0
+      ? Math.min(1, pitch / KEY_CLIMB_PITCH) * KEY_CLIMB_SPEED
+      : -Math.min(1, pitch / KEY_DIVE_PITCH) * KEY_DIVE_SPEED);
+    const vy = this.player.velocity.y;
+    if (target > 0 ? vy >= target : vy <= target) return;
+    this.player.velocity.y = vy + (target - vy) * (1 - Math.exp(-KEY_CLIMB_RESPONSE * dt));
+  }
+
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
@@ -4259,9 +4418,12 @@ export class Game {
     // Whoever steered last owns the pitch: the captured mouse keeps the angle it was left at,
     // the keyboard only tilts while up/down is held and flies level otherwise. The cursor and
     // the finger always hold a command, so there the device used last owns the steering: a
-    // fresh key press hands it to the keys, a real cursor move or drag hands it back.
+    // fresh key press hands it to the keys, a real cursor move or drag hands it back. The
+    // captured mouse takes it back only when it really moves, not on a stray count from a hand
+    // resting on it (steering.js, updateMouseTakeover).
+    const mouseMoving = updateMouseTakeover(this._mouseTakeover ??= createMouseTakeover(), lookDelta.x, lookDelta.y, dt);
     if (analogMode) this._keySteering = this.input.lastSteerDevice === 'keys';
-    else if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
+    else if (mouseMoving) this._keySteering = false;
     else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
     const analogSteering = analogMode && !this._keySteering;
     // The keys ramp up while held (a tap is a fine correction, a hold a fast turn).
@@ -4305,12 +4467,12 @@ export class Game {
     }
 
     // With up / down released a keyboard pilot holds altitude: digital keys cannot make the
-    // constant small corrections a mouse does to keep from climbing or sinking. The hold fades
-    // in while the nose comes back to level, so the climb or dive ends smoothly.
+    // constant small corrections a mouse does to keep from climbing or sinking. The keys fly
+    // level from the release on (the nose follows a moment later) and the climb or dive left
+    // over is stopped below (KEY_CLIMB_STOP_RATE).
     const handoff = this.startFlow?.isHandoff?.() === true;
-    const keyLevel = this._keySteering && steer.y === 0 && !handoff
-      ? 1 - Math.min(1, Math.abs(this._targetLookPitch) / KEY_LEVEL_PITCH_BAND)
-      : 0;
+    const keyLevel = this._keySteering && steer.y === 0 && !handoff ? 1 : 0;
+    this._keyLevelSec = keyLevel ? (this._keyLevelSec ?? 0) + dt : 0;
     // Analog: centred holds altitude like released keys, and that hold fades out as the
     // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
     // dive instead of a jump from "level" to the free-flight lift.
@@ -4320,8 +4482,8 @@ export class Game {
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
-    if (keyLevel > 0) {
-      _playerMoveDir.y *= 1 - keyLevel;
+    if (keyLevel) {
+      _playerMoveDir.y = 0;
     }
     if (this.startFlow?.isHandoff?.()) {
       _playerMoveDir.y = Math.max(_playerMoveDir.y, 0.12);
@@ -4348,6 +4510,15 @@ export class Game {
       // Nose down gets no lift from climbAssist: cancel gravity by the same share there, so
       // a small downward command sinks gently instead of dropping at full gravity.
       this.player.velocity.y -= GRAVITY * dt * levelShare;
+    }
+    // Keys: the climb or dive follows up / down without the lag of the flight model, and stops
+    // once they are released and the keys fly level. A hit (knockback) keeps its push, the
+    // same as for the mouse.
+    if (this._keySteering && !handoff && !(this.player.knockbackTimer > 0)) {
+      if (steer.y !== 0) this._followKeyClimb(dt, playerSpeedMul);
+      else if (keyLevel && this._keyLevelSec <= KEY_CLIMB_STOP_SEC) {
+        this.player.velocity.y *= Math.exp(-KEY_CLIMB_STOP_RATE * dt);
+      }
     }
 
     if (this.startFlow?.isHandoff?.()) {
@@ -4960,11 +5131,13 @@ export class Game {
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
     this._reviveOffer = null;
-    this._doubleRewardOffer = null;
+    this._boostOffer = null;
     this._adBreakToken = null; // a midgame request still open must not start a second reset
     this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
-    // Every round start and retry: full lives, fresh stats for the loss screen, a new reward.
-    this._getLives().reset();
+    // Every round start and retry: the boost picked in the break (if any), full lives (one more
+    // with Extra Life), fresh stats for the loss screen, a new reward.
+    const boost = this._beginRoundBoost({ playing: !toSpectator });
+    this._getLives().reset({ bonusLives: getRoundBoostEffects(boost).extraLives });
     this._meta?.beginRound();
     this._syncLivesHud();
     this._getRoundStats().reset();
@@ -5159,9 +5332,15 @@ export class Game {
    * the round meanwhile (_resetCombatLoop drops the token if something else does).
    */
   _resetAfterAdBreak(runReset) {
+    // An ad in the break (midgame, or a rewarded offer) or an offer button may have taken the
+    // captured mouse: the new round then waits behind the PLAY prompt (_holdForControl).
+    const startRound = () => {
+      runReset();
+      this._holdForControl();
+    };
     const ads = this._getAdBreaks();
     if (!ads || this._adBreakToken) {
-      runReset();
+      startRound();
       return;
     }
     const token = {};
@@ -5169,7 +5348,7 @@ export class Game {
     const deferred = ads.runMidgameBreak(() => {
       if (this._adBreakToken !== token) return; // the round was reset some other way meanwhile
       this._adBreakToken = null;
-      runReset();
+      startRound();
       this._lastTime = performance.now();
     });
     if (!deferred || this._adBreakToken !== token) return;

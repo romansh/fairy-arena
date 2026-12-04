@@ -3,6 +3,7 @@ import { ARENA_HEIGHT, FORWARD_SPEED } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
 import { createCloudMesh, recolorFairyMesh } from '../utils/ProceduralModels.js';
+import { CLOUD_MAGNET } from '../meta/RoundBoosts.js';
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
@@ -78,6 +79,7 @@ export class CloudMonster {
     this._previousPosition = this.position.clone();
     this._faceRelaxUntil = 0;
     this._celebrationMode = false;
+    this._enemyMagnet = false; // the Cloud Magnet boost (setEnemyMagnet)
     this._celebrationCenter = new THREE.Vector3();
     this._smoothedFaceDirection = new THREE.Vector3(0, 0, 1);
     this._tailVisualTick = 0;
@@ -248,6 +250,11 @@ export class CloudMonster {
     return this._dangerNodes;
   }
 
+  /** The head or tail segment centre nearest to `position` (a live reference: read, don't keep). */
+  getNearestBodyPoint(position) {
+    return this._getNearestDangerInfo(position, 0, 1)?.position ?? this.position;
+  }
+
   _getEntityCaptureRadius(entity) {
     return entity?.getCloudCaptureRadius?.() ?? entity?.cloudCaptureRadius ?? entity?.radius ?? 0;
   }
@@ -283,7 +290,12 @@ export class CloudMonster {
     return _projectedDangerPosition.copy(entity.position).addScaledVector(entity.velocity, dt);
   }
 
-  _pullEntityTowardDanger(entity, dt, captureScale = 1, pullScale = 1) {
+  /** Cloud Magnet boost: the cloud reaches for the player's enemies from farther and harder. */
+  setEnemyMagnet(active = false) {
+    this._enemyMagnet = active === true;
+  }
+
+  _pullEntityTowardDanger(entity, dt, captureScale = 1, pullScale = 1, shellScale = 1) {
     if (!entity?.velocity || entity.isDead || entity.gameState !== 'active') return;
 
     const radius = this._getEntityCaptureRadius(entity);
@@ -292,7 +304,7 @@ export class CloudMonster {
 
     const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, entity.position).normalize());
     const speedShellBonus = THREE.MathUtils.clamp(speedTowardDanger * dt * 0.22, 0, 0.7);
-    const pullShell = (nearest.isHead ? 1.38 : 0.88) + speedShellBonus;
+    const pullShell = ((nearest.isHead ? 1.38 : 0.88) + speedShellBonus) * shellScale;
     if (nearest.gap > pullShell) return;
 
     if (nearest.gap <= 0) {
@@ -507,7 +519,10 @@ export class CloudMonster {
     this._updateFaceGaze(candidates, dt);
 
     for (const entity of candidates) {
-      this._pullEntityTowardDanger(entity, dt, captureScale, entity === player ? PLAYER_CLOUD_PULL_SCALE : 1);
+      if (entity === player) this._pullEntityTowardDanger(entity, dt, captureScale, PLAYER_CLOUD_PULL_SCALE);
+      else if (this._enemyMagnet && entity.teamId != null && entity.teamId !== 0) {
+        this._pullEntityTowardDanger(entity, dt, captureScale, CLOUD_MAGNET.pullScale, CLOUD_MAGNET.shellScale);
+      } else this._pullEntityTowardDanger(entity, dt, captureScale, 1);
     }
 
     // Capture detection after tail motion so all segments participate.

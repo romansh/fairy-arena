@@ -392,7 +392,9 @@ describe('ads: frozen and silent, then back', () => {
 
     expect(game._awaitingRelockClick).toBe(true);
     expect(game._isGamePaused()).toBe(true);
-    expect(game.hud.showPointerLockHint).toHaveBeenCalledWith('Click to continue flying');
+    // the big "ROUND N / PLAY" prompt, not the small pill
+    expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
+    expect(game.hud.showPointerLockHint).not.toHaveBeenCalled();
     expect(game._issuePointerLockRequest).not.toHaveBeenCalled();
     expect(game._requestPointerLockSafely).not.toHaveBeenCalled();
     expect(game._requestPointerLockFromUserGesture).not.toHaveBeenCalled();
@@ -403,6 +405,110 @@ describe('ads: frozen and silent, then back', () => {
     game._handlePointerLockChange(true);
     expect(game._awaitingRelockClick).toBe(false);
     expect(game._isGamePaused()).toBe(false);
+    // and the next frame drops the prompt
+    game._updateControlWait();
+    expect(game._controlWait).toBeNull();
+  });
+
+  it('an ad in a break does not freeze the round overlay: the wait comes with the next round', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured' });
+    game._roundResetPending = true; // round-clear overlay / loss screen up
+    platform.requestMidgameAd();
+    sdk.ad.last.adStarted();
+    game.input.isPointerLocked = false; // the ad took the lock
+
+    sdk.ad.last.adFinished();
+    expect(game._awaitingRelockClick).not.toBe(true);
+    expect(game._isGamePaused()).toBe(false);
+
+    // the next round is set up: now the game waits for the click behind the PLAY prompt
+    game._roundResetPending = false;
+    expect(game._holdForControl()).toBe(true);
+    expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
+    expect(game._isGamePaused()).toBe(true);
+  });
+
+  it('a click while the prompt is up asks for the lock again (also inside Input\'s re-request window)', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured' });
+    platform.requestMidgameAd();
+    sdk.ad.last.adStarted();
+    game.input.isPointerLocked = false;
+    sdk.ad.last.adFinished();
+    expect(game._requestPointerLockSafely).not.toHaveBeenCalled();
+
+    game.input.wasClicked = true;
+    game._updateControlWait();
+    expect(game._requestPointerLockSafely).toHaveBeenCalledWith({ force: true });
+    expect(game._awaitingRelockClick).toBe(true); // until the lock is really there
+  });
+
+  it('Enter / Space answer the prompt: they ask for the lock and the Space does not brake', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured' });
+    game.input.swallowBrakeKey = vi.fn();
+    platform.requestMidgameAd();
+    sdk.ad.last.adStarted();
+    game.input.isPointerLocked = false;
+    sdk.ad.last.adFinished();
+
+    for (const code of ['Space', 'Enter']) {
+      const e = { code, repeat: false, preventDefault: vi.fn(), target: null };
+      game._handlePauseToggleKeyDown(e);
+      expect(e.preventDefault).toHaveBeenCalled();
+    }
+    expect(game._requestPointerLockSafely).toHaveBeenCalledTimes(2);
+    expect(game._requestPointerLockSafely).toHaveBeenCalledWith({ force: true });
+    expect(game.input.swallowBrakeKey).toHaveBeenCalled();
+  });
+
+  it('no wait while the lock request of the dismissing click is still in flight', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured' });
+    platform.requestMidgameAd();
+    sdk.ad.last.adStarted();
+    game.input.isPointerLocked = false;
+    game.input.isLockRequestPending = true;
+    sdk.ad.last.adFinished();
+    expect(game._awaitingRelockClick).not.toBe(true);
+    expect(game._controlWait).toBeFalsy();
+  });
+
+  it('keyboard play that lost the focus to the ad waits for the click in, then plays on by itself', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured', overrides: { _pointerLockHeldThisRound: false, _keyboardRound: true } });
+    game.input.isPointerLocked = false;
+    let focused = false;
+    vi.stubGlobal('document', { hasFocus: () => focused });
+    try {
+      platform.requestMidgameAd();
+      sdk.ad.last.adStarted();
+      sdk.ad.last.adFinished();
+      expect(game._controlWait).toEqual({ kind: 'focus', revive: false });
+      expect(game._isGamePaused()).toBe(true);
+
+      game._updateControlWait(); // still no focus: still waiting
+      expect(game._isGamePaused()).toBe(true);
+
+      focused = true; // the click into the frame
+      game._updateControlWait();
+      expect(game._awaitingRelockClick).toBe(false);
+      expect(game._controlWait).toBeNull();
+      expect(game._isGamePaused()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keyboard play that kept the focus plays on after the ad', async () => {
+    const { game, platform, sdk } = await createPortalGame({ mode: 'captured', overrides: { _pointerLockHeldThisRound: false, _keyboardRound: true } });
+    game.input.isPointerLocked = false;
+    vi.stubGlobal('document', { hasFocus: () => true });
+    try {
+      platform.requestMidgameAd();
+      sdk.ad.last.adStarted();
+      sdk.ad.last.adFinished();
+      expect(game._controlWait).toBeFalsy();
+      expect(game._isGamePaused()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('captured mouse with the lock still held: the game simply plays on', async () => {

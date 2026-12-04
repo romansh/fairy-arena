@@ -951,28 +951,35 @@ function addCylindricalAccents(root, config) {
   ribInstances.instanceMatrix.needsUpdate = true;
   root.add(ribInstances);
 
-  const cylindricalCeilingInstances = [];
-  for (let index = 0; index < ribCount; index++) {
-    cylindricalCeilingInstances.push({
-      color: getLedColor(index),
-      position: new THREE.Vector3(0, config.height - 0.22, 0),
-      rotationX: Math.PI * 0.5,
-      rotationZ: (index / ribCount) * Math.PI * 2,
-    });
-  }
+  // One closed ring. It used to be one arc per rib, each 8 % longer than its share so no gap showed
+  // between them; drawn additively, every overlap was twice as bright and glowed as a thick dash
+  // next to each rib.
+  const cylindricalCeilingInstances = [{
+    color: getLedColor(0),
+    position: new THREE.Vector3(0, config.height - 0.22, 0),
+    rotationX: Math.PI * 0.5,
+    rotationZ: 0,
+  }];
   const ceilingRingRadius = radius - 0.04;
   const ceilingRings = addInstancedCeilingStripeMeshes(
     root,
     cylindricalCeilingInstances,
-    () => new THREE.TorusGeometry(ceilingRingRadius, 0.05, 8, 20, (Math.PI * 2) / ribCount * 1.08),
+    () => new THREE.TorusGeometry(ceilingRingRadius, 0.05, 8, 24 * ribCount, Math.PI * 2),
     ceilingNeonEnabled,
     'radial',
     { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
   );
   // The glowing ring is about one pixel wide from across the arena: keep it from breaking up into
-  // dashes (see ringMinWidth.js).
+  // dashes or thick and thin runs (see ringMinWidth.js).
   if (ceilingNeonEnabled) {
-    for (const ring of ceilingRings) applyRingMinScreenWidth(ring, { ringRadius: ceilingRingRadius });
+    for (const ring of ceilingRings) {
+      applyRingMinScreenWidth(ring, { ringRadius: ceilingRingRadius });
+      // The ring hangs inside the glass, so it is drawn after the glass wall and ceiling. The
+      // depth sort cannot tell: the ring's centre is the arena's centre, next to the wall's and the
+      // ceiling's, and with the per-rib arcs the order (and so the ring's brightness through the
+      // glass) changed with the view direction.
+      ring.renderOrder = 1;
+    }
   }
 
   if (!dividerNeonEnabled) {
