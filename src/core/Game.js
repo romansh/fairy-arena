@@ -3185,7 +3185,9 @@ export class Game {
 
   /**
    * The crosshair shows who auto-fire is shooting at: it sits on the locked
-   * enemy and turns orange, and rests white in the centre when nobody is in frame.
+   * enemy as four corner brackets (index.html, #crosshair.targeting), and rests as a
+   * ring in the centre when nobody is in frame. It stays white either way: an orange
+   * mark disappeared on the orange enemy it was meant to point out.
    */
   _updateAutoFireCrosshair(active) {
     const camera = this.renderer?.camera;

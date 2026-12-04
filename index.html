@@ -256,10 +256,41 @@
       display: none;
       /* size only: the position follows the auto-fire target every frame and must not lag behind it */
       transition: width 0.12s ease-out, height 0.12s ease-out;
+      /* a thin dark rim keeps the white marks readable over the bright sky, the glowing rings and
+         the orange enemies alike */
+      filter: drop-shadow(0 0 1.5px rgba(4, 10, 22, 0.95));
     }
+    /* Locked on: the crosshair keeps its colour (an orange mark vanished on the orange enemy it
+       sits on) and changes shape instead - the ring and ticks give way to four corner brackets that
+       snap in around the enemy. */
     #crosshair.targeting {
-      --crosshair-color: rgba(255, 120, 40, 0.9);
-      --crosshair-glow: 0 0 10px rgba(255, 120, 40, 0.6);
+      width: 50px;
+      height: 50px;
+    }
+    #crosshair.targeting .ring,
+    #crosshair.targeting .tick {
+      opacity: 0;
+    }
+    #crosshair .corner {
+      position: absolute;
+      width: 13px;
+      height: 13px;
+      box-sizing: border-box;
+      border: 0 solid var(--crosshair-color);
+      opacity: 0;
+      transition: opacity 0.1s ease-out, transform 0.14s ease-out;
+    }
+    #crosshair .corner.tl { left: 0; top: 0; border-left-width: var(--crosshair-thickness); border-top-width: var(--crosshair-thickness); border-top-left-radius: 5px; transform: translate(-9px, -9px); }
+    #crosshair .corner.tr { right: 0; top: 0; border-right-width: var(--crosshair-thickness); border-top-width: var(--crosshair-thickness); border-top-right-radius: 5px; transform: translate(9px, -9px); }
+    #crosshair .corner.bl { left: 0; bottom: 0; border-left-width: var(--crosshair-thickness); border-bottom-width: var(--crosshair-thickness); border-bottom-left-radius: 5px; transform: translate(-9px, 9px); }
+    #crosshair .corner.br { right: 0; bottom: 0; border-right-width: var(--crosshair-thickness); border-bottom-width: var(--crosshair-thickness); border-bottom-right-radius: 5px; transform: translate(9px, 9px); }
+    #crosshair.targeting .corner {
+      opacity: 1;
+      transform: none;
+    }
+    #crosshair.targeting.firing {
+      width: 40px;
+      height: 40px;
     }
     #crosshair.firing {
       width: 30px;
@@ -598,6 +629,16 @@
         height: 26px;
       }
 
+      #crosshair.targeting {
+        width: 44px;
+        height: 44px;
+      }
+
+      #crosshair.targeting.firing {
+        width: 36px;
+        height: 36px;
+      }
+
       #kill-feed {
         right: 8px;
         left: auto;
@@ -658,6 +699,10 @@
       <div class="tick right"></div>
       <div class="tick bottom"></div>
       <div class="tick left"></div>
+      <div class="corner tl"></div>
+      <div class="corner tr"></div>
+      <div class="corner bl"></div>
+      <div class="corner br"></div>
       <div class="dot"></div>
     </div>
   </div>
