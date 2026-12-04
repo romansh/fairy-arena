@@ -121,3 +121,33 @@ export function updateKeyRamp(ramp, axes, dt) {
   ramp.y = dirY === 0 ? 0 : dirY * keyRampShare(ramp.heldY);
   return ramp;
 }
+
+// --- keys vs. a hand resting on the captured mouse ----------------------------------------
+
+// Under pointer lock a hand resting on the mouse while the other one steers with the keys nudges
+// it by a count or two now and then. Such a nudge must not take the steering from the keys: the
+// keys fly level once up / down is released, the mouse flies free, and a free-flying fairy with
+// the nose level climbs (the keys always leave it level), so a single stray count sent a keyboard
+// pilot up to the ceiling. The mouse takes over while it is really moving: this much travel
+// (counts, |x| + |y|)...
+export const MOUSE_TAKEOVER_COUNTS = 6;
+// ...within about this long (time constant of the decaying travel sum, seconds).
+export const MOUSE_TAKEOVER_WINDOW_SEC = 0.25;
+
+/** State of the captured-mouse travel sum (see updateMouseTakeover). */
+export function createMouseTakeover() {
+  return { travel: 0 };
+}
+
+/**
+ * Adds one frame of captured-mouse movement (`dx`, `dy` in counts). True when the mouse is really
+ * being moved on this frame: it moved, and enough travel came together within the window. A stray
+ * count is false, and so is a frame without movement (a key pressed right after a real mouse move
+ * takes over at once).
+ */
+export function updateMouseTakeover(state, dx, dy, dt) {
+  const step = dt > 0 ? dt : 0;
+  const moved = (Math.abs(dx) || 0) + (Math.abs(dy) || 0);
+  state.travel = (state.travel || 0) * Math.exp(-step / MOUSE_TAKEOVER_WINDOW_SEC) + moved;
+  return moved > 0 && state.travel >= MOUSE_TAKEOVER_COUNTS;
+}

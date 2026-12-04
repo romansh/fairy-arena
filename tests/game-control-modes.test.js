@@ -589,8 +589,8 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
     it('up and down: the length of the press sets the angle, up to the key limits', () => {
       const tap = createPilot({ keys: { x: 0, y: 1 } });
       frames(tap, 6); // a 0.1 s tap
-      expect(tap._targetLookPitch).toBeGreaterThan(0.05);
-      expect(tap._targetLookPitch).toBeLessThan(0.1);
+      expect(tap._targetLookPitch).toBeGreaterThan(0.07);
+      expect(tap._targetLookPitch).toBeLessThan(0.13);
       expect(tap.player.lookPitch).toBeCloseTo(tap._targetLookPitch, 12);
 
       const up = createPilot({ keys: { x: 0, y: 1 } });
@@ -609,22 +609,83 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
       expect(game._targetLookPitch).toBeGreaterThan(0);
     });
 
-    it('released, the nose stays for a moment, then levels, and the altitude hold fades in', () => {
+    it('released, the keys fly level at once, the nose stays for a moment and then levels', () => {
       const keys = { x: 0, y: 1 };
       const game = createPilot({ keys });
       frames(game, 60);
       expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12); // free flight while climbing
 
       keys.y = 0;
-      frames(game, 6); // 0.1 s: still inside the hold
+      game._handlePlayerInput(DT);
+      let options = lastFlightOptions();
+      expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9); // level from the release on
+      expect(applyBalancedFlight.mock.calls.at(-1)[1].y).toBe(0);
+      frames(game, 5); // 0.1 s: the nose is still inside the hold (taps add up)
       expect(game._targetLookPitch).toBeCloseTo(0.5, 9);
-      expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12);
 
       frames(game, 60);
       expect(game._targetLookPitch).toBeCloseTo(0, 9);
       expect(game.player.lookPitch).toBeCloseTo(0, 9);
-      const options = lastFlightOptions();
+      options = lastFlightOptions();
       expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9);
+    });
+
+    it('the climb follows up / down while held and stops where they are released', () => {
+      const keys = { x: 0, y: 1 };
+      const game = createPilot({ keys });
+      frames(game, 60); // nose at the climb limit: the vertical speed goes to the key climb speed
+      expect(game.player.velocity.y).toBeGreaterThan(8);
+      expect(game.player.velocity.y).toBeLessThanOrEqual(9);
+
+      keys.y = 0;
+      const atRelease = game.player.velocity.y;
+      frames(game, 36); // 0.6 s
+      expect(game.player.velocity.y).toBeLessThan(atRelease * 0.01);
+
+      // After that the stop is over: whatever moves the fairy later (a fan, a bump) is left alone.
+      game.player.velocity.y = 3;
+      frames(game, 10);
+      expect(game.player.velocity.y).toBe(3);
+
+      keys.y = -1;
+      frames(game, 60);
+      expect(game.player.velocity.y).toBeLessThan(-10);
+      expect(game.player.velocity.y).toBeGreaterThanOrEqual(-11);
+    });
+
+    it('never holds back a faster climb, and a hit keeps its push', () => {
+      const keys = { x: 0, y: 1 };
+      const game = createPilot({ keys });
+      game.player.velocity.y = 15; // e.g. a fan
+      frames(game, 10);
+      expect(game.player.velocity.y).toBe(15);
+
+      keys.y = 0;
+      game.player.knockbackTimer = 0.3;
+      game.player.velocity.y = -7;
+      frames(game, 10);
+      expect(game.player.velocity.y).toBe(-7);
+    });
+
+    it('a stray count from a hand resting on the captured mouse leaves the steering with the keys', () => {
+      const look = { x: 0, y: 0 };
+      const keys = { x: 1, y: 0 };
+      const game = createPilot({ keys });
+      game.input.consumeLookDelta = () => { const out = { ...look }; look.x = 0; look.y = 0; return out; };
+      frames(game, 10);
+      expect(game._keySteering).toBe(true);
+      keys.x = 0;
+      for (let i = 0; i < 120; i++) {
+        if (i % 30 === 0) look.x = 1; // one count every half second
+        game._handlePlayerInput(DT);
+        expect(game._keySteering).toBe(true);
+      }
+      const options = lastFlightOptions();
+      expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9); // still flying level
+
+      look.x = 25; // a real move
+      game._handlePlayerInput(DT);
+      expect(game._keySteering).toBe(false);
     });
 
     it('does not snap back a pitch the mouse left beyond the key limits', () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Input } from '../src/core/Input.js';
+import { CURSOR_TAKEOVER_PX, Input } from '../src/core/Input.js';
 
 // 400 x 240 canvas at the page origin: centre (200, 120), half-size 200 x 120.
 function createFakeCanvas(extra = {}) {
@@ -148,6 +148,31 @@ describe('Input cursor-follow steering', () => {
       input._onMove({ clientX: 381, clientY: 120 }); // a 1 px wobble is not a move
       expect(input.lastSteerDevice).toBe('keys');
       input._onMove({ clientX: 360, clientY: 120 });
+      expect(input.lastSteerDevice).toBe('pointer');
+    });
+
+    it('a resting hand nudging the mouse a few px leaves the steering with the keys', () => {
+      moveTo(input, 380, 120);
+      input._onKeyDown(key('ArrowUp'));
+      input._onKeyUp(key('ArrowUp'));
+      input._onMove({ clientX: 384, clientY: 117 });
+      input._onMove({ clientX: 377, clientY: 125 }); // still within CURSOR_TAKEOVER_PX of the rest
+      expect(input.lastSteerDevice).toBe('keys');
+      input._onMove({ clientX: 380 + CURSOR_TAKEOVER_PX, clientY: 120 });
+      expect(input.lastSteerDevice).toBe('pointer');
+      // and a new key press measures the nudges from the new resting point
+      input._onKeyDown(key('ArrowLeft'));
+      input._onMove({ clientX: 380 + CURSOR_TAKEOVER_PX + 5, clientY: 120 });
+      expect(input.lastSteerDevice).toBe('keys');
+    });
+
+    it('a keyboard start before the cursor was ever reported: its first report is where it rests', () => {
+      input.registerKeyboardClick('Enter');
+      input._onMove({ clientX: 300, clientY: 40 });
+      expect(input.lastSteerDevice).toBe('keys');
+      input._onMove({ clientX: 304, clientY: 44 });
+      expect(input.lastSteerDevice).toBe('keys');
+      input._onMove({ clientX: 200, clientY: 120 });
       expect(input.lastSteerDevice).toBe('pointer');
     });
 

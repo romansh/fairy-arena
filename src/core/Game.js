@@ -37,7 +37,7 @@ import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntim
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
-import { createKeyRamp, updateKeyRamp } from './steering.js';
+import { createKeyRamp, updateKeyRamp, createMouseTakeover, updateMouseTakeover } from './steering.js';
 import { computeCloudDifficulty, applyCloudDifficulty, getRoundBotSpeedMultiplier } from './Difficulty.js';
 import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
 import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
@@ -119,13 +119,24 @@ const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle at full down
 // a tap is a small correction, a held key turns faster than the analog modes do. The keys move
 // the heading directly, without the look smoothing, so the turn stops where the key is released.
 const KEY_YAW_RATE = 3.3; // rad/s once left or right has been held for the ramp time
-const KEY_PITCH_RATE = 1.7; // rad/s the nose rises or drops once up / down has been held that long
+const KEY_PITCH_RATE = 2.4; // rad/s the nose rises or drops once up / down has been held that long
 const KEY_CLIMB_PITCH = 0.5; // nose-up limit of the keys
 const KEY_DIVE_PITCH = -0.62; // nose-down limit of the keys
-const KEY_PITCH_HOLD_SEC = 0.18; // after up / down is released the nose stays put this long...
-const KEY_PITCH_RETURN_RATE = 1.8; // ...then comes back to level at this rate (rad/s)
-// With up / down released the altitude hold fades in as the nose comes back inside this angle.
-const KEY_LEVEL_PITCH_BAND = 0.12;
+const KEY_PITCH_HOLD_SEC = 0.12; // after up / down is released the nose stays put this long (taps add up)...
+const KEY_PITCH_RETURN_RATE = 3; // ...then comes back to level at this rate (rad/s)
+// Up / down move the fairy up and down the way left / right turn it: the altitude changes while
+// the key is held and stops where it is released. Before, the vertical speed built up slowly
+// and coasted on for ~1.5 s, so most of the change came after the release (a 0.4 s press:
+// 0.5 m while held, 3-5 m after) and the view overshot the enemy it was brought to.
+// Held: the vertical speed follows the nose, up to these speeds (m/s) at the nose limits, at
+// this rate (1/s)...
+const KEY_CLIMB_SPEED = 9;
+const KEY_DIVE_SPEED = 11;
+const KEY_CLIMB_RESPONSE = 9;
+// ...released: the keys fly level at once (the nose follows) and the vertical speed left over
+// decays at this rate (1/s) for this long (s).
+const KEY_CLIMB_STOP_RATE = 8;
+const KEY_CLIMB_STOP_SEC = 0.6;
 // Lift share of the thrust in free (not level) flight, see applyBalancedFlight's climbAssist.
 const FREE_FLIGHT_CLIMB_ASSIST = 0.42;
 
@@ -429,6 +440,8 @@ export class Game {
     this._keySteering = false; // true while the keyboard, not the mouse, was the last to steer
     this._keyRamp = createKeyRamp(); // how long each steering key has been held (see steering.js)
     this._keyPitchIdleSec = KEY_PITCH_HOLD_SEC; // seconds since up / down was released
+    this._keyLevelSec = 0; // seconds the keys have flown level (see KEY_CLIMB_STOP_SEC)
+    this._mouseTakeover = createMouseTakeover(); // captured-mouse travel: a real move or a stray count
     this._shootAudioStyle = this._loadShootAudioStyle();
     this._cloudBeepCooldown = 0;
     this._cloudBreathCooldown = 0;
@@ -4334,6 +4347,22 @@ export class Game {
     this.player.lookPitch += delta;
   }
 
+  /**
+   * Up / down held: pulls the vertical speed towards the climb (or dive) speed of the current
+   * nose angle, up to KEY_CLIMB_SPEED / KEY_DIVE_SPEED (times the flight speed multiplier) at
+   * the key limits. Only speeds the climb up, never holds back a faster one (the flight model,
+   * wind, a fan).
+   */
+  _followKeyClimb(dt, speedMul = 1) {
+    const pitch = this.player.lookPitch;
+    const target = speedMul * (pitch >= 0
+      ? Math.min(1, pitch / KEY_CLIMB_PITCH) * KEY_CLIMB_SPEED
+      : -Math.min(1, pitch / KEY_DIVE_PITCH) * KEY_DIVE_SPEED);
+    const vy = this.player.velocity.y;
+    if (target > 0 ? vy >= target : vy <= target) return;
+    this.player.velocity.y = vy + (target - vy) * (1 - Math.exp(-KEY_CLIMB_RESPONSE * dt));
+  }
+
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
@@ -4345,9 +4374,12 @@ export class Game {
     // Whoever steered last owns the pitch: the captured mouse keeps the angle it was left at,
     // the keyboard only tilts while up/down is held and flies level otherwise. The cursor and
     // the finger always hold a command, so there the device used last owns the steering: a
-    // fresh key press hands it to the keys, a real cursor move or drag hands it back.
+    // fresh key press hands it to the keys, a real cursor move or drag hands it back. The
+    // captured mouse takes it back only when it really moves, not on a stray count from a hand
+    // resting on it (steering.js, updateMouseTakeover).
+    const mouseMoving = updateMouseTakeover(this._mouseTakeover ??= createMouseTakeover(), lookDelta.x, lookDelta.y, dt);
     if (analogMode) this._keySteering = this.input.lastSteerDevice === 'keys';
-    else if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
+    else if (mouseMoving) this._keySteering = false;
     else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
     const analogSteering = analogMode && !this._keySteering;
     // The keys ramp up while held (a tap is a fine correction, a hold a fast turn).
@@ -4391,12 +4423,12 @@ export class Game {
     }
 
     // With up / down released a keyboard pilot holds altitude: digital keys cannot make the
-    // constant small corrections a mouse does to keep from climbing or sinking. The hold fades
-    // in while the nose comes back to level, so the climb or dive ends smoothly.
+    // constant small corrections a mouse does to keep from climbing or sinking. The keys fly
+    // level from the release on (the nose follows a moment later) and the climb or dive left
+    // over is stopped below (KEY_CLIMB_STOP_RATE).
     const handoff = this.startFlow?.isHandoff?.() === true;
-    const keyLevel = this._keySteering && steer.y === 0 && !handoff
-      ? 1 - Math.min(1, Math.abs(this._targetLookPitch) / KEY_LEVEL_PITCH_BAND)
-      : 0;
+    const keyLevel = this._keySteering && steer.y === 0 && !handoff ? 1 : 0;
+    this._keyLevelSec = keyLevel ? (this._keyLevelSec ?? 0) + dt : 0;
     // Analog: centred holds altitude like released keys, and that hold fades out as the
     // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
     // dive instead of a jump from "level" to the free-flight lift.
@@ -4406,8 +4438,8 @@ export class Game {
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
-    if (keyLevel > 0) {
-      _playerMoveDir.y *= 1 - keyLevel;
+    if (keyLevel) {
+      _playerMoveDir.y = 0;
     }
     if (this.startFlow?.isHandoff?.()) {
       _playerMoveDir.y = Math.max(_playerMoveDir.y, 0.12);
@@ -4434,6 +4466,15 @@ export class Game {
       // Nose down gets no lift from climbAssist: cancel gravity by the same share there, so
       // a small downward command sinks gently instead of dropping at full gravity.
       this.player.velocity.y -= GRAVITY * dt * levelShare;
+    }
+    // Keys: the climb or dive follows up / down without the lag of the flight model, and stops
+    // once they are released and the keys fly level. A hit (knockback) keeps its push, the
+    // same as for the mouse.
+    if (this._keySteering && !handoff && !(this.player.knockbackTimer > 0)) {
+      if (steer.y !== 0) this._followKeyClimb(dt, playerSpeedMul);
+      else if (keyLevel && this._keyLevelSec <= KEY_CLIMB_STOP_SEC) {
+        this.player.velocity.y *= Math.exp(-KEY_CLIMB_STOP_RATE * dt);
+      }
     }
 
     if (this.startFlow?.isHandoff?.()) {
