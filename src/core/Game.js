@@ -53,6 +53,7 @@ import {
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { createAdBreaks } from '../systems/AdBreaks.js';
+import { ContinuePrompt, buildContinuePromptCopy, getControlWait } from '../ui/ContinuePrompt.js';
 import {
   REWARDED_PLACEMENTS,
   REVIVE_OFFER_COUNTDOWN_SEC,
@@ -520,6 +521,7 @@ export class Game {
     this._pointerLockLostPending = false; // lock lost while a pause was not allowed yet
     this._keyboardRound = false; // round started from the keyboard and no lock gained since
     this._awaitingRelockClick = false; // menu closed with Esc: frozen until a click re-locks the mouse
+    this._controlWait = null; // after an ad / offer: { kind: 'lock' | 'focus', revive } (see _holdForControl)
     this._brakeFactor = 1; // 1 = full speed, eased towards the brake factor while braking
     this._pauseListenersAttached = false;
 
@@ -699,6 +701,17 @@ export class Game {
     }
 
     if (this._photoPauseActive) return;
+
+    // The "PLAY" prompt after an ad: Enter / Space answer it like the click (a key press is a user
+    // activation, so the pointer lock can be asked for right here).
+    if (this._controlWait?.kind === 'lock' && this._awaitingRelockClick === true && !this.pauseMenu?.isPaused) {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+        preventOnce();
+        this.input?.swallowBrakeKey?.(); // the Space that answers the prompt must not brake
+        this._requestPointerLockSafely({ force: true });
+        return;
+      }
+    }
 
     if (this._roundResetClickOnly && !this.pauseMenu?.isPaused) {
       const isContinueKey = e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Tab';
@@ -1174,7 +1187,7 @@ export class Game {
   /**
    * An ad starts: the game freezes (no menu opens) and goes silent. It ends: both are undone, unless
    * the pause menu was open already, which then simply stays. The pointer lock is never asked for
-   * here (that needs a click): a lock that went away during the ad is handled below.
+   * here (that needs a click): control that went away during the ad is handled below.
    */
   _handleAdState(active) {
     if (active === this._adActive && active === (this._adPaused === true)) return;
@@ -1190,20 +1203,92 @@ export class Game {
     this._lastTime = performance.now();
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this._pauseResumePending = false;
-    // A captured mouse may have lost its lock while the ad had the focus. Only a click can take it
-    // back, so the game waits for one ("Click to continue flying", the same wait as after Esc).
-    // Cursor-follow and touch have no lock to wait for and simply play on.
-    const lockLost = this._expectsPointerLock()
-      && this._pointerLockHeldThisRound === true
-      && this.input?.isPointerLocked !== true;
     this._pointerLockLostPending = false;
-    if (lockLost && this.pauseMenu?.isPaused !== true && this.startFlow?.isGameplayActive?.() === true) {
-      this._awaitingRelockClick = true;
-      this._setPointerLockHintMessage();
-      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
-    }
+    // A captured mouse may have lost its lock while the ad had the focus (and keyboard play the
+    // focus itself). Only a click can take them back, so a live round waits for one behind the
+    // big PLAY prompt (_holdForControl). An ad in a break (the midgame ad before the next round, a
+    // rewarded offer on a round overlay) has no live round to hold: the wait comes with the round
+    // start or the revive (_resetAfterAdBreak, _reviveInPlace), so the round-clear overlay is not
+    // frozen under it. Cursor-follow and touch have nothing to wait for and simply play on.
+    if (this._roundResetPending !== true) this._holdForControl();
     this._syncPauseButton();
     this._refreshPauseMenuSettings();
+  }
+
+  /**
+   * A round starts or goes on after a break, an ad or a rewarded offer. When the player cannot
+   * steer yet (see getControlWait: the captured mouse lost its lock, keyboard play lost the focus)
+   * the game stays frozen behind the "ROUND N / PLAY" prompt until one click (or Enter / Space)
+   * gives control back; otherwise nothing happens. `captured`: the lock was given back on purpose
+   * for an offer button (the player did fly with the captured mouse). `revive`: the round goes on
+   * after the rewarded revive (the prompt says "+1 LIFE"). Returns true when the game now waits.
+   */
+  _holdForControl({ captured = false, revive = false } = {}) {
+    const input = this.input;
+    if (!input || this._running === false) return false;
+    if (this.pauseMenu?.isPaused === true) return false; // resuming from the menu takes the lock
+    if (this.startFlow?.isGameplayActive?.() !== true) return false; // title screen: PLAY is the click
+    const kind = getControlWait({
+      touch: input.isTouchDevice === true,
+      expectsLock: this._expectsPointerLock(),
+      capturedThisRound: captured === true || this._pointerLockHeldThisRound === true,
+      locked: input.isPointerLocked === true,
+      lockRequestPending: input.isLockRequestPending === true,
+      keyboardRound: this._keyboardRound === true,
+      hasFocus: this._documentHasFocus(),
+    });
+    if (!kind) return false;
+    this._awaitingRelockClick = true;
+    this._controlWait = { kind, revive: revive === true || this._controlWait?.revive === true };
+    this._updateControlWait();
+    this._syncPauseButton?.();
+    return true;
+  }
+
+  /** document.hasFocus(); true where it cannot be asked (no document). */
+  _documentHasFocus() {
+    const doc = globalThis.document;
+    if (typeof doc?.hasFocus !== 'function') return true;
+    try {
+      return doc.hasFocus() === true;
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * Every frame, frozen or not: shows the PLAY prompt while _holdForControl's wait lasts and drops
+   * it once anything ended the wait (lock gained or refused, capture switched off, a menu resume).
+   * The click on the prompt lands on the canvas, where Input asks for the lock; a click inside
+   * Input's re-request window after the lock was lost is asked for again here.
+   */
+  _updateControlWait() {
+    const wait = this._controlWait;
+    if (!wait) return;
+    if (this._awaitingRelockClick !== true) {
+      this._controlWait = null;
+      this._continuePrompt?.hide();
+      return;
+    }
+    if (this.pauseMenu?.isPaused === true) {
+      this._continuePrompt?.hide(); // the menu is on top; its resume decides what comes next
+      return;
+    }
+    if (wait.kind === 'focus' && this._documentHasFocus()) {
+      // The click into the frame (or the portal) gave the keyboard back: play on.
+      this._awaitingRelockClick = false;
+      this._controlWait = null;
+      this._continuePrompt?.hide();
+      this._lastTime = performance.now();
+      this._syncPauseButton?.();
+      return;
+    }
+    if (wait.kind === 'lock' && this.input?.wasClicked === true && this.input?.isPointerLocked !== true) {
+      this._requestPointerLockSafely({ force: true });
+    }
+    this._continuePrompt ??= new ContinuePrompt();
+    this._continuePrompt.show(buildContinuePromptCopy({ roundNumber: this._getRoundNumber?.(), revive: wait.revive, kind: wait.kind }));
+    this.hud?.hidePointerLockHint?.(); // the small "Click to continue flying" pill says less
   }
 
   /** M key and the speaker button: flips the Sound setting and says so. */
@@ -3395,14 +3480,12 @@ export class Game {
 
   /**
    * The round goes on (or restarts) without the player having clicked into the canvas, so a lock
-   * given back for the offer is still missing: wait for the click that takes it, like after an ad.
+   * given back for the offer is still missing: wait for the click that takes it, like after an ad
+   * (the PLAY prompt, see _holdForControl). `revive`: the same round goes on after the revive.
    */
-  _holdForRelockAfterOffer(offer) {
-    if (offer?.releasedLock !== true) return;
-    if (this.input?.isPointerLocked || !this._expectsPointerLock() || this._keyboardRound === true) return;
-    if (this.startFlow?.isGameplayActive?.() !== true) return;
-    this._awaitingRelockClick = true;
-    this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+  _holdForRelockAfterOffer(offer, { revive = false } = {}) {
+    if (offer?.releasedLock !== true) return false;
+    return this._holdForControl({ captured: true, revive });
   }
 
   /** Click on a rewarded-offer button inside the round overlay (one listener for every offer). */
@@ -3492,7 +3575,8 @@ export class Game {
     this._updateTeamObjectivesUI();
     this._respawnPlayerAfterLifeLoss(); // safe spawn, spawn shield, camera fly-in
     this._lastTime = performance.now();
-    this._holdForRelockAfterOffer(offer);
+    // The ad (or the offer button) took the captured mouse: "+1 LIFE / PLAY" until a click.
+    this._holdForControl({ captured: offer.releasedLock === true, revive: true });
 
     // Gameplay is live again. If the game waits for a click first (see above), the pause hook
     // reports the start when that click comes.
@@ -3803,10 +3887,12 @@ export class Game {
       this._syncRoundProgressHud();
       this.hud?.setCrosshairVisible?.(false);
       this.touchStick?.hide?.();
+      this._updateControlWait(); // the PLAY prompt after an ad (may end the wait)
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
     }
+    this._updateControlWait(); // drops the prompt once the wait is over
 
     if (this._frozenSince != null) {
       this._shiftWallClockTimers(performance.now() - this._frozenSince);
@@ -5159,9 +5245,15 @@ export class Game {
    * the round meanwhile (_resetCombatLoop drops the token if something else does).
    */
   _resetAfterAdBreak(runReset) {
+    // An ad in the break (midgame, or a rewarded offer) or an offer button may have taken the
+    // captured mouse: the new round then waits behind the PLAY prompt (_holdForControl).
+    const startRound = () => {
+      runReset();
+      this._holdForControl();
+    };
     const ads = this._getAdBreaks();
     if (!ads || this._adBreakToken) {
-      runReset();
+      startRound();
       return;
     }
     const token = {};
@@ -5169,7 +5261,7 @@ export class Game {
     const deferred = ads.runMidgameBreak(() => {
       if (this._adBreakToken !== token) return; // the round was reset some other way meanwhile
       this._adBreakToken = null;
-      runReset();
+      startRound();
       this._lastTime = performance.now();
     });
     if (!deferred || this._adBreakToken !== token) return;
