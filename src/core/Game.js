@@ -51,6 +51,7 @@ import {
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -105,6 +106,30 @@ export function parseMouseCaptureOverride(search) {
   return null;
 }
 
+/**
+ * Developer controls (arena tuning, free-fly spectator, the F8 shoot-sound switch) exist in dev
+ * builds and in any build opened with `?dev=1`. Players never see them.
+ */
+export function isDevToolsEnabled(search = globalThis?.location?.search, buildIsDev = Boolean(import.meta.env?.DEV)) {
+  if (buildIsDev) return true;
+  if (typeof search !== 'string' || search.length === 0) return false;
+  try {
+    const value = new URLSearchParams(search).get('dev');
+    return value !== null && ['1', 'true', 'on', 'yes'].includes(value.trim().toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+// Captured-mouse look: radians per pixel at sensitivity 1.0 (the player setting multiplies it).
+const BASE_LOOK_SENSITIVITY = 0.0032;
+
+// Cloud warning beep: a danger cue, not a machine gun. Interval from the edge of the warning
+// range (urgency 0) to touching distance (urgency 1), and a gentler level than before.
+const CLOUD_BEEP_INTERVAL_FAR_MS = 1600;
+const CLOUD_BEEP_INTERVAL_NEAR_MS = 700;
+const CLOUD_BEEP_VOLUME_SCALE = 0.8;
+
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
 const ROUND_SPEED_STEP = 0.10;
@@ -117,7 +142,6 @@ const KNOCKBACK_TRAIL_DEFAULT_LENGTH_METERS = 10;
 const KNOCKBACK_TRAIL_MIN_LENGTH_METERS = 3;
 const KNOCKBACK_TRAIL_MAX_LENGTH_METERS = 30;
 const SHOOT_AUDIO_STYLE_STORAGE_KEY = 'fairy-arena-shoot-audio-style';
-const MASTER_VOLUME_STORAGE_KEY = 'fairy-arena-master-volume';
 
 const ROUND_ADVANCE_COPY = {
   2: { line1: '+1 Fairy per team', line2: 'Speed increased', line3: '' },
@@ -179,7 +203,10 @@ export function getBotTeamForIndex(index, teamSize) {
 export class Game {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
-    this._allowStoredAudioOverrides = options.allowStoredAudioOverrides !== false;
+    // Player settings (sound, music, volume, sensitivity) and the developer-controls switch.
+    this.settings = options.settings ?? createSettings();
+    this._devTools = options.devTools ?? isDevToolsEnabled();
+    this._settingsListenerOff = this.settings.subscribe((next, changed) => this._handleSettingsChanged(next, changed));
     // Portal SDK facade + funnel analytics: shared with main.js, injectable for tests, no-ops without the SDK.
     this.platform = options.platform ?? getPlatform();
     this.analytics = options.analytics ?? getAnalytics();
@@ -229,13 +256,15 @@ export class Game {
     this.input.setCaptureEnabled(this._mouseCaptureEnabled);
     this.physics = new Physics(this.arenaConfig);
     this._masterVolume = this._loadMasterVolume();
-    this.audio.setMasterVolume(this._masterVolume);
+    // Sound state before anything can play: settings, the portal's mute switch and ads.
+    this._attachPlatformAudioHooks();
+    this._syncAudioOutput();
     // Registered with the input itself so no first click is missed while the
-    // remaining steps are still pending.
+    // remaining steps are still pending. Nothing plays before it: the Audio object has no
+    // AudioContext until init() runs here, and a game that is muted keeps the context asleep.
     this.input.onFirstInteraction(() => {
       this.audio.init();
-      this.audio.resume();
-      this.audio.setMasterVolume(this._masterVolume);
+      this._syncAudioOutput({ resume: true });
     });
   }
 
@@ -348,7 +377,7 @@ export class Game {
     this._fxBudgetScale = 1;
     this.teamCloudCaptures = { 0: 0, 1: 0 };
     this._countedCloudCaptureBotIds = new Set();
-    this._lookSensitivity = 0.0032;
+    this._lookSensitivity = BASE_LOOK_SENSITIVITY * (this.settings?.get?.('sensitivity') ?? 1);
     this._lookSmoothingFactor = 0.22; // 0.18-0.28 for responsive yet smooth control
     this._targetFacingYaw = 0;
     this._targetLookPitch = 0;
@@ -454,6 +483,14 @@ export class Game {
     this._pauseButton?.addEventListener('click', this._handlePauseButtonClick);
     this._pauseButtonTimer = setInterval(() => this._syncPauseButton(), 150);
 
+    // On-screen sound button, to the left of the pause button. It shares the pause button's
+    // visibility and shows the effective state: off while the portal or an ad has muted the game.
+    this._soundButton = document.getElementById('sound-button');
+    this._soundButtonShown = false;
+    this._handleSoundButtonClick = this._handleSoundButtonClick.bind(this);
+    this._soundButton?.addEventListener('click', this._handleSoundButtonClick);
+    this._syncSoundButton();
+
     // Page Visibility API: reset frame timer when tab returns to foreground so
     // the first frame after hiding (e.g. screen recording, alt-tab) doesn't
     // produce a huge dt spike that causes a visible stutter / audio hitch.
@@ -464,15 +501,21 @@ export class Game {
 
   _handleVisibilityChange() {
     if (document.hidden) {
+      // A background tab makes no sound: the audio context sleeps until the tab is back.
+      this.audio?.suspend?.();
       if (!this._autoPause()) this._deferAutoPause();
       return;
     }
     this._lastTime = performance.now();
     this.renderer?.refreshAfterVisibilityReturn?.();
+    // Back in the tab: sound returns unless the game is muted (it wakes on unmute then).
+    this._syncAudioOutput({ resume: true });
   }
 
   _openPauseMenu({ toggle = false, releasePointerLock = true, defaultView = 'main', auto = false } = {}) {
     if (this._photoPauseActive) return;
+    // An ad owns the screen (and the freeze): no menu opens over it, the game resumes by itself afterwards.
+    if (this._adPaused === true) return;
     // prevent rapid open/close loops by debouncing pause toggles
     // (an automatic pause must never be swallowed by the debounce: the player lost control)
     const _now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
@@ -489,7 +532,13 @@ export class Game {
     const onResume = () => {
       this._requestPauseResume();
     };
+    // The pause menu asks "Restart from round 1?" before it calls this.
     const onRestart = () => { this._resetRound({ rebuildBots: true, resetScore: true, resetTeamSize: true }); };
+    // Back to the title screen: the round in play is dropped, the round progress and score stay.
+    const onMainMenu = () => {
+      this.hud?.clearAlerts?.();
+      this._resetRound({ rebuildBots: true });
+    };
     const onExit = () => {
       this.hud?.setPauseMode?.(false);
       this.startFlow?.setOverlaySuppressed?.(false);
@@ -499,7 +548,9 @@ export class Game {
     const pauseOptions = {
       defaultView,
       roundLabel: `ROUND ${this._getRoundNumber()}  |  ${this._getCurrentTeamSize()} PER TEAM`,
+      devTools: this._areDevToolsEnabled(),
       settings: this._buildPauseSettingsState(),
+      onMainMenu,
       onSettingsChange: (nextSettings) => {
         this._applyPauseSettings(nextSettings);
       },
@@ -578,8 +629,16 @@ export class Game {
       return;
     }
     if (e.code === 'F8') {
+      if (!this._areDevToolsEnabled()) return;
       e.preventDefault();
       this._toggleShootAudioStyle();
+      return;
+    }
+    // M: sound on / off, in play and in the menu (not while typing, not as a browser shortcut).
+    if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (this._isTextEntryTarget(e.target)) return;
+      e.preventDefault();
+      this._toggleSound();
       return;
     }
 
@@ -626,6 +685,8 @@ export class Game {
         const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         if (now - (this._lastPauseToggleAt ?? 0) < 350) return;
       }
+      // With the restart question open, Esc / P answer "Cancel": they close the question, not the menu.
+      if (this.pauseMenu.dismissConfirm?.() === true) return;
       if (e.code === 'Escape') this._requestPauseResume({ userGesture: false });
       else this._requestPauseResume();
       return;
@@ -737,6 +798,9 @@ export class Game {
    */
   _notePlatformPause(paused) {
     if (paused) {
+      // An ad freeze is not a pause of the player's: the platform facade already stops and restarts
+      // gameplay around ads, and no menu was opened, so there is nothing to report here.
+      if (this._adPaused === true) return;
       if (this._platformPaused) return;
       this._platformPaused = true;
       if (!this._platformLive) return;
@@ -785,6 +849,8 @@ export class Game {
     if (shown === this._pauseButtonShown) return;
     this._pauseButtonShown = shown;
     button.classList?.toggle?.('visible', shown);
+    // The sound button sits next to it and comes and goes with it.
+    this._soundButton?.classList?.toggle?.('visible', shown);
   }
 
   /**
@@ -860,7 +926,142 @@ export class Game {
 
   _isGamePaused() {
     // _awaitingRelockClick: the menu is closed but the game waits for the click that re-locks the mouse.
-    return this.pauseMenu?.isPaused || this._photoPauseActive || this._awaitingRelockClick === true;
+    // _adPaused: an ad is on screen (no menu, the game resumes by itself when it ends).
+    return this.pauseMenu?.isPaused || this._photoPauseActive || this._awaitingRelockClick === true || this._adPaused === true;
+  }
+
+  // --- sound: settings, portal mute, ads, pause ---------------------------------------------------
+  //
+  // The game is silent when ANY of these holds: the in-game Sound setting is off, the portal's own
+  // mute switch is on, an ad is showing. The portal switch and ads win over the setting: while they
+  // hold, flipping the setting only changes what comes back afterwards. Music has its own switch
+  // (Audio.setMusicEnabled); Volume scales everything.
+
+  _isAudioMuted() {
+    return this.settings?.get?.('soundOn') === false || this._portalMuted === true || this._adActive === true;
+  }
+
+  /** The audio context may only be woken in a visible tab. */
+  _isDocumentHidden() {
+    return globalThis.document?.hidden === true;
+  }
+
+  /**
+   * Pushes the settings and the mute sources to the audio output. `resume`: also wake the audio
+   * context (first click, tab back, sound switched on) unless the game is muted or the tab hidden.
+   */
+  _syncAudioOutput({ resume = false } = {}) {
+    const audio = this.audio;
+    if (!audio) return;
+    const settings = this.settings?.getAll?.() ?? DEFAULT_SETTINGS;
+    const muted = this._isAudioMuted();
+    audio.setMasterVolume?.((this._masterVolume ?? 1) * settings.volume);
+    audio.setMuted?.(muted);
+    audio.setMusicEnabled?.(settings.musicOn);
+    if (resume && !muted && !this._isDocumentHidden()) audio.resume?.();
+    this._syncSoundButton();
+  }
+
+  /** The store changed a player setting (menu, M key, reset). */
+  _handleSettingsChanged(next, changedKeys = []) {
+    if (changedKeys.includes('sensitivity')) {
+      this._lookSensitivity = BASE_LOOK_SENSITIVITY * next.sensitivity;
+    }
+    this._syncAudioOutput({ resume: changedKeys.includes('soundOn') && next.soundOn });
+    this._refreshPauseMenuSettings();
+  }
+
+  /** Subscribes (once) to the portal's mute switch and to ads; reads the state the portal is in right now. */
+  _attachPlatformAudioHooks() {
+    const platform = this.platform;
+    this._portalMuted = platform?.isMuted?.() === true;
+    this._adActive = platform?.isAdActive?.() === true;
+    this._adPaused = false;
+    this._portalMuteOff?.();
+    this._adStateOff?.();
+    this._portalMuteOff = platform?.onMuteChange?.((muted) => this._handlePortalMute(muted === true));
+    this._adStateOff = platform?.onAdStateChange?.((state) => this._handleAdState(state?.active === true));
+    if (this._adActive) this._handleAdState(true);
+  }
+
+  _handlePortalMute(muted) {
+    if (muted === this._portalMuted) return;
+    this._portalMuted = muted;
+    this._syncAudioOutput({ resume: !muted });
+    this._refreshPauseMenuSettings();
+  }
+
+  /**
+   * An ad starts: the game freezes (no menu opens) and goes silent. It ends: both are undone, unless
+   * the pause menu was open already, which then simply stays. The pointer lock is never asked for
+   * here (that needs a click): a lock that went away during the ad is handled below.
+   */
+  _handleAdState(active) {
+    if (active === this._adActive && active === (this._adPaused === true)) return;
+    this._adActive = active;
+    this._adPaused = active;
+    this._syncAudioOutput({ resume: !active });
+    if (active) {
+      this._autoPausePending = false; // the ad's focus grab is not the player leaving
+      this._syncPauseButton();
+      return;
+    }
+
+    this._lastTime = performance.now();
+    this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
+    this._pauseResumePending = false;
+    // A captured mouse may have lost its lock while the ad had the focus. Only a click can take it
+    // back, so the game waits for one ("Click to continue flying", the same wait as after Esc).
+    // Cursor-follow and touch have no lock to wait for and simply play on.
+    const lockLost = this._expectsPointerLock()
+      && this._pointerLockHeldThisRound === true
+      && this.input?.isPointerLocked !== true;
+    this._pointerLockLostPending = false;
+    if (lockLost && this.pauseMenu?.isPaused !== true && this.startFlow?.isGameplayActive?.() === true) {
+      this._awaitingRelockClick = true;
+      this._setPointerLockHintMessage();
+      this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+    }
+    this._syncPauseButton();
+    this._refreshPauseMenuSettings();
+  }
+
+  /** M key and the speaker button: flips the Sound setting and says so. */
+  _toggleSound() {
+    const next = this.settings?.get?.('soundOn') === false;
+    this.settings?.set?.({ soundOn: next });
+    // Sound can still be held off by the portal: say what the player will actually get.
+    const text = !next ? 'Sound off' : (this._isAudioMuted() ? 'Muted by the site' : 'Sound on');
+    this.hud?.showCaptureAlert?.(text, '#bde9ff', 'commentary');
+    return next;
+  }
+
+  _handleSoundButtonClick(e) {
+    e?.preventDefault?.();
+    e?.stopPropagation?.();
+    // A pressed button keeps focus, and Space on a focused button would click it again.
+    this._soundButton?.blur?.();
+    this._toggleSound();
+  }
+
+  /** The speaker button shows what the player hears: off while the setting, the portal or an ad mutes. */
+  _syncSoundButton() {
+    const button = this._soundButton;
+    if (!button) return;
+    const muted = this._isAudioMuted();
+    button.classList?.toggle?.('muted', muted);
+    const label = this._portalMuted === true
+      ? 'Sound is muted by the site (M)'
+      : (muted ? 'Turn sound on (M)' : 'Turn sound off (M)');
+    button.setAttribute?.('aria-label', label);
+    button.setAttribute?.('title', label);
+  }
+
+  /** While the game is frozen (menu, waiting for a click, an ad) the music is ducked and the cloud drone stops. */
+  _syncPauseAudio(paused) {
+    if (paused === this._pauseAudioState) return;
+    this._pauseAudioState = paused;
+    this.audio?.setGameplayPaused?.(paused);
   }
 
   _togglePhotoPause() {
@@ -891,34 +1092,94 @@ export class Game {
     this._syncPauseButton();
   }
 
+  _areDevToolsEnabled() {
+    return this._devTools ?? isDevToolsEnabled();
+  }
+
+  /** The graphics-quality API arrives separately: without it the menu has no Graphics row. */
+  _getGraphicsMenuState() {
+    if (typeof this.setQualityPreference !== 'function') {
+      return { available: false, preference: 'auto', activeTier: null };
+    }
+    const tier = this.getActiveQualityTier?.();
+    return {
+      available: true,
+      preference: this.getQualityPreference?.() ?? 'auto',
+      activeTier: typeof tier === 'string' ? tier : (tier?.tier ?? tier?.name ?? null),
+    };
+  }
+
   _buildPauseSettingsState() {
     const width = Number(this.arenaConfig?.width ?? 48);
     const depth = Number(this.arenaConfig?.depth ?? 48);
+    const player = this.settings?.getAll?.() ?? DEFAULT_SETTINGS;
     return {
       shape: this.arenaConfig?.shape ?? 'spherical',
       arenaRadius: Math.min(width, depth) * 0.5,
       arenaHeight: Number(this.arenaConfig?.height ?? 25),
       roundCount: Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS),
       initialTeamSize: Math.round(this.runtimeTuning?.initialTeamSize ?? 3),
-      masterVolume: this._masterVolume,
+      soundOn: player.soundOn,
+      musicOn: player.musicOn,
+      volume: player.volume,
+      sensitivity: player.sensitivity,
+      soundMutedByPortal: this._portalMuted === true,
+      graphics: this._getGraphicsMenuState(),
       mouseCapture: this.isMouseCaptureEnabled(),
-      // A finger has no mouse to capture: the row is hidden in touch mode.
-      showMouseCapture: this.input?.isTouchDevice !== true,
+      // A finger has no mouse to capture or aim with: those rows are hidden in touch mode.
+      showMouseCapture: !this._isTouchControlMode(),
     };
+  }
+
+  /**
+   * Touch players are on the touch copy. Tapping the HTML pause button makes the browser send
+   * emulated mouse events that can flip the input mode to 'mouse' just before the menu opens, so the
+   * mode the control hints were last written for counts as well.
+   */
+  _isTouchControlMode() {
+    return this.input?.isTouchDevice === true || this._controlCopyMode === 'touch';
+  }
+
+  /** Pushes state that changed outside the menu (M key, portal mute, quality tier) into an open menu. */
+  _refreshPauseMenuSettings() {
+    if (this.pauseMenu?.isPaused !== true || this._applyingMenuSettings === true) return;
+    this.pauseMenu.refreshSettings?.(this._buildPauseSettingsState());
   }
 
   _applyPauseSettings(nextSettings = {}) {
     if (!nextSettings || typeof nextSettings !== 'object') return;
 
+    // The menu is the one that changed these: do not push them back into it while applying.
+    this._applyingMenuSettings = true;
+    try {
+      this._applyPlayerPauseSettings(nextSettings);
+    } finally {
+      this._applyingMenuSettings = false;
+    }
+    if (this._areDevToolsEnabled()) this._applyDeveloperPauseSettings(nextSettings);
+  }
+
+  _applyPlayerPauseSettings(nextSettings) {
+    // Sound, music, volume and sensitivity: the store applies the difference and calls _handleSettingsChanged.
+    const patch = {};
+    for (const key of ['soundOn', 'musicOn', 'volume', 'sensitivity']) {
+      if (nextSettings[key] !== undefined) patch[key] = nextSettings[key];
+    }
+    this.settings?.set?.(patch);
+
     if (typeof nextSettings.mouseCapture === 'boolean' && nextSettings.mouseCapture !== this.isMouseCaptureEnabled()) {
       this.setMouseCaptureEnabled(nextSettings.mouseCapture);
     }
 
-    const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 2, this._masterVolume ?? 1);
-    if (Math.abs(desiredVolume - this._masterVolume) > 0.0001) {
-      this._setMasterVolume(desiredVolume);
+    const wanted = nextSettings.graphics?.preference;
+    if (typeof wanted === 'string' && typeof this.setQualityPreference === 'function' && wanted !== this.getQualityPreference?.()) {
+      this.setQualityPreference(wanted);
+      // "Auto (Medium)" names the tier in use: show the one the new preference gave.
+      this.pauseMenu?.refreshSettings?.({ graphics: this._getGraphicsMenuState() });
     }
+  }
 
+  _applyDeveloperPauseSettings(nextSettings) {
     const currentTeamSize = Math.round(this.runtimeTuning?.initialTeamSize ?? 3);
     const desiredTeamSize = Math.round(clampFinite(nextSettings.initialTeamSize, 1, 10, currentTeamSize));
     if (desiredTeamSize !== currentTeamSize) {
@@ -984,6 +1245,7 @@ export class Game {
       shootAudioStyle: this._shootAudioStyle,
       masterVolume: this._masterVolume,
     });
+    this.settings?.reset?.(); // sound, music, volume, sensitivity
     if (!this.isMouseCaptureEnabled()) this.setMouseCaptureEnabled(true);
 
     this.hud?.showCaptureAlert?.('Settings reset to defaults', '#bde9ff', 'commentary');
@@ -1310,35 +1572,18 @@ export class Game {
     else this.hud.hidePointerLockHint?.();
   }
 
+  /**
+   * The runtime-tuning master level (1 by default). The player's Volume setting (0..1) scales it:
+   * the level that reaches the audio output is `_masterVolume * settings.volume`. The player's
+   * choice lives in Settings (an older stored master volume is migrated there).
+   */
   _loadMasterVolume() {
-    const fallback = clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
-    if (!this._allowStoredAudioOverrides) return fallback;
-    const storage = getSafeLocalStorage();
-    if (!storage?.getItem) return fallback;
-    try {
-      // Nothing stored yet must mean "use the default", not Number(null) === 0 (a muted game).
-      const raw = storage.getItem(MASTER_VOLUME_STORAGE_KEY);
-      if (raw === null || raw === undefined || raw === '') return fallback;
-      return clampFinite(Number(raw), 0, 2, fallback);
-    } catch {
-      return fallback;
-    }
-  }
-
-  _persistMasterVolume(volume = this._masterVolume) {
-    const storage = getSafeLocalStorage();
-    if (!storage?.setItem) return;
-    try {
-      storage.setItem(MASTER_VOLUME_STORAGE_KEY, `${volume}`);
-    } catch {
-      // Ignore storage failures (private mode/quota).
-    }
+    return clampFinite(this.runtimeTuning?.masterVolume, 0, 2, 1);
   }
 
   _setMasterVolume(volume = this._masterVolume) {
     this._masterVolume = clampFinite(volume, 0, 2, this._masterVolume ?? 1);
-    this.audio?.setMasterVolume?.(this._masterVolume);
-    this._persistMasterVolume(this._masterVolume);
+    this._syncAudioOutput();
     this._scheduleRuntimeTuningSave({ masterVolume: this._masterVolume });
   }
 
@@ -2060,21 +2305,13 @@ export class Game {
       : warning.level === 'DANGER'
         ? 0.2
         : (warning.isHead ? 0.16 : 0.14);
-    const beepVolume = baseVolume + warning.urgency * 0.24;
+    const beepVolume = (baseVolume + warning.urgency * 0.24) * CLOUD_BEEP_VOLUME_SCALE;
     this.audio.play('cloudBeep', beepVolume);
-    const startCooldown = warning.level === 'CRITICAL'
-      ? (warning.isHead ? 220 : 180)
-      : warning.level === 'DANGER'
-        ? (warning.isHead ? 460 : 360)
-        : (warning.isHead ? 760 : 560);
-    const endCooldown = warning.level === 'CRITICAL'
-      ? (warning.isHead ? 90 : 120)
-      : warning.level === 'DANGER'
-        ? (warning.isHead ? 160 : 190)
-        : (warning.isHead ? 190 : 220);
+    // The beat quickens with the danger (the louder, the closer) but never below the near limit:
+    // 1.6 s at the edge of the warning range, 0.7 s when the cloud is about to touch the player.
     this._cloudBeepCooldown = THREE.MathUtils.lerp(
-      startCooldown,
-      endCooldown,
+      CLOUD_BEEP_INTERVAL_FAR_MS,
+      CLOUD_BEEP_INTERVAL_NEAR_MS,
       warning.urgency,
     );
   }
@@ -2958,10 +3195,12 @@ export class Game {
     if (!this._running) return;
     requestAnimationFrame(this._update);
 
-    this._notePlatformPause(this._isGamePaused());
+    const frozen = this._isGamePaused() === true;
+    this._notePlatformPause(frozen);
+    this._syncPauseAudio(frozen);
 
     // Skip game logic when paused
-    if (this._isGamePaused()) {
+    if (frozen) {
       if (this._frozenSince == null) this._frozenSince = performance.now();
       this.hud?.show?.();
       this._updateTeamObjectivesUI();

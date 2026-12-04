@@ -7,7 +7,7 @@ vi.mock('../src/systems/FlightModel.js', () => ({
 
 const { Game, parseMouseCaptureOverride } = await import('../src/core/Game.js');
 const { Input } = await import('../src/core/Input.js');
-const { PauseMenu } = await import('../src/ui/PauseMenu.js');
+const { PauseMenu, normalizePauseSettings } = await import('../src/ui/PauseMenu.js');
 const { StartFlowController } = await import('../src/ui/StartFlowController.js');
 const { getControlCopy } = await import('../src/ui/controlCopy.js');
 const { applyBalancedFlight } = await import('../src/systems/FlightModel.js');
@@ -367,15 +367,31 @@ describe('mouse capture preference', () => {
     game.input.isTouchDevice = true;
     expect(game._buildPauseSettingsState().showMouseCapture).toBe(false);
   });
+
+  it('keeps the mouse rows hidden for a touch player whose pause-button tap flipped the input to mouse', () => {
+    const game = createPlayingGame('captured');
+    game.runtimeTuning = { initialTeamSize: 3 };
+    game.arenaConfig = { shape: 'spherical', width: 48, depth: 48, height: 25, roundCount: 10 };
+    game.input.isTouchDevice = false; // the emulated mouse events of the tap
+    game._controlCopyMode = 'touch'; // the hints are still the touch ones
+    expect(game._buildPauseSettingsState().showMouseCapture).toBe(false);
+    game._controlCopyMode = 'mouse';
+    expect(game._buildPauseSettingsState().showMouseCapture).toBe(true);
+  });
 });
 
 describe('pause menu row "Mouse Capture"', () => {
   function createMenu() {
     const menu = Object.create(PauseMenu.prototype);
     const attrs = {};
-    menu._settings = { shape: 'spherical', arenaRadius: 24, arenaHeight: 25, roundCount: 10, initialTeamSize: 3, masterVolume: 1, mouseCapture: true, showMouseCapture: true };
-    menu._mouseCaptureToggle = { textContent: 'ON', setAttribute: (k, v) => { attrs[k] = v; }, attrs };
-    menu._settingsRows = { mouseCapture: { style: { display: 'block' } } };
+    menu._settings = normalizePauseSettings({}, {
+      soundOn: true, musicOn: true, volume: 1, sensitivity: 1, mouseCapture: true, showMouseCapture: true,
+      soundMutedByPortal: false, graphics: { available: false, preference: 'auto', activeTier: null },
+      shape: 'spherical', arenaRadius: 24, arenaHeight: 25, roundCount: 10, initialTeamSize: 3,
+    });
+    menu._toggles = { mouseCapture: { textContent: 'ON', setAttribute: (k, v) => { attrs[k] = v; }, attrs } };
+    menu._mouseCaptureToggle = menu._toggles.mouseCapture;
+    menu._settingsRows = { mouseCapture: { style: { display: '' } }, sensitivity: { style: { display: '' } } };
     menu._suspendSettingsEvents = false;
     menu._onSettingsChange = vi.fn();
     return menu;
@@ -385,25 +401,27 @@ describe('pause menu row "Mouse Capture"', () => {
     const menu = createMenu();
     menu.toggleMouseCapture();
     expect(menu._mouseCaptureToggle.textContent).toBe('OFF');
-    expect(menu._mouseCaptureToggle.attrs['aria-pressed']).toBe('false');
+    expect(menu._mouseCaptureToggle.attrs['aria-checked']).toBe('false');
     expect(menu._onSettingsChange).toHaveBeenLastCalledWith(expect.objectContaining({ mouseCapture: false }));
     menu.toggleMouseCapture();
     expect(menu._mouseCaptureToggle.textContent).toBe('ON');
     expect(menu._onSettingsChange).toHaveBeenLastCalledWith(expect.objectContaining({ mouseCapture: true }));
   });
 
-  it('is hidden in touch mode', () => {
+  it('is hidden in touch mode, together with the mouse sensitivity row', () => {
     const menu = createMenu();
     menu.setMouseCaptureVisible(false);
     expect(menu._settingsRows.mouseCapture.style.display).toBe('none');
+    expect(menu._settingsRows.sensitivity.style.display).toBe('none');
     menu.setMouseCaptureVisible(true);
-    expect(menu._settingsRows.mouseCapture.style.display).toBe('block');
+    expect(menu._settingsRows.mouseCapture.style.display).toBe('');
+    expect(menu._settingsRows.sensitivity.style.display).toBe('');
   });
 
   it('keeps the other settings when normalising', () => {
     const menu = createMenu();
-    const next = menu._normalizeSettings({ ...menu._settings, masterVolume: 0.5 });
-    expect(next).toMatchObject({ masterVolume: 0.5, mouseCapture: true, showMouseCapture: true });
+    const next = menu._normalizeSettings({ ...menu._settings, volume: 0.5 });
+    expect(next).toMatchObject({ volume: 0.5, mouseCapture: true, showMouseCapture: true });
   });
 });
 

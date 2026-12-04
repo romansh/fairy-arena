@@ -318,18 +318,23 @@
       box-shadow: var(--crosshair-glow);
       transition: all 0.12s ease-out;
     }
+    /* Top-right corner: the pause button owns the edge, the sound button sits to its left, the round
+       chip (HUD) to the left of both. Sizes and offsets are shared through these variables. */
+    :root { --corner-edge: 12px; --corner-button: 40px; --corner-gap: 8px; }
+    @media (pointer: coarse) { :root { --corner-button: 46px; } }
+    @media (max-width: 760px) { :root { --corner-edge: 8px; } }
     /* On-screen pause button: top-right, shown by Game only while a round can be paused. */
     #pause-button {
       position: fixed;
-      top: 12px;
-      right: 12px;
+      top: var(--corner-edge);
+      right: var(--corner-edge);
       z-index: 122;
       display: none;
       align-items: center;
       justify-content: center;
       gap: 5px;
-      width: 40px;
-      height: 40px;
+      width: var(--corner-button);
+      height: var(--corner-button);
       padding: 0;
       border-radius: 999px;
       border: 1px solid rgba(154, 220, 255, 0.34);
@@ -354,12 +359,48 @@
       transition: background 120ms ease;
     }
     #pause-button:hover .bar { background: #ffd69f; }
-    @media (pointer: coarse) {
-      #pause-button { width: 46px; height: 46px; }
+    /* Sound on / off (M): same round style and size as the pause button, to its left. */
+    #sound-button {
+      position: fixed;
+      top: var(--corner-edge);
+      right: calc(var(--corner-edge) + var(--corner-button) + var(--corner-gap));
+      z-index: 122;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: var(--corner-button);
+      height: var(--corner-button);
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(154, 220, 255, 0.34);
+      background: rgba(7, 12, 22, 0.55);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+      color: rgba(233, 242, 252, 0.97);
+      cursor: pointer;
+      pointer-events: auto;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+      transition: border-color 120ms ease, transform 120ms ease, color 120ms ease;
     }
-    @media (max-width: 760px) {
-      #pause-button { top: 8px; right: 8px; }
+    #sound-button.visible { display: flex; }
+    #sound-button:hover { border-color: rgba(255, 213, 142, 0.62); color: #ffd69f; }
+    #sound-button:active { transform: scale(0.94); }
+    #sound-button svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.4));
     }
+    #sound-button svg .body { fill: currentColor; }
+    #sound-button .icon-off { display: none; }
+    #sound-button.muted .icon-on { display: none; }
+    #sound-button.muted .icon-off { display: block; }
+    #sound-button.muted { color: rgba(255, 182, 170, 0.97); }
     #menu-hint {
       position: fixed;
       left: 12px;
@@ -528,6 +569,10 @@
     <div id="menu-hint">Pause: P / Esc
   Brake: Space / Right Click</div>
     <button id="pause-button" type="button" tabindex="-1" aria-label="Pause (P / Esc)" title="Pause (P / Esc)"><span class="bar"></span><span class="bar"></span></button>
+    <button id="sound-button" type="button" tabindex="-1" aria-label="Turn sound off (M)" title="Sound (M)">
+      <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.3 6.6a8 8 0 0 1 0 10.8"/></svg>
+      <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5"/><path d="M21 9.5l-5 5"/></svg>
+    </button>
     <div id="crosshair" aria-hidden="true">
       <div class="ring"></div>
       <div class="tick top"></div>

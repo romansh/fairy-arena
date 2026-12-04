@@ -48,8 +48,10 @@ describe('Game cloud warning', () => {
 
     expect(game.audio.play).toHaveBeenCalledTimes(1);
     const [, volume] = game.audio.play.mock.calls[0];
-    expect(volume).toBeGreaterThan(0.24);
-    expect(game._cloudBeepCooldown).toBeLessThan(520);
+    expect(volume).toBeGreaterThan(0.2);
+    // quicker than at the edge of the range (1.6 s), but never faster than every 0.7 s
+    expect(game._cloudBeepCooldown).toBeLessThan(1400);
+    expect(game._cloudBeepCooldown).toBeGreaterThanOrEqual(700);
   });
 
   it('stays quiet when the cloud is still far away', () => {

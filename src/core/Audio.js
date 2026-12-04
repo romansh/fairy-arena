@@ -49,7 +49,11 @@ export class Audio {
   constructor() {
     this._ctx = null;
     this._master = null;
+    this._musicBus = null; // music loops go through it: the Music toggle and the pause ducking live here
     this._masterVolume = 1.0;
+    this._muted = false; // sound off (in-game toggle, portal mute, ad): silences everything
+    this._musicEnabled = true;
+    this._gameplayPaused = false; // the game is frozen: music ducked, cloud drone silent
     this._initialized = false;
     this._proceduralBuffers = {};
     this._proceduralRates = {};
@@ -95,8 +99,11 @@ export class Audio {
     if (!Ctx) return;
     this._ctx = new Ctx();
     this._master = this._ctx.createGain();
-    this._master.gain.value = this._masterVolume;
+    this._master.gain.value = this._getMasterGain();
     this._master.connect(this._ctx.destination);
+    this._musicBus = this._ctx.createGain();
+    this._musicBus.gain.value = this._getMusicBusGain();
+    this._musicBus.connect(this._master);
     this._initialized = true;
 
     // No synthesis here: this runs inside the first click. Buffers come from
@@ -480,7 +487,7 @@ export class Audio {
   }
 
   play(id, volume = 1) {
-    if (!this._ctx) return;
+    if (!this._ctx || this._muted) return;
     const buffer = this._resolveBuffer(id) ?? this._synthesizeOnDemand(id);
     if (!buffer) return;
     this._runWhenReady(() => {
@@ -512,6 +519,7 @@ export class Audio {
   }
 
   playShootStyle(style = 'classic', volumeScale = 1) {
+    if (this._muted) return; // each shot would schedule seven timers just to be dropped by play()
     const vol = Math.max(0.05, Math.min(2.5, Number.isFinite(volumeScale) ? volumeScale : 1));
     const leadBuffer = style === 'flak' ? 'shootFlak' : 'shoot';
     const tailBuffer = style === 'flak' ? 'shootSupport' : 'shootSupport';
@@ -555,17 +563,27 @@ export class Audio {
       src.loop = true;
       const gain = this._ctx.createGain();
       gain.gain.value = volume;
-      src.connect(gain).connect(this._master);
+      src.connect(gain).connect(isMusicSound(id) && this._musicBus ? this._musicBus : this._master);
       src.start();
       this._loops[id] = { src, gain };
     });
   }
 
-  stopLoop(id) {
-    if (this._loops[id]) {
-      this._loops[id].src.stop();
-      delete this._loops[id];
+  stopLoop(id, fadeTime = 0) {
+    const loop = this._loops[id];
+    if (!loop) return;
+    delete this._loops[id];
+    const fade = Number.isFinite(fadeTime) ? Math.max(0, fadeTime) : 0;
+    if (fade > 0 && this._ctx && loop.gain?.gain) {
+      // A short ramp instead of a hard cut: a loop stopped mid-wave clicks.
+      const now = this._ctx.currentTime;
+      loop.gain.gain.cancelScheduledValues(now);
+      loop.gain.gain.setValueAtTime(loop.gain.gain.value, now);
+      loop.gain.gain.linearRampToValueAtTime(0, now + fade);
+      loop.src.stop(now + fade + 0.01);
+      return;
     }
+    loop.src.stop();
   }
 
   _resolveMusicLoopId(state = 'none') {
@@ -661,7 +679,7 @@ export class Audio {
   }
 
   updateCloudDrone(distance = Infinity, aggression = 0, active = true) {
-    if (!active || !this.isReady) {
+    if (!active || !this.isReady || this._gameplayPaused) {
       this.stopCloudDrone();
       return;
     }
@@ -675,8 +693,38 @@ export class Audio {
     loop.gain.gain.value = baseVolume * pulse;
   }
 
-  stopCloudDrone() {
-    this.stopLoop('cloudDrone');
+  stopCloudDrone(fadeTime = 0) {
+    this.stopLoop('cloudDrone', fadeTime);
+  }
+
+  // --- Output level: volume, sound off, music off, pause ducking ---
+
+  /** Level of the music while the game is frozen, relative to its normal level. */
+  static get PAUSE_MUSIC_SCALE() { return 1 / 3; }
+
+  _getMasterGain() {
+    return this._muted ? 0 : this._masterVolume;
+  }
+
+  _getMusicBusGain() {
+    if (!this._musicEnabled) return 0;
+    return this._gameplayPaused ? Audio.PAUSE_MUSIC_SCALE : 1;
+  }
+
+  /** Moves a gain to `value`: instantly, or along a short ramp that never clicks. */
+  _rampGain(node, value, fadeTime = 0) {
+    const param = node?.gain;
+    if (!param) return;
+    const now = this._ctx ? this._ctx.currentTime : 0;
+    // Whatever ramp is still running must not override the new level when it ends.
+    param.cancelScheduledValues?.(now);
+    // A context that is not running (suspended tab, before the first click) cannot ramp: set it outright.
+    if (!this.isReady || !(fadeTime > 0) || typeof param.linearRampToValueAtTime !== 'function') {
+      param.value = value;
+      return;
+    }
+    param.setValueAtTime(param.value, now);
+    param.linearRampToValueAtTime(value, now + fadeTime);
   }
 
   setMasterVolume(v) {
@@ -684,7 +732,49 @@ export class Audio {
     if (Number.isFinite(numeric)) {
       this._masterVolume = Math.min(2, Math.max(0, numeric));
     }
-    if (this._master) this._master.gain.value = this._masterVolume;
+    this._rampGain(this._master, this._getMasterGain());
+  }
+
+  /** Sound off: nothing is audible and nothing new is queued. The loops keep running silently. */
+  setMuted(muted) {
+    this._muted = muted === true;
+    this._rampGain(this._master, this._getMasterGain(), 0.03);
+  }
+
+  get isMuted() {
+    return this._muted;
+  }
+
+  /** The Music toggle: music only. Effects and the cloud keep their level. */
+  setMusicEnabled(enabled) {
+    this._musicEnabled = enabled !== false;
+    this._rampGain(this._musicBus, this._getMusicBusGain(), 0.12);
+  }
+
+  /**
+   * The game is frozen (pause menu, waiting for a re-lock click, an ad): the music drops to a
+   * third of its level with a short fade, and the cloud drone stops. Menu sounds are unaffected.
+   */
+  setGameplayPaused(paused) {
+    const next = paused === true;
+    if (next === this._gameplayPaused) return;
+    this._gameplayPaused = next;
+    this._rampGain(this._musicBus, this._getMusicBusGain(), 0.15);
+    if (next) this.stopCloudDrone(0.06);
+  }
+
+  /** Current output levels, for diagnostics and tests. */
+  getMixState() {
+    return {
+      masterGain: this._master ? this._master.gain.value : null,
+      musicGain: this._musicBus ? this._musicBus.gain.value : null,
+      masterVolume: this._masterVolume,
+      muted: this._muted,
+      musicEnabled: this._musicEnabled,
+      gameplayPaused: this._gameplayPaused,
+      contextState: this._ctx ? this._ctx.state : 'none',
+      cloudDroneActive: Boolean(this._loops.cloudDrone),
+    };
   }
 
   // --- Sound generators ---

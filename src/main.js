@@ -166,7 +166,6 @@ async function bootstrap() {
   game = new Game(canvas, {
     runtimeTuning,
     arenaConfig,
-    allowStoredAudioOverrides: Boolean(import.meta.env?.DEV),
     webglContext,
     stagedSetup: true,
   });
