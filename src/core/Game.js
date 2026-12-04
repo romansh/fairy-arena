@@ -183,7 +183,6 @@ export class Game {
   getSetupSteps() {
     return [
       { id: 'core', needsModels: false, run: () => this._setupCore() },
-      { id: 'preview', needsModels: false, run: () => this._setupPreview() },
       { id: 'arena', needsModels: true, run: () => this._setupArena() },
       { id: 'systems', needsModels: true, run: () => this._setupSystems() },
       { id: 'ui', needsModels: false, run: () => this._setupUi() },
@@ -212,10 +211,11 @@ export class Game {
     });
   }
 
-  _setupPreview() {
-    // The editor preview creates a second WebGL context, which can block for as
-    // long as the first one; it gets a task of its own.
-    this.arenaPreview = new ArenaPreview(this.renderer.scene);
+  // The arena editor's preview owns a second WebGL context (about 250 ms to create and one
+  // more context on weak devices). Players never open the editor, so it is created on first use.
+  _getArenaPreview() {
+    if (!this.arenaPreview) this.arenaPreview = new ArenaPreview(this.renderer.scene);
+    return this.arenaPreview;
   }
 
   _setupArena() {
@@ -284,7 +284,7 @@ export class Game {
         this.applyArenaConfig(nextConfig);
       },
       onToggle: (isOpen) => {
-        this.arenaPreview.toggle(isOpen);
+        if (isOpen || this.arenaPreview) this._getArenaPreview().toggle(isOpen);
         if (isOpen && document.pointerLockElement && document.exitPointerLock) {
           document.exitPointerLock();
         }
@@ -3149,7 +3149,7 @@ export class Game {
     // render
     t0 = performance.now();
     this.renderer.render();
-    this.arenaPreview.update(rawDt);
+    this.arenaPreview?.update(rawDt);
     this.perf.section('render', performance.now() - t0);
     this.perf.setMetric('rockets', this.weapon.rockets.length);
     this.perf.setMetric('particles', this.particles.activeCount);

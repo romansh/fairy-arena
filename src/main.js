@@ -14,7 +14,6 @@ const GAME_SINGLETON_KEY = '__fairyArenaGameActive__';
 // Share of the loading bar per stage, roughly proportional to its duration.
 const STAGE_WEIGHTS = {
   'setup-core': 6,
-  'setup-preview': 5,
   models: 10,
   'setup-arena': 3,
   'setup-systems': 6,
