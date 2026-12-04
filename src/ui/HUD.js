@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { AUTO_FIRE_FRAME_MARGIN } from '../constants.js';
 import {
   computeEdgeInsets,
   getViewState,
@@ -9,6 +8,9 @@ import {
   slideClearOfRects,
 } from './edgeIndicators.js';
 import { ScorePopupQueue, formatComboLabel, formatPopupPoints } from './scorePopups.js';
+
+// Share of the half-screen that counts as "in frame" for the enemy arrow at the screen edge.
+const ENEMY_IN_FRAME_MARGIN = 0.92;
 
 const TRAIL_RENDER_SEGMENTS = 6;
 
@@ -1953,8 +1955,8 @@ export class HUD {
     let nearDirY = 0;
     let anyInFrame = false;
     const enemyLimit = this._enemyMarker.visible
-      ? AUTO_FIRE_FRAME_MARGIN - 0.06
-      : Math.min(1, AUTO_FIRE_FRAME_MARGIN + 0.05);
+      ? ENEMY_IN_FRAME_MARGIN - 0.06
+      : Math.min(1, ENEMY_IN_FRAME_MARGIN + 0.05);
     if (enemies) {
       for (let i = 0; i < enemies.length; i++) {
         const enemy = enemies[i];

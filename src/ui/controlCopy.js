@@ -36,7 +36,7 @@ export function getControlCopy(mode, { lives = PLAYER_LIVES_PER_ROUND } = {}) {
   const base = mode === 'touch' ? TOUCH_COPY : MOUSE_COPY;
   return {
     ...base,
-    aimText: 'Shooting is automatic. Keep an enemy in view.',
+    aimText: 'Shooting is automatic. Keep an enemy in front of you.',
     cloudText: `Push enemies into the cloud. Don't touch it: you have ${livesText(lives)}.`,
   };
 }
@@ -51,7 +51,7 @@ const ONBOARDING_STEER = Object.freeze({
 export function getOnboardingHint(step, inputMode = 'mouse', { lives = PLAYER_LIVES_PER_ROUND } = {}) {
   switch (step) {
     case 'steer': return ONBOARDING_STEER[inputMode] ?? ONBOARDING_STEER.mouse;
-    case 'aim': return 'Keep an enemy in view. You shoot automatically.';
+    case 'aim': return 'Keep an enemy in front of you. You shoot automatically.';
     case 'cloud': return `Push them into the cloud. Stay away from it: you have ${livesText(lives)}.`;
     default: return null;
   }

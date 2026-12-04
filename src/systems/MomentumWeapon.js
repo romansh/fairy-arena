@@ -3,7 +3,7 @@ import { Rocket } from '../entities/Rocket.js';
 import {
   MOMENTUM_FIRE_THRESHOLD, MOMENTUM_COOLDOWN, ROCKET_BOUNCE_RESTITUTION, ROCKET_MAX_BOUNCES, ROCKET_SURFACE_FRICTION, ROCKET_BOUNCE_GRACE,
   LASER_RANGE, LASER_PROJECTILE_SPEED, LASER_PROJECTILE_LIFE, LASER_BEAM_TIME,
-  AUTO_FIRE_RANGE, AUTO_FIRE_FRAME_MARGIN, AUTO_FIRE_BURST_COOLDOWN, AUTO_FIRE_SCAN_INTERVAL,
+  AUTO_FIRE_RANGE, AUTO_FIRE_LOCK_RADIUS, AUTO_FIRE_RELEASE_RADIUS, AUTO_FIRE_LOCK_DELAY, AUTO_FIRE_BURST_COOLDOWN, AUTO_FIRE_SCAN_INTERVAL,
 } from '../constants.js';
 import { getArenaFloorY, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds } from '../core/Physics.js';
 import { getFairyTeamId } from './CombatSystem.js';
@@ -299,7 +299,7 @@ export class MomentumWeapon {
     this._hitscanHits = []; // hitscan beam visuals
     this._arena = null;
     this._burstStates = new WeakMap();
-    this._autoFire = { isEnemy: null, target: null, nextScanAt: 0 };
+    this._autoFire = { isEnemy: null, target: null, nextScanAt: 0, lockedAt: 0 };
   }
 
   _getBurstState(fairy) {
@@ -313,8 +313,8 @@ export class MomentumWeapon {
 
   /**
    * Auto-fire applies to a non-bot fairy with `autoFire === true`: while an enemy
-   * is inside the camera frame, in range and not hidden behind something, bursts
-   * start by themselves and are aimed at that enemy.
+   * is inside the lock zone around the screen centre, in range and not hidden behind
+   * something, bursts start by themselves and are aimed at that enemy.
    * `isEnemy(entity, owner)` decides who counts as an enemy; without it, anyone on
    * another team does.
    */
@@ -335,22 +335,26 @@ export class MomentumWeapon {
     return owner.teamId == null || entity.teamId !== owner.teamId;
   }
 
-  _canAutoFireReach(owner, entity) {
-    return this._isAutoFireEnemy(owner, entity) && owner.position.distanceTo(entity.position) < LASER_RANGE;
-  }
-
   /**
-   * How far from the screen centre the entity is drawn (lower is better), or -1
-   * when it is outside the frame, behind the shooter or out of range.
+   * How far from the screen centre the entity is drawn, squared, in shares of the shorter
+   * half-side of the screen (lower is better, range breaks ties), or -1 when it is outside
+   * `maxRadius`, behind the shooter or out of range.
    */
-  _scoreAutoFireCandidate(owner, entity, camera, minDepth) {
+  _scoreAutoFireCandidate(owner, entity, camera, minDepth, maxRadius = AUTO_FIRE_LOCK_RADIUS) {
     const range = owner.position.distanceTo(entity.position);
     if (range > AUTO_FIRE_RANGE) return -1;
     _autoViewPos.copy(entity.position).applyMatrix4(camera.matrixWorldInverse);
     if (-_autoViewPos.z <= minDepth) return -1;
     _autoViewPos.applyMatrix4(camera.projectionMatrix);
-    if (Math.abs(_autoViewPos.x) > AUTO_FIRE_FRAME_MARGIN || Math.abs(_autoViewPos.y) > AUTO_FIRE_FRAME_MARGIN) return -1;
-    return _autoViewPos.x * _autoViewPos.x + _autoViewPos.y * _autoViewPos.y + (range / AUTO_FIRE_RANGE) * 0.1;
+    // NDC measures each axis against its own half-side: rescale to the shorter one, so the
+    // zone is a circle on screen whatever the aspect ratio.
+    const projection = camera.projectionMatrix.elements;
+    const aspect = projection[0] > 0 && projection[5] > 0 ? projection[5] / projection[0] : 1;
+    const x = aspect >= 1 ? _autoViewPos.x * aspect : _autoViewPos.x;
+    const y = aspect >= 1 ? _autoViewPos.y : _autoViewPos.y / aspect;
+    const offCentreSq = x * x + y * y;
+    if (offCentreSq > maxRadius * maxRadius) return -1;
+    return offCentreSq + (range / AUTO_FIRE_RANGE) * 0.1;
   }
 
   _updateAutoFireTarget(owner, fairies, cloud, camera, spatialGrid, now) {
@@ -364,17 +368,22 @@ export class MomentumWeapon {
     _autoViewPos.copy(owner.position).applyMatrix4(camera.matrixWorldInverse);
     const minDepth = Math.max(camera.near ?? 0, -_autoViewPos.z);
 
-    if (state.target && (!this._isAutoFireEnemy(owner, state.target) || this._scoreAutoFireCandidate(owner, state.target, camera, minDepth) < 0)) {
+    // A lock is kept out to the release radius and dropped the moment the enemy is past it.
+    if (state.target && (!this._isAutoFireEnemy(owner, state.target)
+      || this._scoreAutoFireCandidate(owner, state.target, camera, minDepth, AUTO_FIRE_RELEASE_RADIUS) < 0)) {
       state.target = null;
     }
     if (now < state.nextScanAt) return state.target;
     state.nextScanAt = now + AUTO_FIRE_SCAN_INTERVAL;
 
+    const previous = state.target;
     _autoCandidates.length = 0;
     for (let i = 0; i < fairies.length; i++) {
       const entity = fairies[i];
       if (!this._isAutoFireEnemy(owner, entity)) continue;
-      const score = this._scoreAutoFireCandidate(owner, entity, camera, minDepth);
+      // New enemies have to be inside the lock radius; the current one may sit in the outer band.
+      const maxRadius = entity === previous ? AUTO_FIRE_RELEASE_RADIUS : AUTO_FIRE_LOCK_RADIUS;
+      const score = this._scoreAutoFireCandidate(owner, entity, camera, minDepth, maxRadius);
       if (score >= 0) _autoCandidates.push({ entity, score });
     }
     _autoCandidates.sort((a, b) => a.score - b.score);
@@ -394,7 +403,13 @@ export class MomentumWeapon {
       }
     }
     _autoCandidates.length = 0;
+    if (state.target && state.target !== previous) state.lockedAt = now;
     return state.target;
+  }
+
+  /** A fresh lock fires only after the enemy stayed in the zone for a moment. */
+  _isAutoFireLockReady(now) {
+    return this._autoFire.target !== null && now - this._autoFire.lockedAt >= AUTO_FIRE_LOCK_DELAY;
   }
 
   update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
@@ -420,9 +435,10 @@ export class MomentumWeapon {
       if (burstState.remaining > 0) {
         if (now >= burstState.nextShotAt) {
           if (autoFire) {
-            // Keep the burst on the enemy it started on. A hit can throw that enemy out of
-            // reach; then move on to the current lock, or stop instead of firing at nothing.
-            if (!this._canAutoFireReach(fairy, burstState.aimTarget)) burstState.aimTarget = autoTarget;
+            // The burst stays on the enemy it started on only while that enemy is still the
+            // lock. Once it slipped out of the zone (or was thrown out of reach by a hit) an
+            // automatic burst stops instead of chasing it; a clicked one goes on along the crosshair.
+            if (burstState.aimTarget !== autoTarget) burstState.aimTarget = null;
             if (!burstState.aimTarget && !burstState.clicked) {
               burstState.remaining = 0;
               continue;
@@ -442,7 +458,9 @@ export class MomentumWeapon {
       }
 
       if (fairy.canFire()) {
-        if (fairy.type !== 'bot' && !fairy.intentToFire && !autoTarget) continue;
+        // An automatic burst needs a lock that has settled; a click fires at once.
+        const lockReady = autoTarget !== null && this._isAutoFireLockReady(now);
+        if (fairy.type !== 'bot' && !fairy.intentToFire && !lockReady) continue;
         // One cadence for automatic and clicked bursts, so clicking never out-shoots auto-fire.
         if (autoFire && now - (fairy.lastFireTime ?? 0) < AUTO_FIRE_BURST_COOLDOWN) continue;
         fairy.onFire();

@@ -110,7 +110,7 @@ describe('HUD first-round hint and commentary slot', () => {
 
   it('a visible hint has priority: commentary is dropped, not queued behind it', () => {
     const hud = makeHud();
-    hud.showHint('Keep an enemy in view. You shoot automatically.');
+    hud.showHint('Keep an enemy in front of you. You shoot automatically.');
     hud.showCaptureAlert('Keep the pressure on.', '#bde9ff', 'commentary');
     expect(hud._alertQueue).toHaveLength(0);
     expect(hud._hintSlot.children).toHaveLength(1);

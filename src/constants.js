@@ -35,9 +35,15 @@ export const LASER_PROJECTILE_LIFE = 0.42;
 export const SWARM_WIN_SCORE = 10;
 export const SWARM_TETHER_RADIUS = 3.5;
 export const DROPOFF_RADIUS = 5.0; // Base/flower dropoff area
-// Player auto-fire: a burst starts by itself while an enemy is inside the camera frame.
+// Player auto-fire: a burst starts by itself while an enemy is inside the lock zone, a circle
+// around the screen centre (where the crosshair rests). The player has to bring the enemy into
+// that circle and keep it there: an enemy that slips out to the side is let go.
 export const AUTO_FIRE_RANGE = 46; // just inside LASER_RANGE so the aimed shot always reaches
-export const AUTO_FIRE_FRAME_MARGIN = 0.92; // share of the half-screen that counts as "in frame"
+// Radii are shares of the shorter half-side of the screen. Release is wider than lock, so a lock
+// does not flicker at the edge of the zone.
+export const AUTO_FIRE_LOCK_RADIUS = 0.5; // 21 deg off the view axis at the 75 deg camera
+export const AUTO_FIRE_RELEASE_RADIUS = 0.72; // 29 deg
+export const AUTO_FIRE_LOCK_DELAY = 120; // ms a new enemy has to stay locked before the first burst
 export const AUTO_FIRE_BURST_COOLDOWN = 420; // ms between burst starts while auto-fire is on
 export const AUTO_FIRE_SCAN_INTERVAL = 80; // ms between target searches
 
@@ -142,6 +148,17 @@ export const TEAM_COLORS = [
   0x5ef0ff,
   0xffc65e,
 ];
+
+// === ENEMY FIRE AT THE PLAYER ===
+// An enemy bot needs a steady line on the player before it may shoot: the player's motion across
+// the bot's line of sight (rad/s as seen from the bot) has to stay under the limit for the settle
+// time. Cutting sideways breaks the aim; flying straight at or away from a bot invites the burst.
+export const PLAYER_AIM_MAX_CROSSING_RATE = 0.8; // rad/s; at 10 m and cruise speed this is a heading within ~40 deg of the line
+export const PLAYER_AIM_SETTLE_SEC = Object.freeze({ easy: 0.5, medium: 0.4, hard: 0.3 });
+export const PLAYER_AIM_UNSETTLE_RATE = 4; // seconds of settle lost per second of crossing
+// All enemies share one pause between bursts at the player, so the fire comes in separate bursts
+// with a breather in between instead of as a steady stream (ms, by the difficulty of the shooter).
+export const PLAYER_INCOMING_BURST_GAP_MS = Object.freeze({ easy: 2400, medium: 2000, hard: 1600 });
 
 // === TEAM BALANCE (allies assist, the player carries the round) ===
 export const PLAYER_KNOCKBACK_MAX_TIME = 0.6; // s, cap on the player's loss of control after a push (bots keep 1.45-1.9 s)

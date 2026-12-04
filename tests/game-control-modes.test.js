@@ -657,7 +657,7 @@ describe('control copy by input mode', () => {
       flow.setControlCopy(getControlCopy('mouse'));
       expect(els['steer-text'].textContent).toBe('Move the mouse or use arrow keys / WASD');
       expect(els.alt.textContent).toBe('or press Enter');
-      expect(els['aim-text'].textContent).toBe('Shooting is automatic. Keep an enemy in view.');
+      expect(els['aim-text'].textContent).toBe('Shooting is automatic. Keep an enemy in front of you.');
       expect(els['cloud-text'].textContent).toBe("Push enemies into the cloud. Don't touch it: you have 3 lives.");
     } finally {
       delete globalThis.document;
