@@ -420,51 +420,96 @@
       display: flex; align-items: center; justify-content: center;
       z-index: 20; pointer-events: none;
     }
+    /* Title screen (attract state): logo and PLAY on top, three how-to cards at the bottom, the demo
+       battle running in between. Everything is pointer-events: none, so a click on PLAY or anywhere
+       else lands on the canvas: the one gesture Input turns into the round start, the pointer lock
+       request and the audio unlock. */
     #click-prompt {
-      position: relative;
-      isolation: isolate;
-      display: flex; flex-direction: column; align-items: center; gap: 10px;
-      padding: 34px 56px;
-      border-radius: 0;
-      border: none;
-      background: transparent;
-      backdrop-filter: none;
-      box-shadow: none;
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      gap: clamp(6px, 1.6vh, 16px);
+      padding: clamp(8px, 3.2vh, 34px) clamp(10px, 2.4vw, 32px) clamp(46px, 9vh, 72px);
+      text-align: center;
+      font-family: 'Rajdhani', 'Segoe UI', sans-serif;
       opacity: 0; transition: opacity 0.5s;
-      will-change: transform, opacity;
-    }
-    #click-prompt::before,
-    #click-prompt::after {
-      content: '';
-      position: absolute;
       pointer-events: none;
-      border-radius: 20px;
-      inset: 0;
-      z-index: -2;
-    }
-    #click-prompt::before {
-      display: none;
-    }
-    #click-prompt::after {
-      display: none;
+      user-select: none; -webkit-user-select: none;
     }
     #click-prompt.visible { opacity: 1; }
-    #click-prompt .text,
-    #click-prompt .title,
-    #click-prompt .sub {
-      position: relative;
-      z-index: 2;
+    body.title-active #game-canvas { cursor: pointer; }
+    #click-prompt .ts-head {
+      display: flex; flex-direction: column; align-items: center;
+      gap: clamp(6px, 1.5vh, 14px);
     }
-    #click-prompt .title { color:#fff0cd; font:950 58px/1 'Orbitron','Rajdhani',sans-serif; letter-spacing:1.7px; text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9); text-align:center; }
-    #click-prompt .text { color: rgba(222,237,246,0.98); font:860 24px/1.2 'Rajdhani','Segoe UI',sans-serif; letter-spacing:0.9px; text-align:center; text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86); }
-    #click-prompt .sub { color: rgba(240,222,192,0.96); font:840 24px/1.25 'Rajdhani','Segoe UI',sans-serif; text-align:center; text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84); }
-    
+    #click-prompt .ts-logo {
+      position: relative; display: block; overflow: hidden;
+      width: clamp(216px, min(88vw, 63vh), 600px);
+      aspect-ratio: 713 / 317;
+      filter: drop-shadow(0 12px 26px rgba(34,22,66,0.45));
+    }
+    /* the art has empty margins: show only the painted part (x 16..729, y 83..400 of 736 x 491) */
+    #click-prompt .ts-logo img {
+      position: absolute; display: block; max-width: none; height: auto;
+      width: 103.226%; left: -2.244%; top: -26.183%;
+    }
+    #click-prompt .ts-play {
+      appearance: none; -webkit-appearance: none;
+      border: 0; border-radius: 999px;
+      padding: 0.46em 1.9em 0.5em;
+      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 100%);
+      color: #fff9d5;
+      font: 900 clamp(22px, 4.8vh, 40px)/1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 1.6px; text-transform: uppercase;
+      text-shadow: 0 1px 2px rgba(46,29,70,0.55);
+      box-shadow: 0 8px 22px rgba(92,31,177,0.32), 0 0 26px rgba(182,144,255,0.5);
+      pointer-events: none;
+      animation: clickPromptPulse 2.4s ease-in-out infinite;
+      transition: filter 120ms ease;
+    }
+    #click-prompt .ts-play.hover { filter: brightness(1.12); }
+    #click-prompt .ts-alt {
+      color: rgba(240,222,192,0.96);
+      font: 840 clamp(13px, 2.5vh, 19px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.4px;
+      text-shadow: 0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84);
+    }
+    #click-prompt .ts-alt:empty { display: none; }
+    #click-prompt .ts-cards {
+      list-style: none;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: clamp(8px, 1.5vw, 16px);
+      width: min(960px, 100%);
+    }
+    #click-prompt .ts-card {
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+      gap: clamp(3px, 0.9vh, 8px);
+      padding: clamp(7px, 1.5vh, 14px) clamp(8px, 1.2vw, 16px);
+      border-radius: 16px;
+      border: 1px solid rgba(143,223,255,0.4);
+      background: rgba(8,14,22,0.68);
+      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
+      color: rgba(233,242,252,0.97);
+      font: 800 clamp(13px, 2.1vh, 16px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.3px;
+    }
+    #click-prompt .ts-card > span:last-child { text-wrap: balance; }
+    #click-prompt .ts-icon { display: block; flex: none; width: clamp(34px, 6.4vh, 54px); height: clamp(34px, 6.4vh, 54px); }
+    #click-prompt .ts-icon svg {
+      display: block; width: 100%; height: 100%;
+      fill: none; stroke: #8fdfff; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+      filter: drop-shadow(0 0 5px rgba(143,223,255,0.5));
+    }
+    #click-prompt .ts-icon svg .dot { fill: #8fdfff; stroke: none; }
+    #click-prompt .ts-icon svg .warm { stroke: #ffd69f; }
+
     @keyframes clickPromptPulse {
       0%, 100% { transform: scale(1); opacity: 1; }
       50% { transform: scale(1.02); opacity: 0.94; }
     }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
+    @media (max-height: 340px) { #click-prompt .ts-cards { display: none; } }
+    @media (prefers-reduced-motion: reduce) { #click-prompt .ts-play { animation: none; } }
 
     @media (max-width: 1024px) {
       #kill-feed {
@@ -478,19 +523,6 @@
         font-size: 13px;
         border-radius: 14px;
       }
-
-      #click-prompt .title {
-        font-size: 44px;
-      }
-
-      #click-prompt .text {
-        font-size: 20px;
-      }
-
-      #click-prompt .sub {
-        font-size: 20px;
-      }
-
     }
 
     @media (max-width: 760px) {
@@ -522,32 +554,23 @@
         font-size: 12px;
       }
 
-      #click-prompt {
-        width: min(94vw, 480px);
-        padding: 20px 20px;
-        border-radius: 0;
-      }
-      #click-prompt::after {
-        inset: -8px;
-      }
-
-      #click-prompt .title {
-        font-size: 32px;
-        letter-spacing: 0.9px;
-      }
-
-      #click-prompt .text {
-        font-size: 16px;
-      }
-
-      #click-prompt .sub {
-        font-size: 16px;
-      }
-
       #replay-text {
         font-size: 34px;
         letter-spacing: 2px;
       }
+    }
+    /* Portrait phones: the three cards stack as rows (landscape phones keep them side by side). */
+    @media (max-width: 560px) {
+      #click-prompt .ts-cards {
+        grid-template-columns: minmax(0, 1fr);
+        width: min(440px, 100%);
+        gap: 6px;
+      }
+      #click-prompt .ts-card {
+        flex-direction: row; align-items: center; justify-content: flex-start;
+        gap: 10px; padding: 6px 12px; text-align: left;
+      }
+      #click-prompt .ts-icon { width: 30px; height: 30px; }
     }
   </style>
 </head>
@@ -583,10 +606,20 @@
     </div>
   </div>
   <div id="intro-overlay">
-    <div id="click-prompt">
-      <div class="text" data-role="text">Fly with the mouse or arrow keys / WASD. Shooting is automatic.</div>
-      <div class="title" data-role="title">Push Enemies Onto The Cloud</div>
-      <div class="sub" data-role="sub">Click or press Enter to start.</div>
+    <div id="click-prompt" aria-hidden="true">
+      <div class="ts-head">
+        <picture class="ts-logo">
+          <source srcset="/assets/boot-splash.webp" type="image/webp" />
+          <img src="/assets/boot-splash.png" alt="Fairy Arena" width="736" height="491" decoding="async" draggable="false" />
+        </picture>
+        <button class="ts-play" type="button" tabindex="-1" data-role="play">Play</button>
+        <div class="ts-alt" data-role="alt">or press Enter</div>
+      </div>
+      <ul class="ts-cards">
+        <li class="ts-card"><span class="ts-icon" data-role="steer-icon" aria-hidden="true"></span><span data-role="steer-text">Move the mouse or use arrow keys / WASD</span></li>
+        <li class="ts-card"><span class="ts-icon" data-role="aim-icon" aria-hidden="true"></span><span data-role="aim-text">Shooting is automatic. Keep an enemy in view.</span></li>
+        <li class="ts-card"><span class="ts-icon" data-role="cloud-icon" aria-hidden="true"></span><span data-role="cloud-text">Push enemies into the cloud. Don't touch it: you have 3 lives.</span></li>
+      </ul>
     </div>
   </div>
   <script nomodule>

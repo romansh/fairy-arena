@@ -84,12 +84,6 @@ export const BOT_HARD_REACTION = 200;
 export const BOT_DIFFICULTY_KILLS_MEDIUM = 2;
 export const BOT_DIFFICULTY_KILLS_HARD = 5;
 
-// === INTRO FLOW ===
-export const SPECTATOR_DURATION = 3000;
-export const ASSISTED_PHASE_1_DURATION = 2000;
-export const ASSISTED_PHASE_2_DURATION = 5000;
-export const AIM_ASSIST_FADE_DURATION = 5000;
-
 // === VISUAL / JUICE ===
 export const MAX_PARTICLES = 700;
 export const SCREEN_SHAKE_DECAY = 0.9;

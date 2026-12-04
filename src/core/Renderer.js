@@ -7,6 +7,7 @@ import { RGBShiftShader } from 'three/examples/jsm/shaders/RGBShiftShader.js';
 import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
+import { buildKeepOutCapsules, isInsideCapsule, pushOutOfCapsule, resolveSpectatorClearance } from './spectatorCamera.js';
 
 export function getArenaCenterPoint(arenaConfig = DEFAULT_ARENA_CONFIG, target = new THREE.Vector3()) {
   const normalized = normalizeArenaConfig(arenaConfig);
@@ -38,6 +39,11 @@ export function getSpectatorFocusPoint(allEntities = [], arenaConfig = DEFAULT_A
   target.y = Math.max(target.y, minY);
   return target;
 }
+
+// Spectator camera: radians per second of the slow orbit around the fairies, and how often
+// (seconds) the keep-out capsules around the arena's trees are rebuilt.
+const SPECTATOR_ORBIT_SPEED = 0.18;
+const SPECTATOR_KEEPOUT_REFRESH_SEC = 0.5;
 
 // Over-the-shoulder follow camera offset: x = sideways, y = up, z = behind the fairy.
 // Pulled back and up by about 18% from the original (0.88, 1.88, 3.2) so the player's own
@@ -279,6 +285,11 @@ export class Renderer {
     this._tmpCloudToCamera = new THREE.Vector3();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._spectatorAngle = 0;
+    // Spectator camera keep-outs (see spectatorCamera.js): tree-like obstacles, refreshed from
+    // the source Game hands over (setSpectatorObstacleSource) at most every SPECTATOR_KEEPOUT_REFRESH_SEC.
+    this._spectatorObstacleSource = null;
+    this._spectatorCapsules = [];
+    this._spectatorCapsuleAge = Infinity;
     this._freeSpectator = {
       position: new THREE.Vector3(0, 12, 20),
       yaw: Math.PI,
@@ -774,6 +785,51 @@ export class Renderer {
     });
   }
 
+  /**
+   * Where the spectator camera finds the trees to keep clear of (a function returning the arena's
+   * static obstacles). Without a source the camera only keeps clear of the cloud and the fairies.
+   */
+  setSpectatorObstacleSource(source) {
+    this._spectatorObstacleSource = typeof source === 'function' ? source : null;
+    this._spectatorCapsuleAge = Infinity;
+  }
+
+  _refreshSpectatorCapsules(dt = 0) {
+    this._spectatorCapsuleAge += dt;
+    if (this._spectatorCapsuleAge < SPECTATOR_KEEPOUT_REFRESH_SEC) return this._spectatorCapsules;
+    this._spectatorCapsuleAge = 0;
+    buildKeepOutCapsules(this._spectatorObstacleSource?.() ?? [], this._spectatorCapsules);
+    return this._spectatorCapsules;
+  }
+
+  _getSpectatorCeilingY() {
+    return (this._arenaConfig.visualOffset?.y ?? 0) + this._arenaConfig.height - 0.6;
+  }
+
+  /** Pushes `position` out of the tree crowns, the cloud and the fairies (see spectatorCamera.js). */
+  _clearSpectatorPosition(position, allEntities, cloud) {
+    resolveSpectatorClearance(position, {
+      capsules: this._spectatorCapsules,
+      cloud,
+      entities: allEntities,
+      maxY: this._getSpectatorCeilingY(),
+    });
+  }
+
+  /**
+   * Wall and ceiling clamp for the spectator camera. If it drags the camera back into a crown
+   * (a tree next to the wall), the camera goes over that crown instead of through it.
+   */
+  _settleSpectatorCamera() {
+    this._constrainCameraToArena();
+    const position = this.camera.position;
+    let raised = false;
+    for (const cap of this._spectatorCapsules) {
+      if (isInsideCapsule(position, cap)) raised = pushOutOfCapsule(position, cap) || raised;
+    }
+    if (raised) position.y = Math.min(position.y, this._getSpectatorCeilingY());
+  }
+
   _getSpectatorPose(allEntities, angle = this._spectatorAngle) {
     getSpectatorFocusPoint(allEntities, this._arenaConfig, this._tmpCenter);
     const maxOrbitR = Math.min(this._arenaConfig.width * 0.5, this._arenaConfig.depth * 0.5) - 4;
@@ -786,6 +842,8 @@ export class Renderer {
       orbitY,
       this._tmpCenter.z + Math.sin(angle * 0.86) * (radius * 0.82),
     );
+    // The orbit itself stays clear of the crowns, so the camera has no reason to cut through one.
+    resolveSpectatorClearance(this._tmpDesired, { capsules: this._spectatorCapsules, maxY: this._getSpectatorCeilingY() });
     this._tmpLookAt.copy(this._tmpCenter).addScaledVector(this._tmpUp, 0.55 + Math.sin(angle * 1.2) * 0.35);
     return { desiredPos: this._tmpDesired, lookAt: this._tmpLookAt };
   }
@@ -867,11 +925,14 @@ export class Renderer {
     }
 
     if (mode === 'spectator') {
+      this._spectatorCapsuleAge = Infinity;
+      this._refreshSpectatorCapsules(0);
       const pose = this._getSpectatorPose(allEntities, 0);
       this.camera.position.copy(pose.desiredPos);
+      this._clearSpectatorPosition(this.camera.position, allEntities, null);
       this._cameraTarget.copy(pose.lookAt);
       this.camera.lookAt(this._cameraTarget);
-      this._constrainCameraToArena();
+      this._settleSpectatorCamera();
     }
 
     this.camera.updateMatrixWorld(true);
@@ -934,9 +995,11 @@ export class Renderer {
       return;
     }
     if (this._cameraMode === 'spectator') {
-      this._spectatorAngle += dt * 0.48;
+      this._spectatorAngle += dt * SPECTATOR_ORBIT_SPEED;
+      this._refreshSpectatorCapsules(dt);
       const pose = this._getSpectatorPose(allEntities, this._spectatorAngle);
       this.camera.position.lerp(this._tmpDesired, dt * 2.9);
+      this._clearSpectatorPosition(this.camera.position, allEntities, cloud);
 
       this._cameraTarget.lerp(pose.lookAt, dt * 3.8);
       this.camera.lookAt(this._cameraTarget);
@@ -979,7 +1042,9 @@ export class Renderer {
     // apply shake
     this.camera.position.add(this._shakeOffset);
     this._avoidCloudCameraClipping(cloud);
-    if (this._cameraMode !== 'spectator-free') {
+    if (this._cameraMode === 'spectator') {
+      this._settleSpectatorCamera();
+    } else if (this._cameraMode !== 'spectator-free') {
       this._constrainCameraToArena();
     }
   }

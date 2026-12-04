@@ -26,7 +26,8 @@ import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import { RespawnController } from '../ui/RespawnController.js';
 import { TouchStickView } from '../ui/TouchStickView.js';
-import { getControlCopy } from '../ui/controlCopy.js';
+import { getControlCopy, getOnboardingHint } from '../ui/controlCopy.js';
+import { Onboarding, markOnboarded, parseOnboardingOverride, shouldRunOnboarding } from '../ui/Onboarding.js';
 import { EnvironmentBuilder } from '../arena/EnvironmentBuilder.js';
 import {
   TEAM_COLORS, THRUST_FORCE, GRAVITY,
@@ -278,6 +279,8 @@ export class Game {
   _setupArena() {
     // arena
     this.arena = new Greenhouse(this.renderer.scene, this.arenaConfig);
+    // The demo-battle camera keeps clear of the trees (their crowns would fill the screen).
+    this.renderer.setSpectatorObstacleSource?.(() => this.arena?.getStaticObstacles?.() ?? []);
   }
 
   _setupSystems() {
@@ -312,7 +315,7 @@ export class Game {
   _setupUi() {
     // ui
     this.hud = new HUD(this.renderer);
-    this.startFlow = new StartFlowController();
+    this.startFlow = new StartFlowController({ onPlayActivated: () => this._startRoundFromTitleActivation() });
     this.respawnFlow = new RespawnController();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
@@ -440,6 +443,7 @@ export class Game {
     this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
+    this._setupOnboarding();
 
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
@@ -715,6 +719,15 @@ export class Game {
     this._keyboardRound = !this._pointerLockHeldThisRound;
     this._pointerLockLostPending = false;
     return true;
+  }
+
+  /**
+   * PLAY was activated without a pointer (assistive tech, a script): there is no mousedown for the
+   * canvas to see, so it starts the round the way the Enter key does. Real clicks and taps never
+   * get here: the title screen ignores the pointer and they reach the canvas.
+   */
+  _startRoundFromTitleActivation() {
+    return this._tryStartRoundFromKey({ code: 'Enter', target: null });
   }
 
   /** Enter / NumpadEnter / Space answer the legacy "Click to rejoin" prompt like a click. */
@@ -1509,8 +1522,8 @@ export class Game {
     const copyMode = this.input?.isTouchDevice === true ? 'touch' : 'mouse';
     if (copyMode === this._controlCopyMode) return;
     this._controlCopyMode = copyMode;
-    const copy = getControlCopy(copyMode);
-    this.startFlow?.setControlCopy?.({ text: copy.attractText, sub: copy.attractSub });
+    const copy = getControlCopy(copyMode, { lives: this._getLives().maxLives });
+    this.startFlow?.setControlCopy?.(copy);
     this.hud?.setMenuHintText?.(copy.menuHint);
     this.pauseMenu?.setMouseCaptureVisible?.(copyMode !== 'touch');
   }
@@ -1860,6 +1873,10 @@ export class Game {
     // start game loop
     this._running = true;
     this._lastTime = performance.now();
+    // The first frame on screen is already the wide demo-battle view, not the camera's loading pose.
+    if (this.startFlow?.shouldSpectate?.() === true) {
+      this.renderer?.resetCameraState?.({ mode: 'spectator', allEntities: this.allFairies });
+    }
     this._update();
   }
 
@@ -2818,6 +2835,12 @@ export class Game {
 
   _showRoundCommentary(key, message, color = '#dfe9ff') {
     this._roundCommentary ??= { shown: new Set() };
+    if (this._onboarding?.active === true) {
+      // The first-round hints own the top-centre slot. "Feed the cloud" repeats the cloud hint,
+      // so it is dropped; the other lines come back once the hints are over if they still apply.
+      if (key === 'warmup') this._roundCommentary.shown.add(key);
+      return;
+    }
     if (this._roundCommentary.shown.has(key)) return;
     this._roundCommentary.shown.add(key);
     this.hud?.showCaptureAlert?.(message, color, 'commentary');
@@ -2852,6 +2875,51 @@ export class Game {
     if ((this.player.killStreak ?? 0) >= 2) {
       this._showRoundCommentary('kill-streak', 'You are cooking. Keep the tempo high.', '#b8ffcf');
     }
+  }
+
+  // --- first-round hints (Onboarding.js has the sequence, HUD.showHint the slot) ---
+
+  _setupOnboarding() {
+    const search = globalThis.location?.search ?? '';
+    this._onboardingOverride = parseOnboardingOverride(search);
+    this._onboardingEnabled = shouldRunOnboarding({ search, storage: getSafeLocalStorage() });
+    this._onboarding = new Onboarding({
+      startDelaySec: 1.2,
+      onStep: (step) => this.analytics?.track?.('onboarding_step', { step }),
+      onDone: (result) => this._handleOnboardingDone(result),
+    });
+  }
+
+  /** The player starts a round from the title screen: first-time players get the hints. */
+  _beginOnboardingIfDue() {
+    if (this._onboardingEnabled !== true || !this._onboarding || this._onboarding.active) return;
+    this._onboarding.start();
+  }
+
+  _handleOnboardingDone(result = {}) {
+    markOnboarded(getSafeLocalStorage());
+    // `?onboarding=1` keeps showing them; otherwise this player has seen them once.
+    if (this._onboardingOverride !== true) this._onboardingEnabled = false;
+    this.hud?.hideHint?.();
+    this.analytics?.track?.('onboarding_done', { reason: result.reason, shown: result.shown, timedOut: result.timedOut });
+  }
+
+  _updateOnboarding(dt, roundInteractive) {
+    const onboarding = this._onboarding;
+    if (!onboarding?.active) return;
+    // Back on the title screen, free-fly, or a round overlay (win / loss): the round is over.
+    if (this.startFlow?.shouldSpectate?.() === true || this._freeSpectatorState?.active || this._roundResetPending) {
+      onboarding.finish('round_end');
+      return;
+    }
+    if (!roundInteractive) {
+      // Dead, respawning or between rounds: no hint, and the clock waits.
+      this.hud?.hideHint?.();
+      return;
+    }
+    const step = onboarding.update(dt);
+    if (step) this.hud?.showHint?.(getOnboardingHint(step, this.input?.inputMode, { lives: this._getLives().maxLives }));
+    else this.hud?.hideHint?.();
   }
 
   _isTeamFullyCaptured(teamId) {
@@ -2994,6 +3062,7 @@ export class Game {
     // Shots pass through teammates, so there is no friendly-fire penalty any more.
     if (this._isPlayerTeam(target)) return 0;
     this.analytics?.trackOnce?.('first_hit');
+    this._onboarding?.notify('enemyHit');
     this._getRoundStats().notePush();
     const delta = this.scoring.onPlayerHitBot(target, 0);
     this.hud.updateObjectiveScore(this.scoring.score, this.scoring.getBestScore(), true);
@@ -3038,6 +3107,7 @@ export class Game {
     this._countedCloudCaptureBotIds ??= new Set();
     if (this._countedCloudCaptureBotIds.has(bot.id)) return;
     this._countedCloudCaptureBotIds.add(bot.id);
+    if (!this._isPlayerTeam(bot)) this._onboarding?.notify('enemyScooped');
 
     if (bot.teamId === 0 || bot.teamId === 1) {
       this._registerTeamCloudCapture(bot.teamId);
@@ -3253,6 +3323,7 @@ export class Game {
     if (this.startFlow?.shouldSpectate?.() && this.input.wasClicked) {
       // The player's round starts here: demo-battle alerts must not leak into it.
       this.hud?.clearAlerts?.();
+      this._beginOnboardingIfDue();
       this._resetCombatLoop({ rebuildBots: true });
     }
     this.startFlow.update(rawDt, this.input);
@@ -3265,6 +3336,7 @@ export class Game {
       && !this.respawnFlow.isBlockingGameplay()
       && !this.player.isDead
       && !celebrationActive;
+    this._updateOnboarding(dt, roundInteractive);
     const attractBattle = this.startFlow.shouldSpectate()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
@@ -3640,6 +3712,8 @@ export class Game {
     else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
     const analogSteering = analogMode && !this._keySteering;
     const steer = analogSteering ? analog : keys;
+    // First-round hint "steer": the heading change the player asked for (not the wall assist's).
+    this._onboarding?.addTurn(Math.abs(lookDelta.x) * this._lookSensitivity + Math.abs(steer.x) * KEY_STEER_YAW_RATE * dt);
 
     // Wall assist: near the arena wall the heading eases along it instead of into it.
     this._targetFacingYaw = applyWallSteerAssist(this.player, this._targetFacingYaw, dt, lookDelta.x !== 0 || steer.x !== 0);

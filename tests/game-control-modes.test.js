@@ -567,7 +567,8 @@ describe('control copy by input mode', () => {
     game.hud = { setMenuHintText: vi.fn() };
     game.pauseMenu = { setMouseCaptureVisible: vi.fn() };
     game._syncControlModeUi();
-    expect(game.startFlow.setControlCopy).toHaveBeenCalledWith({ text: 'Drag to fly. Shooting is automatic.', sub: 'Tap to start.' });
+    expect(game.startFlow.setControlCopy).toHaveBeenCalledWith(getControlCopy('touch', { lives: 3 }));
+    expect(game.startFlow.setControlCopy.mock.calls[0][0]).toMatchObject({ steerText: 'Drag to fly', steerIcon: 'touch', startAlt: '' });
     expect(game.hud.setMenuHintText).toHaveBeenCalledWith('Second finger: brake');
     expect(game.pauseMenu.setMouseCaptureVisible).toHaveBeenCalledWith(false);
 
@@ -576,9 +577,11 @@ describe('control copy by input mode', () => {
 
     game.input.isTouchDevice = false;
     game._syncControlModeUi();
-    expect(game.startFlow.setControlCopy).toHaveBeenLastCalledWith({
-      text: 'Fly with the mouse or arrow keys / WASD. Shooting is automatic.',
-      sub: 'Click or press Enter to start.',
+    expect(game.startFlow.setControlCopy).toHaveBeenLastCalledWith(getControlCopy('mouse', { lives: 3 }));
+    expect(game.startFlow.setControlCopy.mock.lastCall[0]).toMatchObject({
+      steerText: 'Move the mouse or use arrow keys / WASD',
+      steerIcon: 'mouse',
+      startAlt: 'or press Enter',
     });
     expect(game.hud.setMenuHintText).toHaveBeenLastCalledWith('Pause: P / Esc\nBrake: Space / Right Click');
     expect(game.pauseMenu.setMouseCaptureVisible).toHaveBeenLastCalledWith(true);
@@ -633,21 +636,29 @@ describe('control copy by input mode', () => {
     expect(throwing.setInputMode).not.toHaveBeenCalled();
   });
 
-  it('the attract screen shows the copy it is given, also after a new round intro', () => {
-    const els = { text: { textContent: '' }, sub: { textContent: '' }, title: { textContent: '' } };
+  it('the title screen shows the copy it is given, also after a new round intro', () => {
+    const roles = ['play', 'alt', 'steer-icon', 'steer-text', 'aim-icon', 'aim-text', 'cloud-icon', 'cloud-text'];
+    const els = Object.fromEntries(roles.map((role) => [role, { textContent: '', innerHTML: '', classList: { toggle() {} }, addEventListener() {} }]));
     const prompt = {
       classList: { toggle() {} },
-      querySelector: (sel) => els[sel.match(/data-role="(\w+)"/)[1]],
+      setAttribute() {},
+      querySelector: (sel) => els[sel.match(/data-role="([\w-]+)"/)[1]],
     };
-    globalThis.document = { getElementById: () => prompt };
+    globalThis.document = { getElementById: (id) => (id === 'click-prompt' ? prompt : null), body: { classList: { toggle() {} } } };
     try {
       const flow = new StartFlowController();
-      expect(els.sub.textContent).toBe('Click or press Enter to start.');
-      flow.setControlCopy({ text: 'Drag to fly. Shooting is automatic.', sub: 'Tap to start.' });
-      expect(els.text.textContent).toBe('Drag to fly. Shooting is automatic.');
-      expect(els.sub.textContent).toBe('Tap to start.');
+      expect(els['aim-icon'].innerHTML).toContain('<svg');
+      flow.setControlCopy(getControlCopy('touch'));
+      expect(els['steer-text'].textContent).toBe('Drag to fly');
+      expect(els['steer-icon'].innerHTML).toContain('<svg');
+      expect(els.alt.textContent).toBe('');
       flow.setRoundIntro(3);
-      expect(els.sub.textContent).toBe('Tap to start.');
+      expect(els['steer-text'].textContent).toBe('Drag to fly');
+      flow.setControlCopy(getControlCopy('mouse'));
+      expect(els['steer-text'].textContent).toBe('Move the mouse or use arrow keys / WASD');
+      expect(els.alt.textContent).toBe('or press Enter');
+      expect(els['aim-text'].textContent).toBe('Shooting is automatic. Keep an enemy in view.');
+      expect(els['cloud-text'].textContent).toBe("Push enemies into the cloud. Don't touch it: you have 3 lives.");
     } finally {
       delete globalThis.document;
     }

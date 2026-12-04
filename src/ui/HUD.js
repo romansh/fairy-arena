@@ -25,12 +25,18 @@ const MENU_HINT_FADE_DELAY_MS = 6000;
 // The cloud arrow pulses when the cloud is closer than this (metres between surfaces).
 const CLOUD_PULSE_DISTANCE = 10;
 const EDGE_MARKER_SIZE = 28;
+// Height of the cloud badge plus its gap: the hint slot starts below it so the two never overlap.
+const HINT_CLOUD_BADGE_RESERVE = 38;
+// Space kept free at both sides of the hint slot for the edge arrows and their distance labels.
+const HINT_SIDE_MARGIN = 172;
 
 const HUD_WIDGET_CSS = `
 @keyframes faEdgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3); } }
 @keyframes faTimerWarn { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 .fa-edge-pulse { animation: faEdgePulse 520ms ease-in-out infinite; }
 .fa-timer-warn { animation: faTimerWarn 1000ms ease-in-out infinite; }
+@keyframes faHintIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+@keyframes faSlotPop { 0% { opacity: 0; transform: scale(1.12); } 10% { opacity: 1; transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; } }
 `;
 // Pre-allocated scratch pool for trail projection — avoids per-frame heap allocations.
 const _trailProjected = Array.from({ length: 64 }, () => ({ x: 0, y: 0 }));
@@ -330,6 +336,43 @@ export class HUD {
     ].join(';');
     this._hud.appendChild(this._captureAlertContainer);
 
+    // Top-centre slot under the round timer (and the cloud badge): the first-round hints and the
+    // commentary alerts. Nothing of the player's fairy or the other widgets sits here.
+    this._hintSlot = document.createElement('div');
+    this._hintSlot.style.cssText = [
+      'position:fixed',
+      'top:136px',
+      'left:50%',
+      'transform:translateX(-50%)',
+      'width:max-content',
+      'max-width:min(88vw,640px)',
+      'display:flex',
+      'flex-direction:column',
+      'align-items:center',
+      'gap:8px',
+      'pointer-events:none',
+      'z-index:132',
+      'text-align:center',
+    ].join(';');
+    this._hintEl = document.createElement('div');
+    this._hintEl.style.cssText = [
+      'display:none',
+      'padding:7px 16px 8px',
+      'border-radius:16px',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(143,223,255,0.4)',
+      `box-shadow:${CHIP_SHADOW}`,
+      'color:#fff0d1',
+      `font:800 18px/1.25 ${HUD_FONT}`,
+      'letter-spacing:0.3px',
+      'text-wrap:balance',
+      `text-shadow:${SOFT_TEXT_SHADOW}`,
+    ].join(';');
+    this._hintShown = false;
+    this._hintHideTimer = null;
+    this._hintSlot.appendChild(this._hintEl);
+    this._hud.appendChild(this._hintSlot);
+
     this._masteryOverlay = document.createElement('div');
     this._masteryOverlay.style.cssText = [
       'position:fixed',
@@ -550,6 +593,18 @@ export class HUD {
     if (this._captureAlertContainer) {
       this._captureAlertContainer.style.bottom = `${mobile ? 78 : compact ? 86 : 100}px`;
       this._captureAlertContainer.style.maxWidth = `${Math.max(220, width - (mobile ? 18 : 24))}px`;
+    }
+
+    if (this._hintSlot) {
+      // Below the timer and the (sometimes visible) cloud badge, so neither is covered.
+      this._hintSlot.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10) + HINT_CLOUD_BADGE_RESERVE)}px`;
+      // Wide enough for one line, but off the side margins where the edge arrows' labels sit.
+      const slotWidth = mobile ? width * 0.94 : Math.max(240, Math.min(width * 0.88, 640, width - 2 * HINT_SIDE_MARGIN));
+      this._hintSlot.style.maxWidth = `${Math.round(slotWidth)}px`;
+      this._hintSlot.style.gap = mobile ? '6px' : '8px';
+      this._hintEl.style.fontSize = `${pick(14, 16, 18, 22)}px`;
+      this._hintEl.style.padding = mobile ? '5px 12px 6px' : '7px 16px 8px';
+      this._hintSlotFontScale = pick(0.58, 0.67, 0.75, 0.92);
     }
 
     if (this._pointerLockHint) {
@@ -1060,6 +1115,9 @@ export class HUD {
     // The title-screen demo battle must not queue alerts that would pop up in the real round.
     if (this._attractMode === true) return;
 
+    // A first-round hint is on screen: it has priority over commentary.
+    if (variant === 'commentary' && this._hintShown) return;
+
     const highPriority = variant === 'round-win' || variant === 'round-loss' || variant === 'mastery';
     if (highPriority) {
       this._alertQueue.length = 0;
@@ -1083,7 +1141,59 @@ export class HUD {
         this._captureAlertContainer.removeChild(this._captureAlertContainer.firstChild);
       }
     }
+    this._removeSlotAlerts();
   }
+
+  /** Commentary alerts sitting in the hint slot (everything in it except the hint itself). */
+  _removeSlotAlerts() {
+    const slot = this._hintSlot;
+    if (!slot) return;
+    for (const child of [...slot.children]) {
+      if (child !== this._hintEl) slot.removeChild(child);
+    }
+  }
+
+  /**
+   * First-round hint in the top-centre slot. Safe to call every frame with the same text. A
+   * hint replaces any commentary on screen and keeps commentary away while it is up.
+   */
+  showHint(text) {
+    const el = this._hintEl;
+    if (!el || typeof text !== 'string' || text === '') return;
+    if (this._hintHideTimer) {
+      clearTimeout(this._hintHideTimer);
+      this._hintHideTimer = null;
+    }
+    if (el.textContent !== text) el.textContent = text;
+    if (this._hintShown) return;
+    this._hintShown = true;
+    this._alertQueue = this._alertQueue.filter((alert) => alert.variant !== 'commentary');
+    if (this._activeAlert?.variant === 'commentary') {
+      this._activeAlert.el?.remove?.();
+      this._activeAlert = null;
+    }
+    this._removeSlotAlerts();
+    el.style.opacity = '1';
+    el.style.transition = 'none';
+    el.style.display = 'block';
+    el.style.animation = 'faHintIn 220ms ease-out';
+  }
+
+  /** Takes the hint away (a short fade). */
+  hideHint() {
+    const el = this._hintEl;
+    if (!el || !this._hintShown) return;
+    this._hintShown = false;
+    el.style.animation = 'none';
+    el.style.transition = 'opacity 200ms ease';
+    el.style.opacity = '0';
+    this._hintHideTimer = setTimeout(() => {
+      this._hintHideTimer = null;
+      if (!this._hintShown) el.style.display = 'none';
+    }, 220);
+  }
+
+  get hintVisible() { return this._hintShown === true; }
 
   _drainAlertQueue() {
     if (this._activeAlert || this._alertQueue.length === 0) return;
@@ -1179,7 +1289,22 @@ export class HUD {
       'transform-origin:center',
     ].join(';');
     el.textContent = message;
-    this._captureAlertContainer.appendChild(el);
+    if (variant === 'commentary' && this._hintSlot) {
+      // Commentary sits in the top-centre slot, clear of the player's fairy; long lines wrap.
+      // Same chip as the hints: the pale text has to read on the bright sky and ceiling up here.
+      el.style.whiteSpace = 'normal';
+      el.style.textWrap = 'balance';
+      el.style.background = CHIP_BACKGROUND;
+      el.style.border = '1px solid rgba(143,223,255,0.4)';
+      el.style.borderRadius = '16px';
+      el.style.padding = '7px 16px 8px';
+      el.style.boxShadow = CHIP_SHADOW;
+      el.style.animation = 'faSlotPop 2s ease-out forwards';
+      el.style.fontSize = `${Math.round(parseFloat(style.fontSize) * (this._hintSlotFontScale ?? 1))}px`;
+      this._hintSlot.appendChild(el);
+    } else {
+      this._captureAlertContainer.appendChild(el);
+    }
     this._activeAlert = { el, variant };
     setTimeout(() => {
       el.remove();
@@ -1514,6 +1639,7 @@ export class HUD {
     if (this._captureAlertContainer) {
       this._captureAlertContainer.style.display = this._pauseModeActive ? 'none' : 'flex';
     }
+    if (this._hintSlot) this._hintSlot.style.display = this._pauseModeActive ? 'none' : 'flex';
     if (this._masteryOverlay) {
       this._masteryOverlay.style.visibility = this._pauseModeActive ? 'hidden' : 'visible';
     }
@@ -1570,6 +1696,10 @@ export class HUD {
     if (this._captureAlertContainer) {
       this._captureAlertContainer.style.visibility = next ? 'hidden' : 'visible';
     }
+    if (this._hintSlot) this._hintSlot.style.visibility = next ? 'hidden' : 'visible';
+    // The title screen explains the controls in its cards; the corner hint (pause / brake keys)
+    // belongs to the round and would sit on top of the cards on small screens.
+    if (this._menuHint) this._menuHint.style.visibility = next ? 'hidden' : 'visible';
     if (next) this.hideCloudDanger();
     this._applyOverlayLayerVisibility();
     this.clearAlerts();

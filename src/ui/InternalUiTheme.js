@@ -560,21 +560,6 @@ export function ensureInternalUiTheme() {
   pointer-events: none;
 }
 
-.fa-ui-countdown {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -54%);
-  z-index: 24;
-  pointer-events: none;
-  font: 900 112px / 1 var(--fa-ui-font-head);
-  letter-spacing: 6px;
-  color: #fff1d1;
-  text-shadow: 0 0 24px rgba(255, 205, 134, 0.42), 0 0 48px rgba(117, 190, 226, 0.24);
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
 @media (max-width: 760px) {
   .fa-ui-modal-card {
     padding: 6px 8px;
