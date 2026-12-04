@@ -343,6 +343,10 @@ export class Game {
     this.weapon = new MomentumWeapon();
     this.weapon.setAutoFireFilter((entity) => this._isEnemyForCrosshair(entity));
     this.cloud = new CloudMonster(this.renderer.scene);
+    // Enemies knocked into a wall or the ceiling rebound toward the cloud (Physics WALL_RICOCHET).
+    this.physics.setWallRicochetTarget((entity) => this._getWallRicochetTarget(entity));
+    // ...and a shot on an enemy already at the wall turns that way at once instead of pressing it in.
+    this.combat.setPushFilter((target, push) => this.physics.deflectPushOffWalls(target, push));
     this.cloud.setRuntimeTuning(this.runtimeTuning);
     this.particles = new ParticleSystem(this.renderer.scene);
     this.tracers = new TracerSystem(this.renderer.scene);
@@ -3756,6 +3760,17 @@ export class Game {
     if (this._isTeamFullyCaptured(bot.teamId)) {
       this._handleFullTeamCapture(bot.teamId);
     }
+  }
+
+  /**
+   * Where an enemy knocked into the side wall or the ceiling bounces to: the nearest part of the
+   * cloud. Pressed straight back at the shooter, the next burst pinned it to the same wall: no
+   * closer to the cloud and the chase stalled. The player and allies keep the plain bounce.
+   */
+  _getWallRicochetTarget(entity) {
+    if (entity?.type !== 'bot' || this._isPlayerTeam(entity)) return null;
+    if (!this.cloud?.isActive?.()) return null;
+    return this.cloud.getNearestBodyPoint(entity.position);
   }
 
   _forceCloudCaptureAfterHit(entity) {

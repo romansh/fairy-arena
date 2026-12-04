@@ -45,6 +45,7 @@ export class CombatSystem {
   constructor(events) {
     this.events = events; // event emitter
     this.recentExplosions = [];
+    this._pushFilter = null;
   }
 
   setFreezeDuration(seconds) {
@@ -57,6 +58,11 @@ export class CombatSystem {
 
   setShotPower(multiplier = 1) {
     _shotPowerMultiplier = multiplier;
+  }
+
+  /** `filter(target, push)` may change a shot's push vector in place before it is applied. */
+  setPushFilter(filter = null) {
+    this._pushFilter = typeof filter === 'function' ? filter : null;
   }
 
   processRocketHit(rocket, entities, cloud = null) {
@@ -220,6 +226,7 @@ export class CombatSystem {
       }
     }
     _pushDir.y += (7.4 + desiredTravelRadii * 0.18) * shot.power * _shotPowerMultiplier;
+    this._pushFilter?.(target, _pushDir);
     target.velocity.addScaledVector(_pushDir, getShotPushScale(shot.owner));
     applyKnockbackTimer(target, 1.45 + closeRangeBlend * 0.45);
 

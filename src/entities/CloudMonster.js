@@ -248,6 +248,11 @@ export class CloudMonster {
     return this._dangerNodes;
   }
 
+  /** The head or tail segment centre nearest to `position` (a live reference: read, don't keep). */
+  getNearestBodyPoint(position) {
+    return this._getNearestDangerInfo(position, 0, 1)?.position ?? this.position;
+  }
+
   _getEntityCaptureRadius(entity) {
     return entity?.getCloudCaptureRadius?.() ?? entity?.cloudCaptureRadius ?? entity?.radius ?? 0;
   }

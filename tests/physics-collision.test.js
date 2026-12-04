@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { Physics, getArenaMaxRadiusAtHeight } from '../src/core/Physics.js';
+import { Physics, getArenaMaxRadiusAtHeight, getWallRicochetVelocity, WALL_RICOCHET } from '../src/core/Physics.js';
 import { Fairy } from '../src/entities/Fairy.js';
 import { createStaticObjectMesh } from '../src/arena/ArenaShell.js';
 
@@ -581,5 +581,139 @@ describe('Fairy collisions', () => {
 
     expect(fairy.position.y).toBeGreaterThanOrEqual(1.35);
     expect(fairy.velocity.y).toBeGreaterThan(0);
+  });
+});
+describe('wall ricochet toward the cloud', () => {
+  const cloudPoint = new THREE.Vector3(-10, 4, 0);
+
+  function knockedFairy(x, y, z, vx, vy, vz) {
+    const fairy = new Fairy(0xff6600);
+    fairy.isDead = false;
+    fairy.knockbackTimer = 1.0;
+    fairy.position.set(x, y, z);
+    fairy.velocity.set(vx, vy, vz);
+    return fairy;
+  }
+
+  it('sends a knocked-back enemy that hits the side wall back toward the cloud', () => {
+    const physics = new Physics();
+    physics.setWallRicochetTarget(() => cloudPoint);
+    const fairy = knockedFairy(40, 12, 0, 25, 0, 4);
+
+    physics.enforceBounds(fairy);
+
+    const toCloud = cloudPoint.clone().sub(fairy.position).normalize();
+    const direction = fairy.velocity.clone().normalize();
+    expect(direction.dot(toCloud)).toBeGreaterThan(0.9);
+    expect(fairy.velocity.length()).toBeGreaterThanOrEqual(WALL_RICOCHET.minSpeed);
+    expect(fairy.velocity.y).toBeLessThan(0); // the cloud is below
+  });
+
+  it('bounces a knocked-back enemy off the ceiling toward the cloud instead of sticking there', () => {
+    const physics = new Physics();
+    physics.setWallRicochetTarget(() => cloudPoint);
+    const fairy = knockedFairy(0, 40, 0, 10, 14, 0);
+
+    physics.enforceBounds(fairy);
+
+    expect(fairy.velocity.y).toBeLessThan(-5);
+    expect(fairy.velocity.x).toBeLessThan(0); // turned toward the cloud
+  });
+
+  it('keeps the plain bounce without a target, outside knockback and for glancing touches', () => {
+    const plain = new Physics();
+    const withTarget = new Physics();
+    withTarget.setWallRicochetTarget(() => cloudPoint);
+
+    const a = knockedFairy(40, 12, 0, 25, 0, 4);
+    const b = knockedFairy(40, 12, 0, 25, 0, 4);
+    plain.enforceBounds(a);
+    plain.setWallRicochetTarget(() => null);
+    plain.enforceBounds(b);
+    expect(b.velocity.x).toBeCloseTo(a.velocity.x, 6);
+
+    const free = knockedFairy(40, 12, 0, 12, 0, 0);
+    free.knockbackTimer = 0;
+    withTarget.enforceBounds(free);
+    expect(free.velocity.y).toBeGreaterThan(-3); // not thrown down at the cloud
+
+    const graze = knockedFairy(0, 12, 0, 0, 0, 0);
+    const wallX = getArenaMaxRadiusAtHeight(12, graze.mesh?.userData?.domeCollisionRadius ?? graze.radius);
+    graze.position.set(wallX + 0.05, 12, 0);
+    graze.velocity.set(1, 0, 14);
+    withTarget.enforceBounds(graze);
+    expect(graze.velocity.z).toBeGreaterThan(0); // still sliding along the wall
+  });
+
+  it('always leaves the wall, even when the cloud lies along it', () => {
+    const out = getWallRicochetVelocity(
+      new THREE.Vector3(30, 10, 0),
+      new THREE.Vector3(20, 0, 0),
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(30, 10, 20), // straight along the wall
+    );
+    expect(-out.x / out.length()).toBeGreaterThanOrEqual(WALL_RICOCHET.minInward - 1e-6);
+    expect(out.z).toBeGreaterThan(0);
+    expect(out.length()).toBeCloseTo(20 * WALL_RICOCHET.speedRetention, 5);
+  });
+});
+
+describe('shots on an enemy at the wall', () => {
+  const cloudPoint = new THREE.Vector3(-10, 4, 0);
+
+  function enemyAt(x, y, z) {
+    const fairy = new Fairy(0xff6600);
+    fairy.isDead = false;
+    fairy.position.set(x, y, z);
+    return fairy;
+  }
+
+  it('turns the part of the push that goes into a nearby wall toward the cloud', () => {
+    const physics = new Physics();
+    physics.setWallRicochetTarget(() => cloudPoint);
+    const fairy = enemyAt(0, 10, 0);
+    const wallX = getArenaMaxRadiusAtHeight(10, fairy.getStaticCollisionRadius());
+    fairy.position.set(wallX - 0.6, 10, 0);
+    const push = new THREE.Vector3(30, 0, 0);
+
+    physics.deflectPushOffWalls(fairy, push);
+
+    expect(push.x).toBeLessThan(0); // away from the wall...
+    expect(push.y).toBeLessThan(0); // ...and down toward the cloud
+    expect(push.length()).toBeGreaterThan(20);
+  });
+
+  it('leaves pushes alone in the open, away from the wall, or without a target', () => {
+    const physics = new Physics();
+    physics.setWallRicochetTarget(() => cloudPoint);
+    const open = new THREE.Vector3(30, 5, 0);
+    physics.deflectPushOffWalls(enemyAt(0, 10, 0), open);
+    expect(open.toArray()).toEqual([30, 5, 0]);
+
+    const fairy = enemyAt(0, 10, 0);
+    const wallX = getArenaMaxRadiusAtHeight(10, fairy.getStaticCollisionRadius());
+    fairy.position.set(wallX - 0.6, 10, 0);
+    const away = new THREE.Vector3(-30, 0, 0);
+    physics.deflectPushOffWalls(fairy, away);
+    expect(away.toArray()).toEqual([-30, 0, 0]);
+
+    const noTarget = new Physics();
+    noTarget.setWallRicochetTarget(() => null);
+    const into = new THREE.Vector3(30, 0, 0);
+    noTarget.deflectPushOffWalls(fairy, into);
+    expect(into.toArray()).toEqual([30, 0, 0]);
+  });
+
+  it('turns the upward part of a push under the ceiling', () => {
+    const physics = new Physics();
+    physics.setWallRicochetTarget(() => cloudPoint);
+    const fairy = enemyAt(0, 30, 0);
+    physics.enforceBounds(fairy); // puts it right under the ceiling
+    const push = new THREE.Vector3(0, 12, 20);
+
+    physics.deflectPushOffWalls(fairy, push);
+
+    expect(push.y).toBeLessThan(0);
+    expect(push.z).toBeGreaterThan(0); // the sideways part of the shot is kept
   });
 });
