@@ -10,13 +10,20 @@ export class LivesSystem {
   constructor({ maxLives = PLAYER_LIVES_PER_ROUND, respawnDelaySec = PLAYER_RESPAWN_DELAY_SEC } = {}) {
     this.maxLives = Math.max(1, Math.round(Number(maxLives)) || 1);
     this.respawnDelaySec = Math.max(0, Number(respawnDelaySec) || 0);
+    this.bonusLives = 0; // extra lives of this round only (the Extra Life boost)
     this.lives = this.maxLives;
     this._respawnInSec = null; // seconds until the automatic respawn; null when none is due
   }
 
-  /** Full lives and no pending respawn: every round start and retry. */
-  reset() {
-    this.lives = this.maxLives;
+  /** Lives the current round started with: the maximum plus this round's bonus. */
+  get roundMaxLives() {
+    return this.maxLives + this.bonusLives;
+  }
+
+  /** Full lives and no pending respawn: every round start and retry. `bonusLives`: extra for this round. */
+  reset({ bonusLives = 0 } = {}) {
+    this.bonusLives = Math.max(0, Math.round(Number(bonusLives)) || 0);
+    this.lives = this.roundMaxLives;
     this._respawnInSec = null;
   }
 
@@ -31,10 +38,10 @@ export class LivesSystem {
     return { livesLeft: this.lives, roundLost };
   }
 
-  /** A life won back (the rewarded revive): never above the maximum, and no pending respawn is left over. */
+  /** A life won back (the rewarded revive): never above the round's maximum, and no pending respawn is left over. */
   grantLife(count = 1) {
     const extra = Math.max(0, Math.round(Number(count)) || 0);
-    this.lives = Math.min(this.maxLives, this.lives + extra);
+    this.lives = Math.min(this.roundMaxLives, this.lives + extra);
     this._respawnInSec = null;
     return this.lives;
   }

@@ -58,8 +58,8 @@ import {
   REWARDED_PLACEMENTS,
   REVIVE_OFFER_COUNTDOWN_SEC,
   REVIVE_DECLINED_MIN_COUNTDOWN_SEC,
-  DOUBLE_REWARD_OFFER_SHOW_MS,
-  DOUBLE_REWARD_RESULT_SHOW_MS,
+  ROUND_BOOST_OFFER_SHOW_MS,
+  ROUND_BOOST_RESULT_SHOW_MS,
 } from '../systems/AdPlacements.js';
 import {
   buildRewardedOfferButton,
@@ -73,17 +73,19 @@ import {
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
-import { META_EVENTS, MetaProgress } from '../meta/MetaProgress.js';
+import { MetaProgress } from '../meta/MetaProgress.js';
+import { RoundBoostState, getRoundBoostEffects } from '../meta/RoundBoosts.js';
+import {
+  buildBoostOffer,
+  buildBoostGrantedNote,
+  buildBoostChipInner,
+  formatBoostStartMessage,
+  parseBoostOfferId,
+} from '../ui/boostOffer.js';
 import { readWithLegacyCopy } from '../meta/Profile.js';
 import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
 import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
-import {
-  buildRoundRewardLine,
-  buildRoundRewardInner,
-  ROUND_REWARD_ROLE,
-  DOUBLE_REWARD_OFFER_ID,
-  formatDoubleRewardLabel,
-} from '../ui/roundReward.js';
+import { buildRoundRewardLine } from '../ui/roundReward.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -1006,28 +1008,11 @@ export class Game {
   }
 
   /**
-   * The reward of the round that ended last: { round, won, amount, bonus, doubled, total },
-   * or null before the first round ended.
+   * The reward of the round that ended last: { round, won, amount, total }, or null before the
+   * first round ended.
    */
   getLastRoundReward() {
     return this._getMeta().getLastReward();
-  }
-
-  /**
-   * Seam for the rewarded-ad button: pays the Fairy Dust of the round that just ended a second
-   * time and updates the reward line on screen and the title-screen balance. Once per round;
-   * returns the bonus granted (0 when there is nothing to double or it was doubled already).
-   * @returns {number}
-   */
-  doubleLastRoundReward() {
-    const bonus = this._getMeta().doubleLastReward();
-    if (bonus > 0) {
-      const line = this._roundOverlay?.querySelector?.(`[data-role="${ROUND_REWARD_ROLE}"]`);
-      const view = this._getMeta().rewardView();
-      if (line && view) line.innerHTML = buildRoundRewardInner(view);
-      this._syncTitleMeta();
-    }
-    return bonus;
   }
 
   /** A click on a look in the title-screen strip: select it, buy it, or shake it when locked. */
@@ -3105,7 +3090,7 @@ export class Game {
 
   _syncLivesHud() {
     const lives = this._getLives();
-    this.hud?.setLives?.(lives.lives, lives.maxLives);
+    this.hud?.setLives?.(lives.lives, lives.roundMaxLives ?? lives.maxLives);
   }
 
   _getTeamCapturedCount(teamId) {
@@ -3244,6 +3229,14 @@ export class Game {
   _maybeShowRoundCommentary() {
     if (!this.startFlow?.isGameplayActive?.()) return;
     if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
+
+    // The round's boost, first thing once the player flies.
+    const boost = this._boostAnnouncement;
+    if (boost) {
+      this._boostAnnouncement = null;
+      this.hud?.showCaptureAlert?.(formatBoostStartMessage(boost), boost.color, 'commentary');
+      return;
+    }
 
     const elapsed = this.scoring?.roundTime ?? 0;
     const enemyRemaining = this._getTeamActiveCount(1);
@@ -3401,17 +3394,17 @@ export class Game {
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
       }
-      // Rewarded "double the Fairy Dust" offer under the reward line, when the ad policy allows one.
-      const doubleOffer = this._createDoubleRewardOffer();
+      // Rewarded round-boost cards under the reward line, when the ad policy allows an offer.
+      const boostOffer = this._createBoostOffer(nextRound);
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
-        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildDoubleRewardOfferSlot(doubleOffer)),
-        doubleOffer ? DOUBLE_REWARD_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
+        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildBoostOfferSlot(boostOffer)),
+        boostOffer ? ROUND_BOOST_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
-        doubleOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(doubleOffer); } : enterNextRound,
+        boostOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(boostOffer); } : enterNextRound,
         { overlayOptions: { showClickHint: false, allowClickSkip: false } },
       );
-      if (doubleOffer) this._openDoubleRewardOffer(doubleOffer);
+      if (boostOffer) this._openBoostOffer(boostOffer);
       return;
     }
 
@@ -3515,8 +3508,9 @@ export class Game {
     e.stopPropagation?.();
     button.blur?.(); // a focused button would be clicked again by Space
     if (button.disabled) return;
-    if (button.dataset?.offer === REVIVE_OFFER_ID) this._startReviveOffer();
-    else if (button.dataset?.offer === DOUBLE_REWARD_OFFER_ID) this._startDoubleRewardOffer();
+    const offerId = button.dataset?.offer;
+    if (offerId === REVIVE_OFFER_ID) this._startReviveOffer();
+    else if (parseBoostOfferId(offerId)) this._startBoostOffer(parseBoostOfferId(offerId));
   }
 
   /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
@@ -3618,63 +3612,96 @@ export class Game {
     }
   }
 
-  // --- rewarded ads: double the round's Fairy Dust on the round-clear overlay ---------------------
+  // --- rewarded ads: a boost for the next round, picked on the round-clear overlay ---------------
   //
-  // Same flow as the revive: one button in the overlay's offer slot, the pointer lock given back
-  // while it is up. The overlay still ends on its own timer; only while the ad is being requested
-  // (and watched) it waits, then stays a moment so the doubled amount can be read.
+  // Same flow as the revive: the cards sit in the overlay's offer slot and the pointer lock is
+  // given back while they are up. The overlay still ends on its own timer (the bar under the cards
+  // shows it); only while the picked card's ad is being requested (and watched) it waits, then
+  // stays a moment so the result can be read. The boost itself starts with the next round
+  // (_beginRoundBoost). Boosts: src/meta/RoundBoosts.js, cards: src/ui/boostOffer.js.
 
-  /** The offer for this round clear, or null when none is allowed (no ads, adblock, nothing to double). */
-  _createDoubleRewardOffer() {
+  /** The offer for this round clear, or null when none is allowed (no ads, adblock, offered already). */
+  _createBoostOffer(nextRound) {
     const ads = this._getAdBreaks();
-    const reward = this.getLastRoundReward();
-    if (!ads || !(reward?.amount > 0) || reward.doubled) return null;
-    const decision = ads.placements.canOfferDoubleReward({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!ads) return null;
+    const decision = ads.placements.canOfferRoundBoost({ adsAvailable: this.platform?.adsAvailable?.() === true });
     if (!decision.allowed) return null;
-    ads.placements.noteDoubleRewardOffered();
-    this.analytics?.track?.(META_EVENTS.DOUBLE_OFFERED, { round: reward.round, amount: reward.amount });
-    return { id: DOUBLE_REWARD_OFFER_ID, label: formatDoubleRewardLabel(reward.amount), state: 'ready', releasedLock: false };
+    ads.placements.noteRoundBoostOffered();
+    this.analytics?.track?.('round_boost_offered', { round: nextRound });
+    return { id: 'round-boost', round: nextRound, boosts: this._getRoundBoosts().boosts, state: 'ready', picked: null, releasedLock: false };
   }
 
-  _buildDoubleRewardOfferSlot(offer) {
+  _buildBoostOfferSlot(offer) {
     if (!offer) return '';
-    return buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label }), { marginTop: 10 });
+    return buildRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_OFFER_SHOW_MS }), { marginTop: 10 });
   }
 
-  /** The offer is on screen: a captured mouse cannot click it, so the lock is given back (see _openReviveOffer). */
-  _openDoubleRewardOffer(offer) {
-    this._doubleRewardOffer = offer;
+  /** The cards are on screen: a captured mouse cannot click them, so the lock is given back (see _openReviveOffer). */
+  _openBoostOffer(offer) {
+    this._boostOffer = offer;
     offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
     if (offer.releasedLock) this._releasePointerLockForOverlayClick();
   }
 
-  /** The button was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
-  _startDoubleRewardOffer() {
-    const offer = this._doubleRewardOffer;
+  /** A card was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
+  _startBoostOffer(boostId) {
+    const offer = this._boostOffer;
     if (!offer || offer.state !== 'ready' || this._roundResetPending !== true || !this._roundResetTimer) return;
+    const boost = offer.boosts.find((candidate) => candidate.id === boostId);
+    if (!boost) return;
     offer.state = 'busy';
+    offer.picked = boost;
     clearTimeout(this._roundResetTimer);
     this._roundResetTimer = null;
-    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, busyId: boost.id }));
+    this.analytics?.track?.('round_boost_picked', { round: offer.round, boost: boost.id });
     this._requestRewardedOffer(
-      REWARDED_PLACEMENTS.DOUBLE_REWARD,
-      () => this._finishDoubleRewardOffer(offer, true),
-      () => this._finishDoubleRewardOffer(offer, false),
+      REWARDED_PLACEMENTS.ROUND_BOOST,
+      () => this._finishBoostOffer(offer, true),
+      () => this._finishBoostOffer(offer, false),
     );
   }
 
-  /** Pays on a watched ad only; the button goes either way and the overlay moves on by itself. */
-  _finishDoubleRewardOffer(offer, rewarded) {
-    if (rewarded) this.doubleLastRoundReward(); // once per round, also if the round moved on meanwhile
-    if (this._doubleRewardOffer !== offer) return;
+  /** Grants the boost on a watched ad only; the cards go either way and the overlay moves on by itself. */
+  _finishBoostOffer(offer, rewarded) {
+    // Granted also if the round moved on meanwhile: the ad was watched.
+    if (rewarded && offer.picked) {
+      this._getRoundBoosts().grant(offer.picked.id);
+      this.analytics?.track?.('round_boost_granted', { round: offer.round, boost: offer.picked.id });
+    }
+    if (this._boostOffer !== offer) return;
     offer.state = 'done';
-    this._setRewardedOfferSlot(rewarded ? '' : buildRewardedOfferNote());
+    this._setRewardedOfferSlot(rewarded && offer.picked ? buildBoostGrantedNote(offer.picked, offer.round) : buildRewardedOfferNote());
     const proceed = this._pendingResetCallback;
     if (this._roundResetPending !== true || this._roundResetTimer || !proceed) return;
     this._roundResetTimer = setTimeout(() => {
       this._roundResetTimer = null;
       if (this._pendingResetCallback === proceed) proceed();
-    }, DOUBLE_REWARD_RESULT_SHOW_MS);
+    }, ROUND_BOOST_RESULT_SHOW_MS);
+  }
+
+  _getRoundBoosts() {
+    this._roundBoosts ??= new RoundBoostState();
+    return this._roundBoosts;
+  }
+
+  /**
+   * A round starts (or a retry): the boost granted in the break becomes active for it, the last
+   * one ends. `playing` false (title screen, spectating): nothing is active and a granted boost
+   * keeps waiting for the next real round. Applies the effects and the HUD chip; returns the boost.
+   */
+  _beginRoundBoost({ playing = true } = {}) {
+    const boosts = this._getRoundBoosts();
+    if (playing) boosts.beginRound();
+    else boosts.clearActive();
+    const boost = boosts.active;
+    const effects = getRoundBoostEffects(boost);
+    this.combat?.setPlayerPushScale?.(effects.pushScale);
+    this.cloud?.setEnemyMagnet?.(effects.cloudMagnet);
+    this.hud?.setBoostChip?.(buildBoostChipInner(boost));
+    // Said once the player is flying (after the fly-in and any PLAY prompt): _maybeShowRoundCommentary.
+    this._boostAnnouncement = boost;
+    return boost;
   }
 
   /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
@@ -5104,11 +5131,13 @@ export class Game {
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
     this._reviveOffer = null;
-    this._doubleRewardOffer = null;
+    this._boostOffer = null;
     this._adBreakToken = null; // a midgame request still open must not start a second reset
     this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
-    // Every round start and retry: full lives, fresh stats for the loss screen, a new reward.
-    this._getLives().reset();
+    // Every round start and retry: the boost picked in the break (if any), full lives (one more
+    // with Extra Life), fresh stats for the loss screen, a new reward.
+    const boost = this._beginRoundBoost({ playing: !toSpectator });
+    this._getLives().reset({ bonusLives: getRoundBoostEffects(boost).extraLives });
     this._meta?.beginRound();
     this._syncLivesHud();
     this._getRoundStats().reset();

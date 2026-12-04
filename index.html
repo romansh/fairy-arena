@@ -589,6 +589,11 @@
     #click-prompt .ts-icon svg .dot { fill: #8fdfff; stroke: none; }
     #click-prompt .ts-icon svg .warm { stroke: #ffd69f; }
 
+    /* The bar under the round-boost cards (src/ui/boostOffer.js): runs out with the overlay. */
+    @keyframes boostOfferCountdown {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
     @keyframes clickPromptPulse {
       0%, 100% { transform: scale(1); opacity: 1; }
       50% { transform: scale(1.02); opacity: 0.94; }

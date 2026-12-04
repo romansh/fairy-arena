@@ -1,20 +1,11 @@
 // Markup for the Fairy Dust line on the round-end screens (loss screen, round clear) and the
-// "new best round" line. Pure builders; the reward line carries data-role="round-reward" so Game
-// can rewrite it in place when the reward is doubled.
+// "new best round" line. Pure builders; the reward line carries data-role="round-reward".
 //
 // Fairy Dust is pink and drawn as a four-point sparkle, the same pink as the sparkle trail behind
 // the fairy. The gold coins in the HUD's round chip stay what they are: one per cleared round.
 
 export const ROUND_REWARD_ROLE = 'round-reward';
 export const DUST_COLOR = '#ffb8ee';
-
-// The rewarded offer on the round-clear overlay (button built by rewardedOffer.js).
-export const DOUBLE_REWARD_OFFER_ID = 'double-reward';
-
-/** "▶ Watch an ad: +42 Fairy Dust" (the bonus the ad pays: the round's reward once more). */
-export function formatDoubleRewardLabel(amount) {
-  return `▶ Watch an ad: +${whole(amount)} Fairy Dust`;
-}
 
 const SPARKLE_PATH = 'M8 0C8.7 4.3 11.7 7.3 16 8C11.7 8.7 8.7 11.7 8 16C7.3 11.7 4.3 8.7 0 8C4.3 7.3 7.3 4.3 8 0Z';
 
@@ -28,10 +19,9 @@ function whole(value) {
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-/** "+42 Fairy Dust", "+84 Fairy Dust (x2)". */
-export function formatRewardText({ amount = 0, doubled = false } = {}) {
-  const total = whole(amount) * (doubled ? 2 : 1);
-  return `+${total} Fairy Dust${doubled ? ' (x2)' : ''}`;
+/** "+42 Fairy Dust". */
+export function formatRewardText({ amount = 0 } = {}) {
+  return `+${whole(amount)} Fairy Dust`;
 }
 
 /** The short hint after the amount: how far the next look is, or that one can be picked now. */
@@ -41,9 +31,9 @@ export function formatRewardHint(nextLook) {
   return missing > 0 ? `${missing} more for a new look` : 'New look ready on the title screen';
 }
 
-/** Inner markup of the reward line (also used to rewrite it after doubling). */
-export function buildRoundRewardInner({ amount = 0, doubled = false, hint = '' } = {}) {
-  const text = formatRewardText({ amount, doubled });
+/** Inner markup of the reward line. */
+export function buildRoundRewardInner({ amount = 0, hint = '' } = {}) {
+  const text = formatRewardText({ amount });
   const hintMarkup = hint
     ? `<span style="color:rgba(255,226,248,0.86);font-weight:800;font-size:0.82em;letter-spacing:0.3px"> · ${escapeHtml(hint)}</span>`
     : '';
