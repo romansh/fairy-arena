@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { WallProximityGrid } from './WallProximityGrid.js';
+import { applyRingMinScreenWidth } from './ringMinWidth.js';
 
 const _textureCache = new Map();
 const _textureVariantCache = new Map();
@@ -811,7 +812,8 @@ function createNeonInstancedMaterial(color, neonEnabled, options = {}) {
 }
 
 function addInstancedCeilingStripeMeshes(root, instances, buildGeometry, neonEnabled, axis = 'none', options = {}) {
-  if (!Array.isArray(instances) || instances.length === 0) return;
+  const meshes = [];
+  if (!Array.isArray(instances) || instances.length === 0) return meshes;
 
   const buckets = new Map();
   for (const instance of instances) {
@@ -842,7 +844,9 @@ function addInstancedCeilingStripeMeshes(root, instances, buildGeometry, neonEna
     mesh.frustumCulled = false;
     mesh.renderOrder = 0;
     root.add(mesh);
+    meshes.push(mesh);
   }
+  return meshes;
 }
 
 // Opaque meshes with the same geometry and identical material parameters render the same pixels
@@ -956,14 +960,20 @@ function addCylindricalAccents(root, config) {
       rotationZ: (index / ribCount) * Math.PI * 2,
     });
   }
-  addInstancedCeilingStripeMeshes(
+  const ceilingRingRadius = radius - 0.04;
+  const ceilingRings = addInstancedCeilingStripeMeshes(
     root,
     cylindricalCeilingInstances,
-    () => new THREE.TorusGeometry(radius - 0.04, 0.05, 8, 20, (Math.PI * 2) / ribCount * 1.08),
+    () => new THREE.TorusGeometry(ceilingRingRadius, 0.05, 8, 20, (Math.PI * 2) / ribCount * 1.08),
     ceilingNeonEnabled,
     'radial',
     { opacity: 0.55, color: ARENA_ROLE_COLORS.accentSoft, bucketByColor: false, depthWrite: false },
   );
+  // The glowing ring is about one pixel wide from across the arena: keep it from breaking up into
+  // dashes (see ringMinWidth.js).
+  if (ceilingNeonEnabled) {
+    for (const ring of ceilingRings) applyRingMinScreenWidth(ring, { ringRadius: ceilingRingRadius });
+  }
 
   if (!dividerNeonEnabled) {
     const placements = [];

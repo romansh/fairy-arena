@@ -8,6 +8,7 @@ import { ARENA_RADIUS, ARENA_HEIGHT } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
 import { buildKeepOutCapsules, isInsideCapsule, pushOutOfCapsule, resolveSpectatorClearance } from './spectatorCamera.js';
+import { installBloomPrefilter } from './bloomPrefilter.js';
 
 export function getArenaCenterPoint(arenaConfig = DEFAULT_ARENA_CONFIG, target = new THREE.Vector3()) {
   const normalized = normalizeArenaConfig(arenaConfig);
@@ -279,6 +280,9 @@ export class Renderer {
       0.4,
       0.9,
     );
+    // Reads every scene pixel into the bloom also when the bloom runs coarser than half size
+    // (MEDIUM, high-DPI HIGH); see bloomPrefilter.js. Sized in _syncComposerSize().
+    this._bloomPrefilter = installBloomPrefilter(this._bloomPass);
     this._chromaticPass = new ShaderPass(RGBShiftShader);
     this._chromaticPass.uniforms.amount.value = CHROMATIC_BASE_AMOUNT;
     this._chromaticPulse = 0;
@@ -439,6 +443,8 @@ export class Renderer {
     composer.setSize(w, h);
     const scale = quality.bloomResolutionScale;
     this._bloomPass?.setSize(scale === 1 ? w : Math.max(1, Math.round(w * scale)), scale === 1 ? h : Math.max(1, Math.round(h * scale)));
+    const sceneTarget = composer.renderTarget1;
+    if (sceneTarget) this._bloomPrefilter?.update(sceneTarget.width, sceneTarget.height);
   }
 
   _ensureViewportSync() {
