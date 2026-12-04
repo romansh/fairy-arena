@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, ARENA_GROUND_Y, ARENA_HEIGHT, COLOR_PLAYER, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
-import { createModelInstance } from '../assets/ModelLibrary.js';
+import { createModelInstance, hasModelInstance } from '../assets/ModelLibrary.js';
 
 const _shared = {};
 
@@ -443,19 +443,1030 @@ export function createCloudMesh(radius = 1, isHead = false) {
   return applyCloudRuntimeProfile(group, radius, isHead);
 }
 
-export function createFairyMesh(color = COLOR_PLAYER) {
-  const loaded = createModelInstance('fairy');
-  if (loaded) {
-    applyFairyWingProfile(loaded);
-    applyFairyAnimeProfile(loaded);
-    recolorFairyMesh(loaded, color);
-    loaded.traverse((node) => {
-      if (!node?.isMesh) return;
+// ---------------------------------------------------------------------------
+// Merged fairy rendering
+//
+// The loaded fairy has 51 meshes with 51 materials; double-sided transparent parts
+// are even drawn twice. Here every fairy is drawn with two meshes that reproduce
+// that rendering:
+// - one opaque mesh with all opaque parts (launcher assembly included),
+// - one transparent mesh with all transparent parts. Its index buffer keeps the
+//   parts in the order three.js would draw them as separate objects (sorted every
+//   frame by the same depth key), so the blending order between parts is unchanged.
+// Static per-part material values (colour, opacity, emissive, roughness, metalness,
+// unlit / flat / front-side flags) are baked into vertex attributes shared by all
+// fairies with the same colours. Parts that are animated per fairy read their
+// transform and material from uniforms filled from invisible stand-in nodes:
+// fairyTorso, fairyGlow, fairyHalo, fairyBackAura, fairyWingL/R (+ one membrane and
+// one accent mesh each), fairyLauncher, fairyLauncherBarrel and fairyStar. Those
+// nodes and their materials are what Fairy._updateVisuals, recolorFairyMesh,
+// Entity, CloudMonster and MomentumWeapon already manipulate, so they keep working.
+// ---------------------------------------------------------------------------
+
+const FAIRY_FLAG_UNLIT = 1;
+const FAIRY_FLAG_FLAT = 2;
+const FAIRY_FLAG_FRONT_ONLY = 4;
+// colour rgb, opacity, emissive rgb (times intensity), roughness, metalness, flags
+const FAIRY_PARAM_STRIDE = 10;
+// Animated parts are scaled up to ~3.3x (star inside the launcher); keep culling bounds generous.
+const FAIRY_ANIMATED_BOUND_SCALE = 4;
+
+const MERGED_FAIRY_SPACES = {
+  opaque: ['launcher', 'barrel', 'star'],
+  transparent: ['glow', 'halo', 'backAura', 'wingL', 'wingR'],
+};
+const MERGED_FAIRY_SLOTS = {
+  opaque: ['torso', 'star'],
+  transparent: ['glow', 'halo', 'backAura', 'wingMembrane', 'wingAccent'],
+};
+// Stand-in node whose material feeds each slot.
+const MERGED_FAIRY_SLOT_SOURCES = {
+  torso: 'torso',
+  star: 'star',
+  glow: 'glow',
+  halo: 'halo',
+  backAura: 'backAura',
+  wingMembrane: 'wingLMembrane',
+  wingAccent: 'wingLAccent',
+};
+const FAIRY_KEY_NODE_NAMES = {
+  torso: 'fairyTorso',
+  star: 'fairyStar',
+  glow: 'fairyGlow',
+  halo: 'fairyHalo',
+  backAura: 'fairyBackAura',
+  launcher: 'fairyLauncher',
+  barrel: 'fairyLauncherBarrel',
+  wingL: 'fairyWingL',
+  wingR: 'fairyWingR',
+};
+const FAIRY_UNSUPPORTED_MAPS = [
+  'map', 'alphaMap', 'aoMap', 'lightMap', 'envMap', 'specularMap', 'emissiveMap',
+  'normalMap', 'bumpMap', 'displacementMap', 'roughnessMap', 'metalnessMap',
+];
+
+let _fairyMergeLayout; // undefined: not built yet, null: the model cannot be merged
+const _fairyMergeTemplates = new Map(); // colour -> { set, materials } or null
+const _fairyStandInGeometry = new THREE.BufferGeometry();
+const _mergeVector = new THREE.Vector3();
+const _mergeBox = new THREE.Box3();
+
+const MERGED_FAIRY_VERTEX_PARS = `
+attribute vec2 fairyIds;
+attribute vec4 fairyColor;
+attribute vec4 fairyEmissive;
+attribute vec2 fairyParams;
+uniform mat4 fairySpaceMatrix[ FAIRY_SPACE_COUNT ];
+uniform mat3 fairySpaceNormalMatrix[ FAIRY_SPACE_COUNT ];
+uniform vec4 fairySlotColor[ FAIRY_SLOT_COUNT ];
+uniform vec4 fairySlotEmissive[ FAIRY_SLOT_COUNT ];
+uniform vec4 fairySlotParams[ FAIRY_SLOT_COUNT ];
+varying vec4 vFairyColor;
+varying vec4 vFairyEmissive;
+varying vec4 vFairyParams;
+`;
+
+const MERGED_FAIRY_BEGIN_NORMAL = `
+int fairySlot = int( fairyIds.x + 0.5 );
+int fairySpace = int( fairyIds.y + 0.5 );
+vec2 fairyMaterial = fairyParams;
+vFairyColor = fairyColor;
+vFairyEmissive = fairyEmissive;
+if ( fairySlot > 0 ) {
+	vFairyColor = fairySlotColor[ fairySlot - 1 ];
+	vFairyEmissive = fairySlotEmissive[ fairySlot - 1 ];
+	fairyMaterial = fairySlotParams[ fairySlot - 1 ].xy;
+}
+int fairyFlags = int( fairyMaterial.y + 0.5 );
+vFairyParams = vec4( fairyMaterial.x, float( fairyFlags & 1 ), float( ( fairyFlags >> 1 ) & 1 ), float( ( fairyFlags >> 2 ) & 1 ) );
+vec3 objectNormal = vec3( normal );
+if ( fairySpace > 0 ) objectNormal = fairySpaceNormalMatrix[ fairySpace - 1 ] * objectNormal;
+`;
+
+const MERGED_FAIRY_BEGIN_VERTEX = `
+vec3 transformed = vec3( position );
+if ( fairySpace > 0 ) transformed = ( fairySpaceMatrix[ fairySpace - 1 ] * vec4( transformed, 1.0 ) ).xyz;
+`;
+
+const MERGED_FAIRY_FRAGMENT_PARS = `
+varying vec4 vFairyColor;
+varying vec4 vFairyEmissive;
+varying vec4 vFairyParams;
+`;
+
+// Same normal as normal_fragment_begin with or without FLAT_SHADED, chosen per part.
+const MERGED_FAIRY_NORMAL = `
+float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
+vec3 fairyFdx = dFdx( vViewPosition );
+vec3 fairyFdy = dFdy( vViewPosition );
+vec3 fairyFlatNormal = normalize( cross( fairyFdx, fairyFdy ) );
+vec3 fairySmoothNormal = normalize( vNormal );
+#ifdef DOUBLE_SIDED
+	fairySmoothNormal *= faceDirection;
+#endif
+vec3 normal = vFairyParams.z > 0.5 ? fairyFlatNormal : fairySmoothNormal;
+vec3 nonPerturbedNormal = normal;
+`;
+
+const MERGED_FAIRY_VERTEX_PATCHES = [
+  ['#include <common>', `#include <common>\n${MERGED_FAIRY_VERTEX_PARS}`],
+  ['#include <beginnormal_vertex>', MERGED_FAIRY_BEGIN_NORMAL],
+  ['#include <begin_vertex>', MERGED_FAIRY_BEGIN_VERTEX],
+];
+
+const MERGED_FAIRY_FRAGMENT_PATCHES = [
+  ['#include <common>', `#include <common>\n${MERGED_FAIRY_FRAGMENT_PARS}`],
+  // Single-sided parts inside the double-sided transparent mesh: drop back faces
+  // exactly where culling would have dropped them.
+  ['vec4 diffuseColor = vec4( diffuse, opacity );', `#ifdef DOUBLE_SIDED
+	if ( vFairyParams.w > 0.5 && ! gl_FrontFacing ) discard;
+#endif
+	vec4 diffuseColor = vFairyColor;`],
+  ['vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vFairyEmissive.rgb;'],
+  ['#include <roughnessmap_fragment>', 'float roughnessFactor = vFairyEmissive.a;'],
+  ['#include <metalnessmap_fragment>', 'float metalnessFactor = vFairyParams.x;'],
+  ['#include <normal_fragment_begin>', MERGED_FAIRY_NORMAL],
+  // MeshBasicMaterial parts: outgoing light is the diffuse colour, as in meshbasic.
+  ['#include <opaque_fragment>', 'if ( vFairyParams.y > 0.5 ) outgoingLight = diffuseColor.rgb;\n\t#include <opaque_fragment>'],
+];
+
+function applyMergedFairyShaderPatches(source, patches) {
+  let result = source;
+  for (const [search, replacement] of patches) {
+    if (!result.includes(search)) {
+      console.error(`[ProceduralModels] merged fairy shader patch target missing: ${search}`);
+      continue;
+    }
+    result = result.replace(search, replacement);
+  }
+  return result;
+}
+
+function patchMergedFairyShader(shader) {
+  Object.assign(shader.uniforms, this.userData.fairyUniforms);
+  shader.vertexShader = applyMergedFairyShaderPatches(shader.vertexShader, MERGED_FAIRY_VERTEX_PATCHES);
+  shader.fragmentShader = applyMergedFairyShaderPatches(shader.fragmentShader, MERGED_FAIRY_FRAGMENT_PATCHES);
+}
+
+function mergedFairyProgramCacheKey() {
+  return 'fairy-merged-v1';
+}
+
+// Exposed for tests: patches a shader object the way the merged fairy materials do.
+export function patchMergedFairyShaderForTest(shader, uniforms = {}) {
+  patchMergedFairyShader.call({ userData: { fairyUniforms: uniforms } }, shader);
+  return shader;
+}
+
+function fairyMaterialFlags(material) {
+  let flags = 0;
+  if (material.isMeshBasicMaterial) flags |= FAIRY_FLAG_UNLIT;
+  else if (material.flatShading === true) flags |= FAIRY_FLAG_FLAT;
+  if (material.side === THREE.FrontSide) flags |= FAIRY_FLAG_FRONT_ONLY;
+  return flags;
+}
+
+function writeFairyMaterialParams(material, out, offset) {
+  const color = material.color;
+  out[offset] = color.r;
+  out[offset + 1] = color.g;
+  out[offset + 2] = color.b;
+  out[offset + 3] = material.opacity;
+  if (material.isMeshBasicMaterial || !material.emissive) {
+    out[offset + 4] = 0;
+    out[offset + 5] = 0;
+    out[offset + 6] = 0;
+  } else {
+    // Same product WebGLMaterials uploads as the emissive uniform.
+    const intensity = material.emissiveIntensity;
+    out[offset + 4] = material.emissive.r * intensity;
+    out[offset + 5] = material.emissive.g * intensity;
+    out[offset + 6] = material.emissive.b * intensity;
+  }
+  out[offset + 7] = material.isMeshBasicMaterial ? 0 : material.roughness;
+  out[offset + 8] = material.isMeshBasicMaterial ? 0 : material.metalness;
+  out[offset + 9] = fairyMaterialFlags(material);
+}
+
+function isSameOrDescendant(node, ancestor) {
+  for (let current = node; current; current = current.parent) {
+    if (current === ancestor) return true;
+  }
+  return false;
+}
+
+function isIdentityMatrix(matrix) {
+  const e = matrix.elements;
+  for (let i = 0; i < 16; i++) {
+    if (e[i] !== ((i % 5 === 0) ? 1 : 0)) return false;
+  }
+  return true;
+}
+
+// Matrix of `node` in the space of `ancestor` (ancestor excluded), from local matrices.
+function relativeFairyMatrix(ancestor, node, target) {
+  const chain = [];
+  for (let current = node; current && current !== ancestor; current = current.parent) chain.push(current);
+  target.identity();
+  for (let i = chain.length - 1; i >= 0; i--) target.multiply(chain[i].matrix);
+  return target;
+}
+
+function isMergeableFairyMaterial(material) {
+  if (!material) return false;
+  const isStandard = material.isMeshStandardMaterial === true && material.isMeshPhysicalMaterial !== true;
+  if (!isStandard && material.isMeshBasicMaterial !== true) return false;
+  if (Object.prototype.hasOwnProperty.call(material, 'onBeforeCompile')) return false;
+  for (const key of FAIRY_UNSUPPORTED_MAPS) {
+    if (material[key]) return false;
+  }
+  if (material.vertexColors || material.alphaTest > 0 || material.alphaHash || material.alphaToCoverage) return false;
+  if (material.blending !== THREE.NormalBlending || material.premultipliedAlpha || material.dithering) return false;
+  if (material.wireframe || material.polygonOffset || material.stencilWrite) return false;
+  if (material.toneMapped !== true || material.fog !== true || material.visible !== true) return false;
+  if (material.depthTest !== true || material.depthFunc !== THREE.LessEqualDepth || material.colorWrite !== true) return false;
+  if (material.clippingPlanes) return false;
+  return true;
+}
+
+function isMergeableFairyGeometry(geometry) {
+  const position = geometry?.attributes?.position;
+  const normal = geometry?.attributes?.normal;
+  if (!position || !normal || position.itemSize !== 3 || normal.itemSize !== 3) return false;
+  if (Object.keys(geometry.morphAttributes).length > 0) return false;
+  if (geometry.groups.length > 1) return false;
+  if (geometry.drawRange.start !== 0 || geometry.drawRange.count !== Infinity) return false;
+  const count = geometry.index ? geometry.index.count : position.count;
+  return count % 3 === 0;
+}
+
+// Double-sided transparent parts are drawn by three.js in two passes (back faces,
+// then front faces). For a flat part that equals a single pass in index order.
+function isPlanarFairyGeometry(geometry) {
+  const position = geometry.attributes.position;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const index = geometry.index;
+  const triangles = (index ? index.count : position.count) / 3;
+  for (let t = 0; t < triangles && normal.lengthSq() === 0; t++) {
+    a.fromBufferAttribute(position, index ? index.getX(t * 3) : t * 3);
+    b.fromBufferAttribute(position, index ? index.getX(t * 3 + 1) : t * 3 + 1);
+    c.fromBufferAttribute(position, index ? index.getX(t * 3 + 2) : t * 3 + 2);
+    normal.subVectors(b, a).cross(c.sub(a));
+  }
+  if (normal.lengthSq() === 0) return false;
+  normal.normalize();
+  geometry.computeBoundingSphere();
+  const tolerance = Math.max(1e-6, geometry.boundingSphere.radius * 1e-5);
+  for (let i = 0; i < position.count; i++) {
+    b.fromBufferAttribute(position, i);
+    if (Math.abs(b.sub(a).dot(normal)) > tolerance) return false;
+  }
+  return true;
+}
+
+function classifyMergedFairyPart(node, keyNodes) {
+  if (node.isSkinnedMesh || node.isInstancedMesh || node.isBatchedMesh || Array.isArray(node.material)) return null;
+  if (node.renderOrder !== 0 || node.visible !== true) return null;
+  const material = node.material;
+  if (!isMergeableFairyMaterial(material) || !isMergeableFairyGeometry(node.geometry)) return null;
+
+  let space = null;
+  let slot = null;
+  if (node === keyNodes.torso) {
+    slot = 'torso';
+  } else if (node === keyNodes.star) {
+    slot = 'star';
+    space = 'star';
+  } else if (node === keyNodes.glow || node === keyNodes.halo || node === keyNodes.backAura) {
+    slot = node === keyNodes.glow ? 'glow' : (node === keyNodes.halo ? 'halo' : 'backAura');
+    space = slot;
+  } else if (isSameOrDescendant(node, keyNodes.wingL) || isSameOrDescendant(node, keyNodes.wingR)) {
+    space = isSameOrDescendant(node, keyNodes.wingL) ? 'wingL' : 'wingR';
+    slot = material.isMeshStandardMaterial ? 'wingMembrane' : 'wingAccent';
+  } else if (isSameOrDescendant(node, keyNodes.launcher)) {
+    if (isSameOrDescendant(node, keyNodes.barrel)) space = 'barrel';
+    else if (isSameOrDescendant(node, keyNodes.star)) space = 'star';
+    else space = 'launcher';
+  }
+
+  // recolorFairyMesh and Fairy._updateVisuals treat parts by name: wing materials must
+  // be exactly the parts under the wing nodes.
+  const inWing = space === 'wingL' || space === 'wingR';
+  if (isFairyWingNode(node) !== inWing) return null;
+
+  const kind = material.transparent === true ? 'transparent' : 'opaque';
+  if (space && !MERGED_FAIRY_SPACES[kind].includes(space)) return null;
+  if (slot && !MERGED_FAIRY_SLOTS[kind].includes(slot)) return null;
+  if (kind === 'transparent') {
+    if (material.depthWrite !== false || material.side === THREE.BackSide) return null;
+    if (material.side === THREE.DoubleSide) {
+      const shadedPerFace = material.isMeshBasicMaterial || material.flatShading === true;
+      if (!shadedPerFace || !isPlanarFairyGeometry(node.geometry)) return null;
+    }
+  } else if (material.depthWrite !== true || material.side !== THREE.FrontSide) {
+    return null;
+  }
+  return { node, name: node.name, geometry: node.geometry, kind, space, slot };
+}
+
+function buildMergedFairyStandIns(reference, keyNodes, parts) {
+  const roles = new Map([
+    [keyNodes.torso, { key: 'torso', materialKey: 'torso', materialOnly: true }],
+    [keyNodes.star, { key: 'star', materialKey: 'star' }],
+    [keyNodes.glow, { key: 'glow', materialKey: 'glow' }],
+    [keyNodes.halo, { key: 'halo', materialKey: 'halo' }],
+    [keyNodes.backAura, { key: 'backAura', materialKey: 'backAura' }],
+    [keyNodes.wingL, { key: 'wingL', copyUserData: true }],
+    [keyNodes.wingR, { key: 'wingR', copyUserData: true }],
+    [keyNodes.launcher, { key: 'launcher' }],
+    [keyNodes.barrel, { key: 'barrel' }],
+  ]);
+  for (const side of ['L', 'R']) {
+    for (const slot of ['wingMembrane', 'wingAccent']) {
+      const representative = parts.find((part) => part.space === `wing${side}` && part.slot === slot);
+      if (!representative) return null;
+      const suffix = slot === 'wingMembrane' ? 'Membrane' : 'Accent';
+      roles.set(representative.node, { key: `wing${side}${suffix}`, materialKey: slot, materialOnly: true });
+    }
+  }
+
+  // Ancestors with an identity matrix are skipped: multiplying by identity is exact.
+  const included = new Set(roles.keys());
+  for (const node of roles.keys()) {
+    for (let ancestor = node.parent; ancestor && ancestor !== reference; ancestor = ancestor.parent) {
+      if (!isIdentityMatrix(ancestor.matrix)) included.add(ancestor);
+    }
+  }
+
+  const descriptors = [];
+  const indexByNode = new Map();
+  reference.traverse((node) => {
+    if (node === reference || !included.has(node)) return;
+    let parentIndex = -1;
+    for (let ancestor = node.parent; ancestor && ancestor !== reference; ancestor = ancestor.parent) {
+      if (indexByNode.has(ancestor)) {
+        parentIndex = indexByNode.get(ancestor);
+        break;
+      }
+    }
+    indexByNode.set(node, descriptors.length);
+    const role = roles.get(node) ?? {};
+    descriptors.push({
+      ref: node,
+      parentIndex,
+      key: role.key ?? null,
+      materialKey: role.materialKey ?? null,
+      materialOnly: role.materialOnly === true,
+      userData: role.copyUserData ? JSON.parse(JSON.stringify(node.userData ?? {})) : null,
+    });
+  });
+  return descriptors;
+}
+
+function buildMergedFairyPass(kind, reference, keyNodes, parts) {
+  const spaceKeys = MERGED_FAIRY_SPACES[kind];
+  const slotKeys = MERGED_FAIRY_SLOTS[kind];
+  const passParts = parts.filter((part) => part.kind === kind);
+  let vertexCount = 0;
+  let indexCount = 0;
+  for (const part of passParts) {
+    vertexCount += part.geometry.attributes.position.count;
+    indexCount += part.geometry.index ? part.geometry.index.count : part.geometry.attributes.position.count;
+  }
+  const IndexArray = vertexCount > 65535 ? Uint32Array : Uint16Array;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const ids = new Float32Array(vertexCount * 2);
+  const index = new IndexArray(indexCount);
+  const partIndices = [];
+  const partCenters = new Float64Array(passParts.length * 3);
+  const partSortSpaces = new Int32Array(passParts.length);
+  const spaceNeedsNormals = spaceKeys.map(() => false);
+  const box = new THREE.Box3();
+  const restBox = new THREE.Box3();
+  const restVector = new THREE.Vector3();
+  const bakeMatrix = new THREE.Matrix4();
+  const fullMatrix = new THREE.Matrix4();
+  const normalMatrix = new THREE.Matrix3();
+  const spaceRadius = spaceKeys.map(() => 0);
+
+  let vertexOffset = 0;
+  let indexOffset = 0;
+  passParts.forEach((part, partNumber) => {
+    const geometry = part.geometry;
+    const position = geometry.attributes.position;
+    const normal = geometry.attributes.normal;
+    const spaceIndex = part.space ? spaceKeys.indexOf(part.space) + 1 : 0;
+    const slotIndex = part.slot ? slotKeys.indexOf(part.slot) + 1 : 0;
+    const spaceNode = part.space ? keyNodes[part.space] : reference;
+    relativeFairyMatrix(spaceNode, part.node, bakeMatrix);
+    relativeFairyMatrix(reference, part.node, fullMatrix);
+    normalMatrix.getNormalMatrix(bakeMatrix);
+    if (spaceIndex > 0 && part.node.material.isMeshStandardMaterial) spaceNeedsNormals[spaceIndex - 1] = true;
+
+    for (let i = 0; i < position.count; i++) {
+      const v = vertexOffset + i;
+      _mergeVector.fromBufferAttribute(position, i).applyMatrix4(bakeMatrix);
+      positions[v * 3] = _mergeVector.x;
+      positions[v * 3 + 1] = _mergeVector.y;
+      positions[v * 3 + 2] = _mergeVector.z;
+      if (spaceIndex === 0) box.expandByPoint(_mergeVector);
+      else spaceRadius[spaceIndex - 1] = Math.max(spaceRadius[spaceIndex - 1], _mergeVector.length());
+      restBox.expandByPoint(restVector.fromBufferAttribute(position, i).applyMatrix4(fullMatrix));
+      _mergeVector.fromBufferAttribute(normal, i).applyMatrix3(normalMatrix).normalize();
+      normals[v * 3] = _mergeVector.x;
+      normals[v * 3 + 1] = _mergeVector.y;
+      normals[v * 3 + 2] = _mergeVector.z;
+      ids[v * 2] = slotIndex;
+      ids[v * 2 + 1] = spaceIndex;
+    }
+
+    // Mirrored parts: three.js flips the front face for them, so flip the winding.
+    const flip = fullMatrix.determinant() < 0;
+    const sourceIndex = geometry.index;
+    const count = sourceIndex ? sourceIndex.count : position.count;
+    const start = indexOffset;
+    for (let i = 0; i < count; i += 3) {
+      const a = sourceIndex ? sourceIndex.getX(i) : i;
+      const b = sourceIndex ? sourceIndex.getX(i + 1) : i + 1;
+      const c = sourceIndex ? sourceIndex.getX(i + 2) : i + 2;
+      index[indexOffset++] = vertexOffset + a;
+      index[indexOffset++] = vertexOffset + (flip ? c : b);
+      index[indexOffset++] = vertexOffset + (flip ? b : c);
+    }
+    partIndices.push(index.slice(start, indexOffset));
+
+    // three.js sorts transparent objects by their geometry bounding sphere centre.
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    _mergeVector.copy(geometry.boundingSphere.center).applyMatrix4(bakeMatrix);
+    partCenters[partNumber * 3] = _mergeVector.x;
+    partCenters[partNumber * 3 + 1] = _mergeVector.y;
+    partCenters[partNumber * 3 + 2] = _mergeVector.z;
+    partSortSpaces[partNumber] = spaceIndex;
+    part.vertexStart = vertexOffset;
+    part.vertexCount = position.count;
+    vertexOffset += position.count;
+  });
+
+  // Animated spaces only rotate/scale around their own origin.
+  spaceKeys.forEach((key, i) => {
+    relativeFairyMatrix(reference, keyNodes[key], fullMatrix);
+    const origin = new THREE.Vector3().setFromMatrixPosition(fullMatrix);
+    const radius = spaceRadius[i] * fullMatrix.getMaxScaleOnAxis() * FAIRY_ANIMATED_BOUND_SCALE;
+    box.union(_mergeBox.set(origin.clone().subScalar(radius), origin.clone().addScalar(radius)));
+  });
+  // The sphere centre is also the depth sort key of the whole mesh: keep it at the
+  // centre of the fairy at rest, with a radius that still contains the animated bounds.
+  const boundingSphere = new THREE.Sphere(restBox.getCenter(new THREE.Vector3()), 0);
+  for (let corner = 0; corner < 8; corner++) {
+    restVector.set(
+      corner & 1 ? box.max.x : box.min.x,
+      corner & 2 ? box.max.y : box.min.y,
+      corner & 4 ? box.max.z : box.min.z,
+    );
+    boundingSphere.radius = Math.max(boundingSphere.radius, restVector.distanceTo(boundingSphere.center));
+  }
+
+  return {
+    kind,
+    partCount: passParts.length,
+    vertexCount,
+    position: new THREE.BufferAttribute(positions, 3),
+    normal: new THREE.BufferAttribute(normals, 3),
+    ids: new THREE.BufferAttribute(ids, 2),
+    index: new THREE.BufferAttribute(index, 1),
+    partIndices,
+    partCenters,
+    partSortSpaces,
+    spaceNeedsNormals,
+    // Box3.setFromObject users (debug metrics) get the parts at rest; culling uses the sphere.
+    boundingBox: restBox,
+    boundingSphere,
+  };
+}
+
+function buildFairyMergeLayout(reference) {
+  reference.updateMatrixWorld(true);
+  const keyNodes = {};
+  for (const [key, name] of Object.entries(FAIRY_KEY_NODE_NAMES)) {
+    const node = reference.getObjectByName(name);
+    if (!node) return null;
+    keyNodes[key] = node;
+  }
+  for (const key of ['torso', 'star', 'glow', 'halo', 'backAura']) {
+    if (!keyNodes[key].isMesh) return null;
+  }
+  if (keyNodes.wingL.isMesh || keyNodes.wingR.isMesh) return null;
+  if (!isSameOrDescendant(keyNodes.barrel, keyNodes.launcher) || !isSameOrDescendant(keyNodes.star, keyNodes.launcher)) return null;
+  if (isSameOrDescendant(keyNodes.star, keyNodes.barrel)) return null;
+  if (!isIdentityMatrix(reference.matrix)) return null;
+
+  const parts = [];
+  let supported = true;
+  reference.traverse((node) => {
+    if (!supported || !node.isMesh) return;
+    const part = classifyMergedFairyPart(node, keyNodes);
+    if (!part) supported = false;
+    else parts.push(part);
+  });
+  if (!supported) return null;
+  for (const slot of [...MERGED_FAIRY_SLOTS.opaque, ...MERGED_FAIRY_SLOTS.transparent]) {
+    if (!parts.some((part) => part.slot === slot)) return null;
+  }
+
+  const standIns = buildMergedFairyStandIns(reference, keyNodes, parts);
+  if (!standIns) return null;
+  const opaque = buildMergedFairyPass('opaque', reference, keyNodes, parts);
+  const transparent = buildMergedFairyPass('transparent', reference, keyNodes, parts);
+  if (transparent.partCount === 0 || opaque.partCount === 0) return null;
+
+  const staticParts = parts.filter((part) => !part.slot).map((part) => ({
+    name: part.name,
+    kind: part.kind,
+    vertexStart: part.vertexStart,
+    vertexCount: part.vertexCount,
+  }));
+  return {
+    rootName: reference.name,
+    rootUserData: {
+      groundOffsetY: reference.userData.groundOffsetY,
+      ceilingClearanceY: reference.userData.ceilingClearanceY,
+      domeCollisionRadius: reference.userData.domeCollisionRadius,
+    },
+    parts: parts.map((part) => ({
+      name: part.name,
+      geometry: part.geometry,
+      kind: part.kind,
+      slot: part.slot,
+      space: part.space,
+      vertexStart: part.vertexStart,
+      vertexCount: part.vertexCount,
+    })),
+    staticParts,
+    standIns,
+    opaque,
+    transparent,
+    staticSets: new Map(),
+    recolorMemo: new Map(),
+  };
+}
+
+// Shared per set of static part colours (usually one per team colour).
+function getOrCreateMergedFairyStaticSet(layout, materials) {
+  const params = new Float32Array(layout.staticParts.length * FAIRY_PARAM_STRIDE);
+  materials.forEach((material, i) => writeFairyMaterialParams(material, params, i * FAIRY_PARAM_STRIDE));
+  const key = params.join(',');
+  const existing = layout.staticSets.get(key);
+  if (existing) return existing;
+
+  const makeAttributes = (pass) => {
+    const color = new Float32Array(pass.vertexCount * 4);
+    const emissive = new Float32Array(pass.vertexCount * 4);
+    const material = new Float32Array(pass.vertexCount * 2);
+    layout.staticParts.forEach((part, i) => {
+      if (part.kind !== pass.kind) return;
+      const o = i * FAIRY_PARAM_STRIDE;
+      for (let v = part.vertexStart; v < part.vertexStart + part.vertexCount; v++) {
+        color[v * 4] = params[o];
+        color[v * 4 + 1] = params[o + 1];
+        color[v * 4 + 2] = params[o + 2];
+        color[v * 4 + 3] = params[o + 3];
+        emissive[v * 4] = params[o + 4];
+        emissive[v * 4 + 1] = params[o + 5];
+        emissive[v * 4 + 2] = params[o + 6];
+        emissive[v * 4 + 3] = params[o + 7];
+        material[v * 2] = params[o + 8];
+        material[v * 2 + 1] = params[o + 9];
+      }
+    });
+    return {
+      fairyColor: new THREE.BufferAttribute(color, 4),
+      fairyEmissive: new THREE.BufferAttribute(emissive, 4),
+      fairyParams: new THREE.BufferAttribute(material, 2),
+    };
+  };
+
+  const opaqueAttributes = makeAttributes(layout.opaque);
+  const opaqueGeometry = new THREE.BufferGeometry();
+  opaqueGeometry.setAttribute('position', layout.opaque.position);
+  opaqueGeometry.setAttribute('normal', layout.opaque.normal);
+  opaqueGeometry.setAttribute('fairyIds', layout.opaque.ids);
+  for (const [name, attribute] of Object.entries(opaqueAttributes)) opaqueGeometry.setAttribute(name, attribute);
+  opaqueGeometry.setIndex(layout.opaque.index);
+  opaqueGeometry.boundingBox = layout.opaque.boundingBox;
+  opaqueGeometry.boundingSphere = layout.opaque.boundingSphere;
+
+  const set = {
+    id: layout.staticSets.size + 1,
+    key,
+    materials,
+    opaqueGeometry,
+    transparentAttributes: makeAttributes(layout.transparent),
+  };
+  layout.staticSets.set(key, set);
+  return set;
+}
+
+function buildMergedFairyTemplate(layout, reference) {
+  const meshes = [];
+  reference.traverse((node) => {
+    if (node.isMesh) meshes.push(node);
+  });
+  if (meshes.length !== layout.parts.length) return null;
+  for (let i = 0; i < meshes.length; i++) {
+    if (meshes[i].name !== layout.parts[i].name || meshes[i].geometry !== layout.parts[i].geometry) return null;
+  }
+
+  const byName = (name) => reference.getObjectByName(name);
+  const materials = {
+    torso: byName(FAIRY_KEY_NODE_NAMES.torso).material,
+    star: byName(FAIRY_KEY_NODE_NAMES.star).material,
+    glow: byName(FAIRY_KEY_NODE_NAMES.glow).material,
+    halo: byName(FAIRY_KEY_NODE_NAMES.halo).material,
+    backAura: byName(FAIRY_KEY_NODE_NAMES.backAura).material,
+  };
+  // All wing membranes (and all wing accents) are driven identically; one material each.
+  const wingParams = {};
+  const scratch = new Float32Array(FAIRY_PARAM_STRIDE);
+  for (let i = 0; i < meshes.length; i++) {
+    const slot = layout.parts[i].slot;
+    if (slot !== 'wingMembrane' && slot !== 'wingAccent') continue;
+    writeFairyMaterialParams(meshes[i].material, scratch, 0);
+    const signature = `${scratch.join(',')}|${meshes[i].material.type}|${meshes[i].material.side}`;
+    if (!wingParams[slot]) {
+      wingParams[slot] = signature;
+      materials[slot] = meshes[i].material;
+    } else if (wingParams[slot] !== signature) {
+      return null;
+    }
+  }
+
+  const staticMaterials = [];
+  for (let i = 0; i < meshes.length; i++) {
+    if (!layout.parts[i].slot) staticMaterials.push(meshes[i].material.clone());
+  }
+  return { set: getOrCreateMergedFairyStaticSet(layout, staticMaterials), materials };
+}
+
+function getMergedFairyTemplate(color) {
+  const key = typeof color === 'number' ? color : String(color);
+  if (_fairyMergeTemplates.has(key)) return _fairyMergeTemplates.get(key);
+  const reference = createUnmergedLoadedFairyMesh(color);
+  if (!reference) return null;
+  if (_fairyMergeLayout === undefined) {
+    try {
+      _fairyMergeLayout = buildFairyMergeLayout(reference);
+    } catch (error) {
+      console.warn('[ProceduralModels] fairy model cannot be merged, using one mesh per part', error);
+      _fairyMergeLayout = null;
+    }
+  }
+  const template = _fairyMergeLayout ? buildMergedFairyTemplate(_fairyMergeLayout, reference) : null;
+  _fairyMergeTemplates.set(key, template);
+  return template;
+}
+
+function copyFairyStandInTransform(target, source) {
+  target.name = source.name;
+  target.position.copy(source.position);
+  target.rotation.order = source.rotation.order;
+  target.quaternion.copy(source.quaternion);
+  target.scale.copy(source.scale);
+  target.matrix.copy(source.matrix);
+  target.matrixAutoUpdate = source.matrixAutoUpdate;
+  target.matrixWorldAutoUpdate = source.matrixWorldAutoUpdate;
+  target.layers.mask = source.layers.mask;
+}
+
+function createMergedFairyMaterial(kind) {
+  const transparent = kind === 'transparent';
+  const material = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    transparent,
+    depthWrite: !transparent,
+    side: transparent ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  material.name = transparent ? 'fairyMergedTransparent' : 'fairyMergedOpaque';
+  // One pass in index order; see isPlanarFairyGeometry.
+  material.forceSinglePass = true;
+  material.defines = {
+    FAIRY_SPACE_COUNT: MERGED_FAIRY_SPACES[kind].length,
+    FAIRY_SLOT_COUNT: MERGED_FAIRY_SLOTS[kind].length,
+  };
+  material.onBeforeCompile = patchMergedFairyShader;
+  material.customProgramCacheKey = mergedFairyProgramCacheKey;
+  return material;
+}
+
+function createMergedFairyPassRuntime(kind, layoutPass, material, nodes, root) {
+  const spaceChains = MERGED_FAIRY_SPACES[kind].map((key) => {
+    const chain = [];
+    for (let node = nodes[key]; node && node !== root; node = node.parent) chain.unshift(node);
+    return chain;
+  });
+  // Single-node chains use the stand-in's own matrix object (kept current by three.js).
+  const spaceMatrices = spaceChains.map((chain) => (chain.length === 1 ? chain[0].matrix : new THREE.Matrix4()));
+  const normalMatrices = spaceChains.map(() => new THREE.Matrix3());
+  const slotSources = MERGED_FAIRY_SLOTS[kind].map((slot) => nodes[MERGED_FAIRY_SLOT_SOURCES[slot]]);
+  const slotColor = slotSources.map(() => new THREE.Vector4());
+  const slotEmissive = slotSources.map(() => new THREE.Vector4());
+  const slotParams = slotSources.map(() => new THREE.Vector4());
+  material.userData.fairyUniforms = {
+    fairySpaceMatrix: { value: spaceMatrices },
+    fairySpaceNormalMatrix: { value: normalMatrices },
+    fairySlotColor: { value: slotColor },
+    fairySlotEmissive: { value: slotEmissive },
+    fairySlotParams: { value: slotParams },
+  };
+  return {
+    spaceChains,
+    spaceMatrices,
+    normalMatrices,
+    spaceNeedsNormals: layoutPass.spaceNeedsNormals,
+    slotSources,
+    slotColor,
+    slotEmissive,
+    slotParams,
+  };
+}
+
+function updateMergedFairyPassUniforms(pass) {
+  const { spaceChains, spaceMatrices, normalMatrices, spaceNeedsNormals } = pass;
+  for (let i = 0; i < spaceChains.length; i++) {
+    const chain = spaceChains[i];
+    if (chain.length > 1) {
+      const target = spaceMatrices[i].copy(chain[0].matrix);
+      for (let j = 1; j < chain.length; j++) target.multiply(chain[j].matrix);
+    }
+    if (spaceNeedsNormals[i]) normalMatrices[i].getNormalMatrix(spaceMatrices[i]);
+  }
+  const { slotSources, slotColor, slotEmissive, slotParams } = pass;
+  for (let i = 0; i < slotSources.length; i++) {
+    const material = slotSources[i].material;
+    if (!material?.color) continue;
+    // Values in float64 first, exactly like the uniforms of a separate material.
+    const emissive = material.emissive;
+    const emissiveIntensity = material.emissiveIntensity;
+    const basic = material.isMeshBasicMaterial === true || !emissive;
+    slotColor[i].set(material.color.r, material.color.g, material.color.b, material.opacity);
+    slotEmissive[i].set(
+      basic ? 0 : emissive.r * emissiveIntensity,
+      basic ? 0 : emissive.g * emissiveIntensity,
+      basic ? 0 : emissive.b * emissiveIntensity,
+      material.isMeshBasicMaterial ? 0 : material.roughness,
+    );
+    slotParams[i].set(material.isMeshBasicMaterial ? 0 : material.metalness, fairyMaterialFlags(material), 0, 0);
+  }
+}
+
+function onBeforeRenderMergedFairyOpaque() {
+  const runtime = this.userData.fairyMergedRuntime;
+  if (runtime) updateMergedFairyPassUniforms(runtime.opaque);
+}
+
+function onBeforeRenderMergedFairyTransparent(renderer, scene, camera) {
+  const runtime = this.userData.fairyMergedRuntime;
+  if (!runtime) return;
+  updateMergedFairyPassUniforms(runtime.transparent);
+  sortMergedFairyTransparentParts(runtime, camera);
+}
+
+// Reproduces WebGLRenderer's transparent order for the parts as separate objects:
+// z of (projection * view * matrixWorld * boundingSphere.center), far to near,
+// ties by creation order.
+function sortMergedFairyTransparentParts(runtime, camera) {
+  const layoutPass = runtime.layout.transparent;
+  const p = camera.projectionMatrix.elements;
+  const v = camera.matrixWorldInverse.elements;
+  const r0 = p[2] * v[0] + p[6] * v[1] + p[10] * v[2] + p[14] * v[3];
+  const r1 = p[2] * v[4] + p[6] * v[5] + p[10] * v[6] + p[14] * v[7];
+  const r2 = p[2] * v[8] + p[6] * v[9] + p[10] * v[10] + p[14] * v[11];
+  const r3 = p[2] * v[12] + p[6] * v[13] + p[10] * v[14] + p[14] * v[15];
+  const rows = runtime.sortRows;
+  const sortNodes = runtime.sortNodes;
+  for (let s = 0; s < sortNodes.length; s++) {
+    const w = sortNodes[s].matrixWorld.elements;
+    const o = s * 4;
+    rows[o] = r0 * w[0] + r1 * w[1] + r2 * w[2] + r3 * w[3];
+    rows[o + 1] = r0 * w[4] + r1 * w[5] + r2 * w[6] + r3 * w[7];
+    rows[o + 2] = r0 * w[8] + r1 * w[9] + r2 * w[10] + r3 * w[11];
+    rows[o + 3] = r0 * w[12] + r1 * w[13] + r2 * w[14] + r3 * w[15];
+  }
+  const centers = layoutPass.partCenters;
+  const spaces = layoutPass.partSortSpaces;
+  const z = runtime.sortZ;
+  const count = layoutPass.partCount;
+  for (let i = 0; i < count; i++) {
+    const o = spaces[i] * 4;
+    const c = i * 3;
+    z[i] = rows[o] * centers[c] + rows[o + 1] * centers[c + 1] + rows[o + 2] * centers[c + 2] + rows[o + 3];
+  }
+
+  const order = runtime.sortOrder;
+  let first = -1;
+  let last = -1;
+  for (let i = 1; i < count; i++) {
+    const part = order[i];
+    const partZ = z[part];
+    let j = i - 1;
+    while (j >= 0 && (z[order[j]] < partZ || (z[order[j]] === partZ && order[j] > part))) {
+      order[j + 1] = order[j];
+      j--;
+    }
+    if (j + 1 !== i) {
+      order[j + 1] = part;
+      if (first < 0 || j + 1 < first) first = j + 1;
+      last = i > last ? i : last;
+    }
+  }
+  if (first < 0) return;
+
+  const partIndices = layoutPass.partIndices;
+  let offset = 0;
+  for (let i = 0; i < first; i++) offset += partIndices[order[i]].length;
+  const index = runtime.transparentMesh.geometry.index;
+  const array = index.array;
+  const start = offset;
+  for (let i = first; i <= last; i++) {
+    const slice = partIndices[order[i]];
+    array.set(slice, offset);
+    offset += slice.length;
+  }
+  index.addUpdateRange(start, offset - start);
+  index.needsUpdate = true;
+}
+
+function instantiateMergedFairy(layout, template) {
+  const materials = {};
+  for (const [key, material] of Object.entries(template.materials)) materials[key] = material.clone();
+
+  const root = new THREE.Group();
+  root.name = layout.rootName;
+  const created = [];
+  const nodes = {};
+  for (const descriptor of layout.standIns) {
+    let node;
+    if (descriptor.materialKey) {
+      node = new THREE.Mesh(descriptor.ref.geometry, materials[descriptor.materialKey]);
+      // Stand-ins only carry transform/material state; the merged meshes draw them.
+      node.visible = false;
       node.castShadow = false;
       node.receiveShadow = false;
-    });
-    return loaded;
+    } else {
+      node = descriptor.ref.isGroup ? new THREE.Group() : new THREE.Object3D();
+    }
+    copyFairyStandInTransform(node, descriptor.ref);
+    if (descriptor.userData) node.userData = JSON.parse(JSON.stringify(descriptor.userData));
+    if (descriptor.materialOnly) {
+      node.matrixAutoUpdate = false;
+      node.matrixWorldAutoUpdate = false;
+    }
+    (descriptor.parentIndex >= 0 ? created[descriptor.parentIndex] : root).add(node);
+    created.push(node);
+    if (descriptor.key) nodes[descriptor.key] = node;
   }
+
+  const set = template.set;
+  const opaqueMaterial = createMergedFairyMaterial('opaque');
+  const opaqueMesh = new THREE.Mesh(set.opaqueGeometry, opaqueMaterial);
+  opaqueMesh.name = 'fairyMergedOpaque';
+
+  const transparentGeometry = new THREE.BufferGeometry();
+  transparentGeometry.setAttribute('position', layout.transparent.position);
+  transparentGeometry.setAttribute('normal', layout.transparent.normal);
+  transparentGeometry.setAttribute('fairyIds', layout.transparent.ids);
+  for (const [name, attribute] of Object.entries(set.transparentAttributes)) transparentGeometry.setAttribute(name, attribute);
+  const transparentIndex = new THREE.BufferAttribute(layout.transparent.index.array.slice(), 1);
+  transparentIndex.setUsage(THREE.DynamicDrawUsage);
+  transparentGeometry.setIndex(transparentIndex);
+  transparentGeometry.boundingBox = layout.transparent.boundingBox;
+  transparentGeometry.boundingSphere = layout.transparent.boundingSphere;
+  const transparentMaterial = createMergedFairyMaterial('transparent');
+  const transparentMesh = new THREE.Mesh(transparentGeometry, transparentMaterial);
+  transparentMesh.name = 'fairyMergedTransparent';
+
+  const partCount = layout.transparent.partCount;
+  const sortOrder = new Int32Array(partCount);
+  for (let i = 0; i < partCount; i++) sortOrder[i] = i;
+  const runtime = {
+    layout,
+    set,
+    root,
+    nodes,
+    opaqueMesh,
+    transparentMesh,
+    opaque: createMergedFairyPassRuntime('opaque', layout.opaque, opaqueMaterial, nodes, root),
+    transparent: createMergedFairyPassRuntime('transparent', layout.transparent, transparentMaterial, nodes, root),
+    sortNodes: [root, ...MERGED_FAIRY_SPACES.transparent.map((key) => nodes[key])],
+    sortRows: new Float64Array((MERGED_FAIRY_SPACES.transparent.length + 1) * 4),
+    sortZ: new Float64Array(partCount),
+    sortOrder,
+  };
+
+  for (const [mesh, onBeforeRender] of [
+    [opaqueMesh, onBeforeRenderMergedFairyOpaque],
+    [transparentMesh, onBeforeRenderMergedFairyTransparent],
+  ]) {
+    mesh.userData.fairyMergedMesh = true;
+    mesh.userData.fairyMergedRuntime = runtime;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.onBeforeRender = onBeforeRender;
+    root.add(mesh);
+  }
+
+  Object.assign(root.userData, layout.rootUserData);
+  root.userData.fairyWingProfileApplied = true;
+  root.userData.fairyAnimeProfileApplied = true;
+  root.userData.__isolatedRecolorMaterials = true;
+  root.userData.fairyMergedRuntime = runtime;
+  root.userData.wings = [nodes.wingL, nodes.wingR];
+  root.userData.bodyMat = nodes.torso.material;
+  root.userData.wingMat = nodes.wingLMembrane.material;
+  root.userData.wingMaterials = collectFairyWingMaterials(root);
+  root.userData.star = nodes.star;
+  root.userData.glow = nodes.glow;
+  root.userData.halo = nodes.halo;
+  root.userData.backAura = nodes.backAura;
+  root.userData.launcher = nodes.launcher;
+  root.userData.launcherBarrel = nodes.barrel;
+  return root;
+}
+
+function createMergedFairyMesh(color) {
+  if (_fairyMergeLayout === null || !hasModelInstance('fairy')) return null;
+  const template = getMergedFairyTemplate(color);
+  if (!template || !_fairyMergeLayout) return null;
+  return instantiateMergedFairy(_fairyMergeLayout, template);
+}
+
+// Static parts are recoloured on throw-away copies of their current materials with
+// the regular recolour code; the result is cached per (current colours, colour,
+// torso colour), which is everything that code reads for them.
+function resolveMergedFairyRecolor(runtime, color) {
+  const layout = runtime.layout;
+  const torsoMaterial = runtime.nodes.torso.material;
+  const torsoColor = torsoMaterial?.color;
+  const colorKey = typeof color === 'number' ? color : String(color);
+  const memoKey = `${runtime.set.id}|${colorKey}|${torsoColor ? `${torsoColor.r},${torsoColor.g},${torsoColor.b}` : ''}`;
+  const cached = layout.recolorMemo.get(memoKey);
+  if (cached) return cached;
+
+  const shadow = new THREE.Group();
+  shadow.userData.fairyWingProfileApplied = true;
+  shadow.userData.fairyAnimeProfileApplied = true;
+  shadow.userData.__isolatedRecolorMaterials = true;
+  if (torsoMaterial) {
+    const torso = new THREE.Mesh(_fairyStandInGeometry, torsoMaterial.clone());
+    torso.name = FAIRY_KEY_NODE_NAMES.torso;
+    shadow.add(torso);
+  }
+  const materials = runtime.set.materials.map((material) => material.clone());
+  layout.staticParts.forEach((part, i) => {
+    const node = new THREE.Mesh(_fairyStandInGeometry, materials[i]);
+    node.name = part.name;
+    shadow.add(node);
+  });
+  recolorFairyMesh(shadow, color);
+  const next = getOrCreateMergedFairyStaticSet(layout, materials);
+  layout.recolorMemo.set(memoKey, next);
+  return next;
+}
+
+function applyMergedFairyStaticSet(runtime, set) {
+  if (!set || set === runtime.set) return;
+  runtime.set = set;
+  runtime.opaqueMesh.geometry = set.opaqueGeometry;
+  const geometry = runtime.transparentMesh.geometry;
+  for (const [name, attribute] of Object.entries(set.transparentAttributes)) geometry.setAttribute(name, attribute);
+}
+
+// Builds the loaded (GLB) fairy exactly as it was shown before merging, one mesh per
+// part. The merged fairy is derived from it; tests compare both.
+export function createUnmergedLoadedFairyMesh(color) {
+  const loaded = createModelInstance('fairy');
+  if (!loaded) return null;
+  applyFairyWingProfile(loaded);
+  applyFairyAnimeProfile(loaded);
+  recolorFairyMesh(loaded, color);
+  loaded.traverse((node) => {
+    if (!node?.isMesh) return;
+    node.castShadow = false;
+    node.receiveShadow = false;
+  });
+  return loaded;
+}
+
+export function createFairyMesh(color = COLOR_PLAYER) {
+  const merged = createMergedFairyMesh(color);
+  if (merged) return merged;
+
+  const loaded = createUnmergedLoadedFairyMesh(color);
+  if (loaded) return loaded;
 
   const group = new THREE.Group();
   const palette = buildFairyPalette(color);
@@ -1623,6 +2634,11 @@ function enrichMushroomMesh(group) {
 }
 
 export function recolorFairyMesh(group, color) {
+  // Merged fairies: the static parts are recoloured on a detached copy first (it needs
+  // the torso colour from before this call); the stand-in nodes below are recoloured
+  // by the regular code path.
+  const mergedRuntime = group.userData?.fairyMergedRuntime ?? null;
+  const nextMergedStaticSet = mergedRuntime ? resolveMergedFairyRecolor(mergedRuntime, color) : null;
   applyFairyWingProfile(group);
   applyFairyAnimeProfile(group);
   const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
@@ -1646,7 +2662,7 @@ export function recolorFairyMesh(group, color) {
 
   if (!group.userData.__isolatedRecolorMaterials) {
     group.traverse((node) => {
-      if (!node?.isMesh || !node.material) return;
+      if (!node?.isMesh || !node.material || node.userData?.fairyMergedMesh) return;
       if (Array.isArray(node.material)) {
         node.material = node.material.map((material) => material?.clone?.() ?? material);
         return;
@@ -1677,7 +2693,7 @@ export function recolorFairyMesh(group, color) {
   // Exported GLB fairies can contain baked palette textures from old variants.
   // Strip those tint maps so runtime team colors remain exact and consistent with HUD colors.
   group.traverse((node) => {
-    if (!node?.isMesh || !node.material) return;
+    if (!node?.isMesh || !node.material || node.userData?.fairyMergedMesh) return;
     if (Array.isArray(node.material)) {
       for (const material of node.material) {
         stripBakedPaletteMaps(material);
@@ -1832,7 +2848,7 @@ export function recolorFairyMesh(group, color) {
   // Loaded GLB fairies may not preserve all mesh names, so also recolor any dress-like
   // material that matched the original torso color in the exported template.
   group.traverse((node) => {
-    if (!node?.isMesh || !node.material) return;
+    if (!node?.isMesh || !node.material || node.userData?.fairyMergedMesh) return;
     if (node.name === 'fairyHead' || node.name.startsWith('fairyArm') || node.name.startsWith('fairyLeg')) {
       recolorBodyMaterial(node.material);
       return;
@@ -1914,6 +2930,7 @@ export function recolorFairyMesh(group, color) {
   group.userData.backAura = backAura ?? null;
   group.userData.launcher = launcher ?? null;
   group.userData.launcherBarrel = launcherBarrel ?? null;
+  if (mergedRuntime) applyMergedFairyStaticSet(mergedRuntime, nextMergedStaticSet);
 }
 
 export function recolorMushroomMesh(group) {

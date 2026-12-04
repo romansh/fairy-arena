@@ -189,3 +189,10 @@ export function createModelInstance(key) {
 export function hasModelInstance(key) {
   return templates.has(key);
 }
+
+// Registers an already parsed model scene as a template (Node tests parse the
+// GLB themselves because there is no fetch for relative model URLs).
+export function registerModelTemplate(key, template) {
+  applyShadowProfile(key, template);
+  templates.set(key, template);
+}
