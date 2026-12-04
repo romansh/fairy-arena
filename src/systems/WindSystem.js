@@ -121,32 +121,40 @@ export class WindSystem {
       occupied.push({ x, z, dir: 1 });
     }
 
-    // Ceiling fans
+    // Ceiling fans. A sampled point is moved up under the dome and pulled inside the arena,
+    // so the spacing is checked on that final position, not on the raw sample.
+    const seedY = this._arenaConfig.collisionOffset.y + Math.max(8, this._arenaConfig.height * 0.5);
+    const placeUnderCeiling = (point) => this._projectCeilingFanPoint(point.x, point.z, seedY);
     for (let i = 0; i < ceilingFanCount; i++) {
-      const seedY = this._arenaConfig.collisionOffset.y + Math.max(8, this._arenaConfig.height * 0.5);
-      const point = this._sampleFanPointAtHeight(seedY, 3.35, ceilingMinDistance, occupied);
-      let x = point.x;
-      let z = point.z;
-      const normalizedDistance = getArenaNormalizedDistance(x, seedY, z, 0, this._arenaConfig);
-      const targetY = Math.min(this._arenaConfig.collisionOffset.y + this._arenaConfig.height - 1, 16 + (1 - Math.min(1, normalizedDistance)) * 3);
-      const y = this._getMaxCeilingFanY(x, z, 2.6, targetY);
-      ({ x, z } = this._pullPointInsideArena(x, z, y, 3.05));
-      if (this._arenaConfig.shape !== 'rectangular') {
-        const centerX = this._arenaConfig.collisionOffset.x;
-        const centerZ = this._arenaConfig.collisionOffset.z;
-        const dx = x - centerX;
-        const dz = z - centerZ;
-        const radialDistance = Math.hypot(dx, dz);
-        const maxRadius = Math.max(0, getArenaMaxRadiusAtHeight(y, 3.05, this._arenaConfig) - 0.04);
-        if (radialDistance > maxRadius && radialDistance > 0.0001) {
-          const scale = maxRadius / radialDistance;
-          x = centerX + dx * scale;
-          z = centerZ + dz * scale;
-        }
-      }
+      const { x, y, z } = this._sampleFanPointAtHeight(seedY, 3.35, ceilingMinDistance, occupied, placeUnderCeiling);
       this._createFan(x, y, z, -1, 6 + Math.random() * 3); // direction down
       occupied.push({ x, z, dir: -1 });
     }
+  }
+
+  // Final position of a ceiling fan for a point sampled at seedY: as high as the dome allows
+  // there, then pulled back inside the arena at that height.
+  _projectCeilingFanPoint(sampleX, sampleZ, seedY) {
+    let x = sampleX;
+    let z = sampleZ;
+    const normalizedDistance = getArenaNormalizedDistance(x, seedY, z, 0, this._arenaConfig);
+    const targetY = Math.min(this._arenaConfig.collisionOffset.y + this._arenaConfig.height - 1, 16 + (1 - Math.min(1, normalizedDistance)) * 3);
+    const y = this._getMaxCeilingFanY(x, z, 2.6, targetY);
+    ({ x, z } = this._pullPointInsideArena(x, z, y, 3.05));
+    if (this._arenaConfig.shape !== 'rectangular') {
+      const centerX = this._arenaConfig.collisionOffset.x;
+      const centerZ = this._arenaConfig.collisionOffset.z;
+      const dx = x - centerX;
+      const dz = z - centerZ;
+      const radialDistance = Math.hypot(dx, dz);
+      const maxRadius = Math.max(0, getArenaMaxRadiusAtHeight(y, 3.05, this._arenaConfig) - 0.04);
+      if (radialDistance > maxRadius && radialDistance > 0.0001) {
+        const scale = maxRadius / radialDistance;
+        x = centerX + dx * scale;
+        z = centerZ + dz * scale;
+      }
+    }
+    return { x, y, z };
   }
 
   rebuild() {
@@ -177,7 +185,9 @@ export class WindSystem {
     return Math.max(minY, low - 0.35);
   }
 
-  _sampleFanPointAtHeight(y, clearance, minDistance, occupied) {
+  // `project` (optional) maps a sampled point to where the fan will really stand; distances to
+  // the fans already placed are measured there, and the projected point is what is returned.
+  _sampleFanPointAtHeight(y, clearance, minDistance, occupied, project = null) {
     let bestPoint = null;
     let bestScore = -Infinity;
     const occupiedPoints = Array.isArray(occupied) ? occupied : [];
@@ -185,8 +195,9 @@ export class WindSystem {
     const centerX = this._arenaConfig.collisionOffset.x;
     const centerZ = this._arenaConfig.collisionOffset.z;
 
-    const considerPoint = (point) => {
-      if (!isArenaPointInsideBounds(point.x, y, point.z, clearance, this._arenaConfig)) return;
+    const considerPoint = (sample) => {
+      if (!isArenaPointInsideBounds(sample.x, y, sample.z, clearance, this._arenaConfig)) return;
+      const point = project ? project(sample) : sample;
       let nearest = occupiedPoints.length === 0 ? 0 : Infinity;
       for (const other of occupiedPoints) {
         const dx = point.x - other.x;
@@ -200,11 +211,18 @@ export class WindSystem {
         1,
       );
       const preferredBandScore = Math.max(0, 1 - Math.abs(normalized - 0.55) * 1.9);
-      const score = nearest + preferredBandScore * minDistance * 0.42;
 
       if (nearest >= minDistance) {
         return point;
       }
+
+      // No sample has full spacing (yet): rank the candidates for the fallback. The first fan
+      // goes to the preferred band; later ones take the band only where the spacing is nearly
+      // met, and otherwise the spot farthest from the fans already placed.
+      let score;
+      if (occupiedPoints.length === 0) score = preferredBandScore;
+      else if (nearest >= minDistance * 0.85) score = 1000 + preferredBandScore;
+      else score = nearest;
 
       if (score > bestScore) {
         bestScore = score;
@@ -232,7 +250,9 @@ export class WindSystem {
       if (accepted) return accepted;
     }
 
-    return bestPoint ?? sampleArenaPointAtHeight(y, clearance, this._arenaConfig);
+    if (bestPoint) return bestPoint;
+    const fallback = sampleArenaPointAtHeight(y, clearance, this._arenaConfig);
+    return project ? project(fallback) : fallback;
   }
 
   _pullPointInsideArena(x, z, y, clearance) {
