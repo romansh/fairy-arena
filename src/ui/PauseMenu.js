@@ -34,6 +34,8 @@ export class PauseMenu {
       roundCount: 10,
       initialTeamSize: 3,
       masterVolume: 1.0,
+      mouseCapture: true,
+      showMouseCapture: true,
     };
     this._build();
   }
@@ -81,6 +83,12 @@ export class PauseMenu {
       '<div class="fa-ui-control-row"><span>Master Volume</span><span data-setting-out="masterVolume" class="fa-ui-control-value"></span></div>',
       '<input data-setting="masterVolume" class="fa-ui-range" type="range" min="0" max="2" step="0.01" />',
       '</label>',
+      // Mouse capture (pointer lock) on/off; Off = the fairy follows the visible cursor.
+      '<div data-setting-row="mouseCapture" class="fa-ui-control" style="margin-top:8px;text-align:left">',
+      '<div class="fa-ui-control-row"><span>Mouse Capture</span>',
+      '<button type="button" data-setting-toggle="mouseCapture" class="fa-ui-control-value" aria-pressed="true" style="background:none;border:0;padding:4px 0 4px 16px;font:inherit;letter-spacing:inherit;cursor:pointer">ON</button>',
+      '</div>',
+      '</div>',
       '<button id="pause-settings-reset-defaults" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:12px auto 0;display:block">RESET TO DEFAULTS</button>',
       '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">',
       '<button id="pause-settings-main" class="fa-ui-action fa-ui-action--slate" style="width:auto;padding:8px 12px;font-size:15px;margin:0">MAIN MENU</button>',
@@ -99,7 +107,9 @@ export class PauseMenu {
     this._settingsShapeLabel = overlay.querySelector('#pause-settings-shape');
     this._settingsRows = {
       arenaRadius: overlay.querySelector('[data-setting-row="arenaRadius"]'),
+      mouseCapture: overlay.querySelector('[data-setting-row="mouseCapture"]'),
     };
+    this._mouseCaptureToggle = overlay.querySelector('[data-setting-toggle="mouseCapture"]');
     this._settingsInputs = {
       arenaRadius: overlay.querySelector('[data-setting="arenaRadius"]'),
       arenaHeight: overlay.querySelector('[data-setting="arenaHeight"]'),
@@ -161,6 +171,11 @@ export class PauseMenu {
       this._emitSettingsChange();
     });
 
+    this._mouseCaptureToggle?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleMouseCapture();
+    });
+
     for (const button of overlay.querySelectorAll('button')) {
       button.addEventListener('mouseenter', () => this._emitUiSound('onNavigate'));
       button.addEventListener('focus', () => this._emitUiSound('onNavigate'));
@@ -203,7 +218,37 @@ export class PauseMenu {
       roundCount: Math.round(clamp(settings.roundCount, 1, 20, this._settings?.roundCount ?? 10)),
       initialTeamSize: Math.round(clamp(settings.initialTeamSize, 1, 10, this._settings?.initialTeamSize ?? 3)),
       masterVolume: clamp(settings.masterVolume, 0, 2, this._settings?.masterVolume ?? 1.0),
+      mouseCapture: typeof settings.mouseCapture === 'boolean'
+        ? settings.mouseCapture
+        : (this._settings?.mouseCapture ?? true),
+      showMouseCapture: typeof settings.showMouseCapture === 'boolean'
+        ? settings.showMouseCapture
+        : (this._settings?.showMouseCapture ?? true),
     };
+  }
+
+  /** Flips "Mouse Capture" and reports it through onSettingsChange (Game applies it). */
+  toggleMouseCapture() {
+    this._settings = this._normalizeSettings({ ...this._settings, mouseCapture: !this._settings.mouseCapture });
+    this._syncMouseCaptureUi();
+    this._emitSettingsChange();
+  }
+
+  /** The row only makes sense with a mouse: Game hides it in touch mode. */
+  setMouseCaptureVisible(visible) {
+    this._settings = this._normalizeSettings({ ...this._settings, showMouseCapture: visible !== false });
+    this._syncMouseCaptureUi();
+  }
+
+  _syncMouseCaptureUi() {
+    const toggle = this._mouseCaptureToggle;
+    if (toggle) {
+      const on = this._settings.mouseCapture !== false;
+      toggle.textContent = on ? 'ON' : 'OFF';
+      toggle.setAttribute?.('aria-pressed', on ? 'true' : 'false');
+    }
+    const row = this._settingsRows?.mouseCapture;
+    if (row?.style) row.style.display = this._settings.showMouseCapture === false ? 'none' : 'block';
   }
 
   _formatSettingValue(key, value) {
@@ -222,6 +267,7 @@ export class PauseMenu {
       if (out) out.textContent = this._formatSettingValue(key, this._settings[key]);
     }
     this._syncSettingsVisibility();
+    this._syncMouseCaptureUi();
     this._suspendSettingsEvents = false;
   }
 

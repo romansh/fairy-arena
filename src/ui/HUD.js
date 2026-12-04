@@ -1592,6 +1592,12 @@ export class HUD {
     if (this._popupLayer) this._popupLayer.style.visibility = visibility;
   }
 
+  /** Text of the corner controls hint (#menu-hint), set by Game for the input mode. */
+  setMenuHintText(text) {
+    if (!this._menuHint || typeof text !== 'string') return;
+    if (this._menuHint.textContent !== text) this._menuHint.textContent = text;
+  }
+
   _resetMenuHint() {
     if (this._menuHintTimer) clearTimeout(this._menuHintTimer);
     this._menuHintTimer = null;

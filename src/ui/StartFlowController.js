@@ -8,12 +8,27 @@ export class StartFlowController {
     this._subEl = this._clickPrompt?.querySelector?.('[data-role="sub"]') ?? null;
     this._transitionTimer = 0;
     this._firstShotQueued = false;
-    this._attractCopy = {
-      title: 'Push Enemies Onto The Cloud',
+    // How to fly and how to start; Game swaps it for the touch copy (see setControlCopy).
+    this._controlCopy = {
       text: 'Fly with the mouse or arrow keys / WASD. Shooting is automatic.',
       sub: 'Click or press Enter to start.',
     };
+    this._attractCopy = {
+      title: 'Push Enemies Onto The Cloud',
+      text: this._controlCopy.text,
+      sub: this._controlCopy.sub,
+    };
     this._applyState();
+  }
+
+  /** Control lines of the attract screen for the current input mode (mouse or touch). */
+  setControlCopy({ text, sub } = {}) {
+    if (typeof text === 'string') this._controlCopy.text = text;
+    if (typeof sub === 'string') this._controlCopy.sub = sub;
+    if (this._attractCopy.text === this._controlCopy.text && this._attractCopy.sub === this._controlCopy.sub) return;
+    this._attractCopy.text = this._controlCopy.text;
+    this._attractCopy.sub = this._controlCopy.sub;
+    if (this.state === 'attract') this._applyState();
   }
 
   setOverlaySuppressed(active = false) {
@@ -29,8 +44,8 @@ export class StartFlowController {
 
   setRoundIntro(roundNumber = 1) {
     this._attractCopy.title = 'Push Enemies Onto The Cloud';
-    this._attractCopy.text = 'Fly with the mouse or arrow keys / WASD. Shooting is automatic.';
-    this._attractCopy.sub = 'Click or press Enter to start.';
+    this._attractCopy.text = this._controlCopy.text;
+    this._attractCopy.sub = this._controlCopy.sub;
     if (this.state === 'attract') this._applyState();
   }
 

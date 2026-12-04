@@ -25,6 +25,8 @@ import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
 import { PerfMonitor } from '../debug/PerfMonitor.js';
 import { RespawnController } from '../ui/RespawnController.js';
+import { TouchStickView } from '../ui/TouchStickView.js';
+import { getControlCopy } from '../ui/controlCopy.js';
 import { EnvironmentBuilder } from '../arena/EnvironmentBuilder.js';
 import {
   TEAM_COLORS, THRUST_FORCE, GRAVITY,
@@ -74,11 +76,34 @@ const _tracerPos = new THREE.Vector3();
 const _crosshairTargetNdc = new THREE.Vector3();
 const _noSteer = { x: 0, y: 0 };
 
-// Keyboard steering (arrow keys / WASD), on top of the mouse.
+// Keyboard steering (arrow keys / WASD), on top of the mouse. The analog modes (cursor-follow,
+// touch stick) use the same rates and angles scaled by their -1..1 command, so at full
+// deflection they turn exactly as fast as the keys.
 const KEY_STEER_YAW_RATE = 2.3; // rad/s while left or right is held
 const KEY_STEER_PITCH_RATE = 2.4; // rad/s the nose moves towards the pitch below
 const KEY_STEER_CLIMB_PITCH = 0.36; // nose-up angle while up is held
 const KEY_STEER_DIVE_PITCH = -0.5; // nose-down angle while down is held
+// Lift share of the thrust in free (not level) flight, see applyBalancedFlight's climbAssist.
+const FREE_FLIGHT_CLIMB_ASSIST = 0.42;
+
+// "Mouse capture" preference: '1' = pointer lock (default on desktop), '0' = cursor-follow.
+const MOUSE_CAPTURE_STORAGE_KEY = 'fairy-arena-mouse-capture';
+
+/** `?capture=0|off|false` or `?capture=1|on|true` in the page URL; null when absent. */
+export function parseMouseCaptureOverride(search) {
+  if (typeof search !== 'string' || search.length === 0) return null;
+  let value = null;
+  try {
+    value = new URLSearchParams(search).get('capture');
+  } catch {
+    return null;
+  }
+  if (value === null) return null;
+  const normalized = value.trim().toLowerCase();
+  if (['0', 'off', 'false', 'no'].includes(normalized)) return false;
+  if (['1', 'on', 'true', 'yes'].includes(normalized)) return true;
+  return null;
+}
 
 const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
@@ -158,7 +183,7 @@ export class Game {
     // Portal SDK facade + funnel analytics: shared with main.js, injectable for tests, no-ops without the SDK.
     this.platform = options.platform ?? getPlatform();
     this.analytics = options.analytics ?? getAnalytics();
-    this.platform.init?.();
+    this._platformReady = this.platform.init?.();
     this.analytics.attachLifecycle?.();
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
     this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
@@ -199,6 +224,9 @@ export class Game {
     this.renderer.setArenaConfig(this.arenaConfig);
     this.renderer.onContextLost?.(() => this._handleContextLost());
     this.input = new Input(canvas);
+    // Mouse capture (pointer lock) or cursor-follow; see setMouseCaptureEnabled.
+    this._mouseCaptureEnabled = this._loadMouseCapturePreference();
+    this.input.setCaptureEnabled(this._mouseCaptureEnabled);
     this.physics = new Physics(this.arenaConfig);
     this._masterVolume = this._loadMasterVolume();
     this.audio.setMasterVolume(this._masterVolume);
@@ -260,6 +288,8 @@ export class Game {
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
     this.pauseMenu = new PauseMenu();
+    this.touchStick = new TouchStickView();
+    this._controlCopyMode = null; // input mode the control hints were last written for
     this.pauseMenu?.setSoundCallbacks?.({
       onOpen: () => this.audio?.play?.('uiWhoosh', 0.22),
       onClose: () => this.audio?.play?.('uiWhoosh', 0.18),
@@ -385,6 +415,11 @@ export class Game {
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
     });
+    this.input.onPointerLockRefused(() => {
+      this._handlePointerLockRefused();
+    });
+    this._syncControlModeUi();
+    this._applyPlatformDeviceType();
 
     this._update = this._update.bind(this);
 
@@ -775,7 +810,9 @@ export class Game {
   _requestPauseResume({ allowPointerLockFallback = false, userGesture = true } = {}) {
     if (!this.pauseMenu?.isPaused) return;
 
-    if (this.input?.isTouchDevice || this.input?.isPointerLocked) {
+    // Touch, a lock that is already back, and cursor-follow (mouse capture off, or the browser
+    // refuses the lock): there is no lock to wait for, so the game resumes straight away.
+    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this._expectsPointerLock()) {
       this._setPointerLockHintMessage();
       this._finalizePauseResume();
       return;
@@ -864,11 +901,18 @@ export class Game {
       roundCount: Math.round(this.arenaConfig?.roundCount ?? ROUND_PROGRESS_MAX_WINS),
       initialTeamSize: Math.round(this.runtimeTuning?.initialTeamSize ?? 3),
       masterVolume: this._masterVolume,
+      mouseCapture: this.isMouseCaptureEnabled(),
+      // A finger has no mouse to capture: the row is hidden in touch mode.
+      showMouseCapture: this.input?.isTouchDevice !== true,
     };
   }
 
   _applyPauseSettings(nextSettings = {}) {
     if (!nextSettings || typeof nextSettings !== 'object') return;
+
+    if (typeof nextSettings.mouseCapture === 'boolean' && nextSettings.mouseCapture !== this.isMouseCaptureEnabled()) {
+      this.setMouseCaptureEnabled(nextSettings.mouseCapture);
+    }
 
     const desiredVolume = clampFinite(nextSettings.masterVolume, 0, 2, this._masterVolume ?? 1);
     if (Math.abs(desiredVolume - this._masterVolume) > 0.0001) {
@@ -940,6 +984,7 @@ export class Game {
       shootAudioStyle: this._shootAudioStyle,
       masterVolume: this._masterVolume,
     });
+    if (!this.isMouseCaptureEnabled()) this.setMouseCaptureEnabled(true);
 
     this.hud?.showCaptureAlert?.('Settings reset to defaults', '#bde9ff', 'commentary');
   }
@@ -969,6 +1014,9 @@ export class Game {
 
     this._pointerRelockAfter = performance.now() + 1100;
     if (!this.input?.anyClickEver || this.input?.isTouchDevice) return;
+    // Cursor-follow (capture off, or the browser refuses the lock): the fairy follows the
+    // visible cursor, so a lock that goes away is not control that goes away.
+    if (!this._expectsPointerLock()) return;
     if (this.pauseMenu?.isPaused) return;
     if (this.tuningPanel?._isOpen) return;
     if (this.arenaEditor?.isOpen) return;
@@ -1014,60 +1062,205 @@ export class Game {
     }
   }
 
-  _requestPointerLockFromUserGesture() {
+  /** A pointer-lock request makes sense: mouse device, no lock yet, capture on and obtainable. */
+  _canRequestPointerLock() {
     if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
-    this._pointerRelockAfter = 0;
+    return this.input?.wantsPointerLock !== false;
+  }
+
+  /**
+   * Asks for the lock through Input, which tracks the request: a refusal, an error or no
+   * answer in time ends up in _handlePointerLockRefused (cursor-follow from then on).
+   */
+  _issuePointerLockRequest() {
     try {
       this.canvas.focus?.({ preventScroll: true });
     } catch {
       // Ignore focus errors on unsupported canvas implementations.
     }
+    if (typeof this.input?.requestPointerLock === 'function') {
+      return this.input.requestPointerLock({ force: true });
+    }
     try {
-      const maybePromise = this.canvas.requestPointerLock();
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          this._pointerRelockAfter = performance.now() + 900;
-          if (!this.pauseMenu?.isPaused) {
-            this._reacquirePointerLockAfterPause();
-          }
-        });
-      }
+      this.canvas.requestPointerLock()?.catch?.(() => {});
       return true;
     } catch {
-      this._pointerRelockAfter = performance.now() + 900;
-      if (!this.pauseMenu?.isPaused) {
-        this._reacquirePointerLockAfterPause();
-      }
       return false;
     }
   }
 
+  _requestPointerLockFromUserGesture() {
+    if (!this._canRequestPointerLock()) return false;
+    this._pointerRelockAfter = 0;
+    return this._issuePointerLockRequest();
+  }
+
   _requestPointerLockSafely({ force = false } = {}) {
     if (this.pauseMenu?.isPaused) return false;
-    if (this.input?.isTouchDevice || this.input?.isPointerLocked || !this.canvas?.requestPointerLock) return false;
+    if (!this._canRequestPointerLock()) return false;
     if (!force && performance.now() < this._pointerRelockAfter) {
       this._setPointerUnlockGrace(1200);
       return false;
     }
-    try {
-      this.canvas.focus?.({ preventScroll: true });
-    } catch {
-      // Ignore focus errors on unsupported canvas implementations.
+    return this._issuePointerLockRequest();
+  }
+
+  /**
+   * The browser or the embedding page refused the pointer lock (or never answered). The
+   * fairy follows the visible cursor instead, so nothing may wait for the lock any more: a
+   * resume waiting for it goes ahead, a game frozen until a re-lock click carries on.
+   */
+  _handlePointerLockRefused() {
+    this._pointerRelockAfter = performance.now() + 900;
+    this._pointerLockHeldThisRound = false;
+    this._pointerLockLostPending = false;
+    this._setPointerLockHintMessage();
+    this.hud?.hidePointerLockHint?.();
+    if (this._pauseResumePending && this.pauseMenu?.isPaused) {
+      this._finalizePauseResume();
+      return;
     }
-    try {
-      const maybePromise = this.canvas.requestPointerLock();
-      if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          this._pointerRelockAfter = performance.now() + 1100;
-          this._setPointerUnlockGrace(1200);
-        });
+    this._pauseResumePending = false;
+    if (this._awaitingRelockClick) {
+      this._awaitingRelockClick = false;
+      this._lastTime = performance.now();
+      this._syncPauseButton();
+    }
+  }
+
+  /**
+   * True when play relies on the captured mouse: a mouse (not touch), "Mouse capture" on, and
+   * a pointer lock this page can get. False means cursor-follow or touch: no lost-lock pause,
+   * no "click to continue" hint, no waiting for a re-lock on resume.
+   */
+  _expectsPointerLock() {
+    if (this.input?.isTouchDevice) return false;
+    return this.input?.wantsPointerLock !== false;
+  }
+
+  /** 'locked' (captured mouse), 'cursor' (cursor-follow) or 'touch'. */
+  _getControlMode() {
+    const mode = this.input?.controlMode;
+    if (mode === 'locked' || mode === 'cursor' || mode === 'touch') return mode;
+    if (this.input?.isTouchDevice) return 'touch';
+    return this.input?.isPointerLocked ? 'locked' : 'cursor';
+  }
+
+  /** Player preference "Mouse capture" (pointer lock). Off = the fairy follows the cursor. */
+  isMouseCaptureEnabled() {
+    return this._mouseCaptureEnabled !== false;
+  }
+
+  get mouseCaptureEnabled() {
+    return this.isMouseCaptureEnabled();
+  }
+
+  /**
+   * Turns mouse capture on or off and remembers the choice. Off releases a held lock on
+   * purpose (no lost-lock pause) and nothing waits for a lock any more. On while paused in a
+   * round: Resume takes the mouse the way it does after a lost lock.
+   */
+  setMouseCaptureEnabled(enabled, { persist = true } = {}) {
+    const next = enabled !== false;
+    this._mouseCaptureEnabled = next;
+    this.input?.setCaptureEnabled?.(next);
+    if (persist) this._persistMouseCapturePreference(next);
+
+    if (!next) {
+      this._pointerLockHeldThisRound = false;
+      this._pointerLockLostPending = false;
+      this._awaitingRelockClick = false;
+      const doc = globalThis?.document;
+      if (doc?.pointerLockElement && typeof doc.exitPointerLock === 'function') {
+        this._intentionalPointerUnlockUntil = performance.now() + 900;
+        try {
+          doc.exitPointerLock();
+        } catch {
+          // The lock goes away with the next pause anyway.
+        }
       }
-      return true;
-    } catch {
-      this._pointerRelockAfter = performance.now() + 1100;
-      this._setPointerUnlockGrace(1200);
-      return false;
+      this.hud?.hidePointerLockHint?.();
+    } else if (
+      this.pauseMenu?.isPaused
+      && this.startFlow?.isGameplayActive?.() === true
+      && !this.input?.isPointerLocked
+      && this._expectsPointerLock()
+    ) {
+      this._pointerLockHeldThisRound = true;
     }
+    return next;
+  }
+
+  _loadMouseCapturePreference() {
+    const override = parseMouseCaptureOverride(globalThis?.location?.search);
+    if (override !== null) return override; // ?capture=0 for testing; not stored
+    try {
+      const stored = globalThis?.localStorage?.getItem?.(MOUSE_CAPTURE_STORAGE_KEY);
+      if (stored === '0') return false;
+      if (stored === '1') return true;
+    } catch {
+      // Storage blocked (private mode, sandboxed iframe): use the default.
+    }
+    return true;
+  }
+
+  _persistMouseCapturePreference(enabled) {
+    try {
+      globalThis?.localStorage?.setItem?.(MOUSE_CAPTURE_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures (private mode/quota).
+    }
+  }
+
+  /**
+   * Single entry point to force the input mode ('mouse' | 'keyboard' | 'touch'), e.g. from
+   * the portal's device info. Real input switches it too (first touch, first real mouse
+   * move, first key press). Updates the control hints straight away.
+   */
+  setInputMode(mode) {
+    const changed = this.input?.setInputMode?.(mode) === true;
+    this._syncControlModeUi();
+    return changed;
+  }
+
+  /**
+   * The portal reports the device once its SDK is ready: a phone or tablet starts in touch
+   * mode. Desktop, unknown or no portal: no guess (no touch feature detection), the first
+   * real touch switches the mode.
+   */
+  _applyPlatformDeviceType() {
+    const apply = () => {
+      try {
+        const type = this.platform?.getDeviceType?.();
+        if (type === 'mobile' || type === 'tablet') this.setInputMode('touch');
+      } catch {
+        // Device info is a hint only.
+      }
+    };
+    const ready = this._platformReady;
+    if (ready && typeof ready.then === 'function') ready.then(apply, () => {});
+    else apply();
+  }
+
+  /** Control hints (attract copy, corner hint) follow the input mode: touch or mouse/keys. */
+  _syncControlModeUi() {
+    const copyMode = this.input?.isTouchDevice === true ? 'touch' : 'mouse';
+    if (copyMode === this._controlCopyMode) return;
+    this._controlCopyMode = copyMode;
+    const copy = getControlCopy(copyMode);
+    this.startFlow?.setControlCopy?.({ text: copy.attractText, sub: copy.attractSub });
+    this.hud?.setMenuHintText?.(copy.menuHint);
+    this.pauseMenu?.setMouseCaptureVisible?.(copyMode !== 'touch');
+  }
+
+  /** The touch stick ring is drawn only while a finger steers a live fairy. */
+  _syncTouchStickView(visible) {
+    if (!this.touchStick) return;
+    if (!visible) {
+      this.touchStick.hide();
+      return;
+    }
+    this.touchStick.update(this.input?.getTouchStickView?.(), true);
   }
 
   _reacquirePointerLockAfterPause() {
@@ -1086,8 +1279,9 @@ export class Game {
 
   _setPointerUnlockGrace(durationMs = 1400) {
     this._pointerUnlockGraceUntil = performance.now() + durationMs;
-    // A round started from the keyboard has no lock to ask the player to restore.
-    if (!this.input?.isPointerLocked && this.input?.anyClickEver && !this.input?.isTouchDevice && this._keyboardRound !== true) {
+    // A round started from the keyboard has no lock to ask the player to restore, and
+    // cursor-follow never asks for one.
+    if (!this.input?.isPointerLocked && this.input?.anyClickEver && this._expectsPointerLock() && this._keyboardRound !== true) {
       this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
     }
   }
@@ -1097,14 +1291,14 @@ export class Game {
     // as soon as the game is playable again. Regaining the lock cancels the pending pause.
     if (this._pointerLockLostPending === true) {
       const now = performance.now();
-      if (this.input?.isPointerLocked || this.input?.isTouchDevice) {
+      if (this.input?.isPointerLocked || !this._expectsPointerLock()) {
         this._pointerLockLostPending = false;
       } else if (now >= (this._pointerUnlockGraceUntil ?? 0) && now >= (this._intentionalPointerUnlockUntil ?? 0)) {
         if (this._autoPause()) return;
       }
     }
     if (!this.hud) return;
-    if (this._isGamePaused() || this.input?.isTouchDevice || this._freeSpectatorState.active || !this._running) {
+    if (this._isGamePaused() || !this._expectsPointerLock() || this._freeSpectatorState.active || !this._running) {
       this.hud.hidePointerLockHint?.();
       return;
     }
@@ -1122,8 +1316,10 @@ export class Game {
     const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
-      const stored = Number(storage.getItem(MASTER_VOLUME_STORAGE_KEY));
-      return clampFinite(stored, 0, 2, fallback);
+      // Nothing stored yet must mean "use the default", not Number(null) === 0 (a muted game).
+      const raw = storage.getItem(MASTER_VOLUME_STORAGE_KEY);
+      if (raw === null || raw === undefined || raw === '') return fallback;
+      return clampFinite(Number(raw), 0, 2, fallback);
     } catch {
       return fallback;
     }
@@ -1337,10 +1533,14 @@ export class Game {
     const strafe = (this.input.isKeyPressed('KeyD') ? 1 : 0) - (this.input.isKeyPressed('KeyA') ? 1 : 0);
     const rise = (this.input.isKeyPressed('Space') ? 1 : 0) - ((this.input.isKeyPressed('ShiftLeft') || this.input.isKeyPressed('ControlLeft')) ? 1 : 0);
     const boost = this.input.isKeyPressed('ShiftLeft');
+    // Cursor-follow / touch: the analog command turns the camera at the steering rates.
+    const analog = this.input.getAnalogSteer?.();
+    const analogYaw = analog?.active ? analog.x * KEY_STEER_YAW_RATE * dt : 0;
+    const analogPitch = analog?.active ? -analog.y * KEY_STEER_PITCH_RATE * dt : 0;
 
     this.renderer.updateFreeSpectator(dt, {
-      yawDelta: lookDelta.x * this._lookSensitivity,
-      pitchDelta: lookDelta.y * this._lookSensitivity,
+      yawDelta: lookDelta.x * this._lookSensitivity + analogYaw,
+      pitchDelta: lookDelta.y * this._lookSensitivity + analogPitch,
       forward,
       strafe,
       rise,
@@ -2347,6 +2547,7 @@ export class Game {
   _updateAutoFireCrosshair(active) {
     const camera = this.renderer?.camera;
     const target = active ? this.weapon.getAutoFireTarget?.() : null;
+    this._crosshairOnTarget = Boolean(target && camera);
     if (!target || !camera) {
       this.hud?.setCrosshairTargeting?.(false);
       this.hud?.setCrosshairOffset?.(0, 0);
@@ -2766,6 +2967,7 @@ export class Game {
       this._updateTeamObjectivesUI();
       this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
       this.hud?.setCrosshairVisible?.(false);
+      this.touchStick?.hide?.();
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
@@ -2777,6 +2979,7 @@ export class Game {
     }
 
     if (this._consumeRoundResetClickToContinue()) {
+      this.touchStick?.hide?.();
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
@@ -3130,11 +3333,18 @@ export class Game {
     this.hud.setInfoPanelFocusMode?.(infoPanelFocusMode);
     this.hud.setIntroHintsVisible?.(this.startFlow.shouldSpectate());
 
-    const crosshairVisible = this.startFlow.isGameplayActive()
+    const gameplayView = this.startFlow.isGameplayActive()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
       && !this.pauseMenu?.isPaused;
+    // Cursor-follow: the visible system cursor is the steering point, so a second crosshair
+    // resting in the middle would only compete with it. The crosshair shows up there only
+    // while it marks the enemy auto-fire has locked on to.
+    const controlMode = this._getControlMode();
+    const crosshairVisible = gameplayView && (controlMode !== 'cursor' || this._crosshairOnTarget === true);
     this.hud.setCrosshairVisible?.(crosshairVisible);
+    this._syncControlModeUi();
+    this._syncTouchStickView(gameplayView && controlMode === 'touch' && !this.player?.isDead);
 
     if ((this.startFlow.isGameplayActive() || this.startFlow.shouldSpectate()) && !this._freeSpectatorState.active && !this.respawnFlow.isBlockingGameplay()) {
       this.hud.show();
@@ -3177,31 +3387,38 @@ export class Game {
   _handlePlayerInput(dt) {
     this._holdThrustCooldown -= dt;
     const lookDelta = this.input.consumeLookDelta();
-    const steer = this.input.getSteerAxes?.() ?? _noSteer;
+    const keys = this.input.getSteerAxes?.() ?? _noSteer;
+    // Cursor-follow and the touch stick give an analog -1..1 command instead of mouse movement.
+    const analog = this.input.getAnalogSteer?.();
+    const analogMode = analog?.active === true;
 
-    // Whoever steered last owns the pitch: the mouse keeps the angle it was left at,
-    // the keyboard only tilts while up/down is held and flies level otherwise.
-    if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
-    else if (steer.x !== 0 || steer.y !== 0) this._keySteering = true;
+    // Whoever steered last owns the pitch: the captured mouse keeps the angle it was left at,
+    // the keyboard only tilts while up/down is held and flies level otherwise. The cursor and
+    // the finger always hold a command, so there the device used last owns the steering: a
+    // fresh key press hands it to the keys, a real cursor move or drag hands it back.
+    if (analogMode) this._keySteering = this.input.lastSteerDevice === 'keys';
+    else if (lookDelta.x !== 0 || lookDelta.y !== 0) this._keySteering = false;
+    else if (keys.x !== 0 || keys.y !== 0) this._keySteering = true;
+    const analogSteering = analogMode && !this._keySteering;
+    const steer = analogSteering ? analog : keys;
 
     // Wall assist: near the arena wall the heading eases along it instead of into it.
     this._targetFacingYaw = applyWallSteerAssist(this.player, this._targetFacingYaw, dt, lookDelta.x !== 0 || steer.x !== 0);
 
     if (this.input.isPointerLocked || this.input.anyClickEver || this.input.isTouchDevice) {
-      const touchSensitivity = this.input.isTouchDevice ? this._lookSensitivity * 0.7 : this._lookSensitivity;
-      
-      // Update target angles from raw mouse delta
-      this._targetFacingYaw -= lookDelta.x * touchSensitivity;
-      this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * touchSensitivity * 1.52, -0.86, 0.56);
+      // Update target angles from raw mouse delta (pointer lock only; zero otherwise)
+      this._targetFacingYaw -= lookDelta.x * this._lookSensitivity;
+      this._targetLookPitch = clamp(this._targetLookPitch - lookDelta.y * this._lookSensitivity * 1.52, -0.86, 0.56);
 
-      // Keyboard: left/right turn at a steady rate, so up + right flies up and to the right.
+      // Keys, cursor, stick: left/right turn at a steady rate scaled by the command, so
+      // up + right flies up and to the right; up/down tilt the nose towards a goal angle.
       this._targetFacingYaw -= steer.x * KEY_STEER_YAW_RATE * dt;
-      if (this._keySteering) {
-        const pitchGoal = steer.y > 0 ? KEY_STEER_CLIMB_PITCH : steer.y < 0 ? KEY_STEER_DIVE_PITCH : 0;
+      if (this._keySteering || analogSteering) {
+        const pitchGoal = steer.y >= 0 ? steer.y * KEY_STEER_CLIMB_PITCH : -steer.y * KEY_STEER_DIVE_PITCH;
         const pitchStep = KEY_STEER_PITCH_RATE * dt;
         this._targetLookPitch += clamp(pitchGoal - this._targetLookPitch, -pitchStep, pitchStep);
       }
-      
+
       // Apply smoothing to reduce inertia and jerky movement
       // Use lerp-based easing for frame-time-independent smoothing
       const smoothingAlpha = Math.min(1, this._lookSmoothingFactor * dt * 60); // normalize to 60fps
@@ -3211,7 +3428,12 @@ export class Game {
 
     // With the keys released a keyboard pilot holds altitude: digital keys cannot
     // make the constant small corrections a mouse does to keep from climbing or sinking.
-    const keyLevelFlight = this._keySteering && steer.y === 0 && !this.startFlow?.isHandoff?.();
+    const handoff = this.startFlow?.isHandoff?.() === true;
+    const keyLevelFlight = this._keySteering && steer.y === 0 && !handoff;
+    // Analog: centred holds altitude like released keys, and that hold fades out as the
+    // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
+    // dive instead of a jump from "level" to the free-flight lift.
+    const analogLevel = analogSteering && !handoff ? 1 - Math.min(1, Math.abs(steer.y)) : 0;
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
@@ -3227,15 +3449,24 @@ export class Game {
     const playerSpeedMul = this._getEffectiveFlightSpeed(this.runtimeTuning?.playerFlightSpeed ?? 1);
     const brake = this._updateBrakeFactor(dt); // Space / right mouse: 0.45 while held, eased
     const playerThrust = THRUST_FORCE * 1.9 * playerSpeedMul * brake;
+    // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
+    const levelClimbAssist = -GRAVITY / playerThrust;
+    let climbAssist = FREE_FLIGHT_CLIMB_ASSIST;
+    if (keyLevelFlight) climbAssist = levelClimbAssist;
+    else if (analogLevel > 0) climbAssist += (levelClimbAssist - FREE_FLIGHT_CLIMB_ASSIST) * analogLevel;
 
     applyBalancedFlight(this.player, _playerMoveDir, dt, {
       thrust: playerThrust,
       cruiseSpeed: (FORWARD_SPEED + 3.8) * playerSpeedMul * brake,
       response: 4.15,
-      // Level flight: lift exactly cancels gravity, drag then bleeds off the vertical speed.
-      climbAssist: keyLevelFlight ? -GRAVITY / playerThrust : 0.42,
+      climbAssist,
       diveAssist: 0.7,
     });
+    if (analogLevel > 0 && _playerMoveDir.y < 0) {
+      // Nose down gets no lift from climbAssist: cancel gravity by the same share there, so
+      // a small downward command sinks gently instead of dropping at full gravity.
+      this.player.velocity.y -= GRAVITY * dt * analogLevel;
+    }
 
     if (this.startFlow?.isHandoff?.()) {
       this.player.velocity.y = Math.max(this.player.velocity.y, 2.2 * playerSpeedMul);
