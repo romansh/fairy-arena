@@ -244,7 +244,7 @@ describe('Game cloud warning', () => {
     expect(roundTen).toContain('Final chaos state');
   });
 
-  it('schedules a two-stage mastery cycle overlay and transparent no-blur reset', () => {
+  it('schedules the mastery celebration, then continues with the first endless round', () => {
     const game = Object.create(Game.prototype);
     game.hud = { showCaptureAlert: vi.fn(), showKillFeed: vi.fn(), playCoinAward: vi.fn() };
     game._roundClearCounts = Array.from({ length: 10 }, () => 0);
@@ -265,13 +265,27 @@ describe('Game cloud warning', () => {
     game._handleFullTeamCapture(1);
 
     expect(game._startFinalVictoryCelebration).toHaveBeenCalledWith(expect.any(Number));
+    // Round 11 follows (endless), with the team size kept; the overlay also shows the round's Fairy Dust.
     expect(game._scheduleRoundReset).toHaveBeenCalledWith(
       'All rounds completed!',
-      'Your team wins!',
+      expect.stringMatching(/^Your team wins!.*Fairy Dust/),
       expect.any(Number),
-      { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: false },
+      { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
       expect.any(Function),
       { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
+    );
+
+    // The second stage asks for a click to start round 11 (no "New Cycle" back to round 1).
+    game._roundResetPending = true;
+    game._showRoundOverlay = vi.fn();
+    const swap = globalThis.setTimeout.mock.calls.find(([, ms]) => ms === 3600)[0];
+    swap();
+    expect(game._roundResetClickOnly).toBe(true);
+    expect(game._showRoundOverlay).toHaveBeenCalledWith(
+      'ROUND 11',
+      expect.stringContaining('Endless rounds'),
+      null,
+      expect.objectContaining({ showClickHint: true, allowClickSkip: true }),
     );
 
     globalThis.setTimeout = prevSetTimeout;

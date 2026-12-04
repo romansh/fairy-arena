@@ -704,18 +704,25 @@ export class HUD {
     }
   }
 
-  updateRoundProgress(completed = 0, total = 10, clearCounts = []) {
+  /**
+   * `roundNumber`: the round being played. Past the last scripted round (endless rounds) every
+   * slot stays gold and the label shows the real round ("Round 7"); when omitted, the last one
+   * given is kept (the coin award refreshes the slots without it).
+   */
+  updateRoundProgress(completed = 0, total = 10, clearCounts = [], roundNumber = undefined) {
     this._ensureRoundSlots?.(total);
     if (!this._progressSlots?.length) return;
     const safeTotal = Math.max(1, Math.round(total) || 1);
     const completedClamped = THREE.MathUtils.clamp(Math.round(completed) || 0, 0, safeTotal);
+    if (roundNumber !== undefined) this._roundNumber = Math.round(Number(roundNumber)) || 0;
+    const endlessRound = this._roundNumber > safeTotal ? this._roundNumber : 0;
 
     // Game refreshes this every frame while paused; do the styling work only on change.
     let countsKey = '';
     for (let index = 0; index < this._progressSlots.length; index++) {
       countsKey += `${Math.max(0, Math.round(clearCounts?.[index] ?? 0))},`;
     }
-    const progressKey = `${completedClamped}|${safeTotal}|${this._progressSlots.length}|${countsKey}`;
+    const progressKey = `${completedClamped}|${safeTotal}|${this._progressSlots.length}|${countsKey}|${endlessRound}`;
     if (progressKey === this._roundProgressKey) return;
     this._roundProgressKey = progressKey;
 
@@ -755,7 +762,9 @@ export class HUD {
       }
     }
     if (this._roundLabelEl) {
-      this._roundLabelEl.textContent = `Round ${Math.min(completedClamped + 1, safeTotal)} / ${safeTotal}`;
+      this._roundLabelEl.textContent = endlessRound > 0
+        ? `Round ${endlessRound}`
+        : `Round ${Math.min(completedClamped + 1, safeTotal)} / ${safeTotal}`;
     }
     if (this._totalAttemptsBadge) {
       this._totalAttemptsBadge.textContent = `Attempts: ${totalAttempts}`;

@@ -580,7 +580,7 @@ export class MomentumWeapon {
       : origin;
     _beamVisStart.copy(visualStart);
     _beamVisEnd.copy(visualStart).addScaledVector(dir, hitDistance);
-    this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.color);
+    this._createBeamVisual(_beamVisStart, _beamVisEnd, power, scene, fairy.shotColor ?? fairy.color);
 
     return {
       owner: fairy,
@@ -593,7 +593,7 @@ export class MomentumWeapon {
       velocity: new THREE.Vector3(dir.x * LASER_PROJECTILE_SPEED, dir.y * LASER_PROJECTILE_SPEED, dir.z * LASER_PROJECTILE_SPEED),
       shooterId: fairy.id,
       power,
-      color: fairy.color,
+      color: fairy.shotColor ?? fairy.color,
       isPlayer: fairy.type === 'player',
       distance: hitDistance,
       burstIndex,
@@ -606,7 +606,7 @@ export class MomentumWeapon {
     const sideVector = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
     const sideSign = Math.sign(sideVector.x + sideVector.z) || 1;
 
-    const mesh = this._createPlasmaMesh(power, fairy.color || 0x00ffff);
+    const mesh = this._createPlasmaMesh(power, fairy.shotColor ?? (fairy.color || 0x00ffff));
     mesh.position.copy(origin);
     scene.add(mesh);
     this._plasmaBolts.push({

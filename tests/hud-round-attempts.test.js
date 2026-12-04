@@ -81,4 +81,23 @@ describe('HUD round attempts', () => {
 
     expect(payload).toMatchObject({ allyScore: 4, enemyScore: 1 });
   });
+
+  it('labels endless rounds with the real round and keeps it on refreshes without one', () => {
+    const hud = Object.create(HUD.prototype);
+    hud._syncCloudCounterHeight = () => {};
+    hud._progressSlots = Array.from({ length: 5 }, () => ({ style: {} }));
+    hud._progressCounts = Array.from({ length: 5 }, () => ({ style: {}, textContent: '' }));
+    hud._totalAttemptsBadge = { textContent: '' };
+    hud._roundLabelEl = { textContent: '' };
+
+    HUD.prototype.updateRoundProgress.call(hud, 4, 5, [1, 1, 1, 1, 0], 5);
+    expect(hud._roundLabelEl.textContent).toBe('Round 5 / 5');
+
+    HUD.prototype.updateRoundProgress.call(hud, 5, 5, [1, 1, 1, 1, 1], 7);
+    expect(hud._roundLabelEl.textContent).toBe('Round 7');
+    expect(hud._progressSlots.every((slot) => slot.style.background?.includes('#ffd54a'))).toBe(true);
+
+    HUD.prototype.updateRoundProgress.call(hud, 5, 5, [1, 1, 1, 1, 2]); // coin award refresh
+    expect(hud._roundLabelEl.textContent).toBe('Round 7');
+  });
 });

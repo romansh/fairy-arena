@@ -20,6 +20,10 @@
 // Rewarded revive rules (canOfferRevive)
 //  - ads must be available and not blocked (the adblock check is resolved once, early, and cached);
 //  - at most one offer per round.
+//
+// Rewarded "double the round's Fairy Dust" rules (canOfferDoubleReward)
+//  - ads available and not blocked, as above;
+//  - only in the break after a won round, at most one offer per break.
 
 /** Seconds of actual play (the player in control, game not paused) before the first midgame ad. */
 export const MIN_SESSION_GAMEPLAY_SEC = 45;
@@ -33,6 +37,15 @@ export const REVIVE_OFFER_COUNTDOWN_SEC = 4.5;
 /** After a declined offer the countdown keeps at least this long, so the note can be read. */
 export const REVIVE_DECLINED_MIN_COUNTDOWN_SEC = 1.5;
 
+/**
+ * How long the round-clear overlay stays up while the "double the Fairy Dust" offer is on it (it
+ * is ROUND_RESET_DELAY_MS, 2.8 s, without one): time to read the button and reach it.
+ */
+export const DOUBLE_REWARD_OFFER_SHOW_MS = 4500;
+
+/** After the double-reward ad settled, the overlay stays this long so the result can be read. */
+export const DOUBLE_REWARD_RESULT_SHOW_MS = 1600;
+
 export const MIDGAME_PLACEMENTS = Object.freeze({
   WIN: 'round_win',
   RETRY: 'round_retry',
@@ -40,6 +53,7 @@ export const MIDGAME_PLACEMENTS = Object.freeze({
 
 export const REWARDED_PLACEMENTS = Object.freeze({
   REVIVE: 'revive',
+  DOUBLE_REWARD: 'double_reward',
 });
 
 function finiteNonNegative(value, fallback = 0) {
@@ -59,6 +73,7 @@ export class AdPlacements {
     this._rewardedSinceRoundStart = false; // a rewarded ad was shown since the last round start (revive)
     this._midgameRequestedInBreak = false;
     this._reviveOfferedThisRound = false;
+    this._doubleRewardOfferedInBreak = false;
     this._adblock = null; // null = not known yet
   }
 
@@ -77,6 +92,7 @@ export class AdPlacements {
     this._breakCounted = true;
     this._rewardedInBreak = false;
     this._midgameRequestedInBreak = false;
+    this._doubleRewardOfferedInBreak = false;
   }
 
   /** The next round (or a retry) started: the break is over and the new round may offer a revive again. */
@@ -108,6 +124,10 @@ export class AdPlacements {
 
   noteReviveOffered() {
     this._reviveOfferedThisRound = true;
+  }
+
+  noteDoubleRewardOffered() {
+    this._doubleRewardOfferedInBreak = true;
   }
 
   /** Result of the one-time adblock check. Anything but `true` counts as "no adblock". */
@@ -163,6 +183,16 @@ export class AdPlacements {
     if (this._adblock === null) return deny('adblock-unknown');
     if (this._adblock === true) return deny('adblock');
     if (this._reviveOfferedThisRound) return deny('already-offered');
+    return { allowed: true };
+  }
+
+  /** May the "double the round's Fairy Dust" offer be shown on the round-clear overlay? { allowed, reason }. */
+  canOfferDoubleReward({ adsAvailable = false } = {}) {
+    if (this._breakKind !== 'win') return deny('not-in-win-break');
+    if (adsAvailable !== true) return deny('ads-unavailable');
+    if (this._adblock === null) return deny('adblock-unknown');
+    if (this._adblock === true) return deny('adblock');
+    if (this._doubleRewardOfferedInBreak) return deny('already-offered');
     return { allowed: true };
   }
 }

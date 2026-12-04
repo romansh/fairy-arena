@@ -3,6 +3,7 @@
 // overlay (same look as the other round messages).
 
 import { buildRewardedOfferButton, buildRewardedOfferSlot, REVIVE_OFFER_ID } from './rewardedOffer.js';
+import { buildNewBestLine, buildRoundRewardLine } from './roundReward.js';
 
 export const LOSS_SCREEN_TITLES = {
   cloud: 'The cloud caught you',
@@ -75,11 +76,14 @@ function escapeHtml(text) {
  * Title and subtitle markup for Game's round overlay. The countdown line carries
  * data-role="loss-countdown" so Game can update it every second. `offer` ({ label, id? }) adds
  * the rewarded button in its slot between the tip and the countdown (see rewardedOffer.js).
+ * `reward` (see roundReward.js) adds the Fairy Dust line, `newBestRound` the record line above
+ * the stats.
  */
-export function buildLossScreen({ cause = 'cloud', stats = {}, tip = '', remainingSec = 0, touch = false, offer = null } = {}) {
-  const lines = [
-    `<span style="display:block;color:#fff0d1;font-size:clamp(16px,2.6vw,22px);font-weight:900;letter-spacing:0.6px">${escapeHtml(formatLossStats(stats))}</span>`,
-  ];
+export function buildLossScreen({ cause = 'cloud', stats = {}, tip = '', remainingSec = 0, touch = false, offer = null, reward = null, newBestRound = 0 } = {}) {
+  const lines = [];
+  if (newBestRound > 0) lines.push(buildNewBestLine(newBestRound));
+  lines.push(`<span style="display:block;color:#fff0d1;font-size:clamp(16px,2.6vw,22px);font-weight:900;letter-spacing:0.6px">${escapeHtml(formatLossStats(stats))}</span>`);
+  if (reward) lines.push(buildRoundRewardLine(reward));
   if (tip) {
     lines.push(`<span style="display:block;margin-top:10px;font-size:clamp(14px,2vw,17px);font-weight:800;opacity:0.92">Tip: ${escapeHtml(tip)}</span>`);
   }

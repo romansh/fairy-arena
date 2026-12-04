@@ -28,7 +28,10 @@ const BUTTON_STYLE = [
   'display:inline-block',
   'box-sizing:border-box',
   'min-height:56px',
-  'max-width:92%',
+  // Its own line of text at any usual size: the slot is as narrow as the overlay's widest text
+  // line, so a share of it (or shrinking as a flex item) wrapped the label on wide screens.
+  'max-width:min(92vw,560px)',
+  'flex-shrink:0',
   'padding:12px 30px',
   'border:2px solid rgba(255,240,209,0.92)',
   'border-radius:16px',

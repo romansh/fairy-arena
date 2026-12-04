@@ -3,8 +3,11 @@
  * `#click-prompt`). It only shows copy and toggles visibility; the start itself is not handled
  * here. The whole screen ignores the pointer, so a click on PLAY or anywhere else reaches the
  * canvas, where Input turns it into the one start gesture (round start, pointer lock request,
- * audio unlock). The mouse is tracked only to light up PLAY under the cursor.
+ * audio unlock). The mouse is tracked only to light up PLAY under the cursor. The one exception
+ * is the Fairy Dust strip (LookStrip, `data-role="meta"`), which takes clicks to pick a look.
  */
+
+import { LookStrip } from './LookStrip.js';
 
 const SVG_OPEN = '<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false">';
 
@@ -20,12 +23,13 @@ export const TITLE_ICONS = Object.freeze({
   cloud: `${SVG_OPEN}<path d="M15 34h21a8 8 0 0 0 1.6-15.8A11 11 0 0 0 16.4 16.3 9 9 0 0 0 15 34z"/><path d="M3 45l11-9m.5 0l-1.4 6.6M14.5 36l-6.6-1.4" class="warm"/></svg>`,
 });
 
-const ROLES = ['play', 'alt', 'steer-icon', 'steer-text', 'aim-icon', 'aim-text', 'cloud-icon', 'cloud-text'];
+const ROLES = ['play', 'alt', 'steer-icon', 'steer-text', 'aim-icon', 'aim-text', 'cloud-icon', 'cloud-text', 'meta'];
 
 export class TitleScreen {
   constructor(root = globalThis.document?.getElementById?.('click-prompt') ?? null, {
     canvas = globalThis.document?.getElementById?.('game-canvas') ?? null,
     onPlayActivated = null,
+    onLookPicked = null,
   } = {}) {
     this._root = root;
     this._canvas = canvas;
@@ -43,6 +47,7 @@ export class TitleScreen {
     this._el.play?.addEventListener?.('click', this._onPlayClick);
     this._setIcon('aim-icon', TITLE_ICONS.aim);
     this._setIcon('cloud-icon', TITLE_ICONS.cloud);
+    this._lookStrip = new LookStrip(this._el.meta, { onPick: (id) => onLookPicked?.(id) });
   }
 
   get visible() { return this._visible; }
@@ -69,6 +74,15 @@ export class TitleScreen {
     this._setText('cloud-text', copy.cloudText);
     this._setText('alt', copy.startAlt);
     this._setIcon('steer-icon', TITLE_ICONS[copy.steerIcon] ?? TITLE_ICONS.mouse);
+  }
+
+  /** Balance, best round and looks (Cosmetics.buildLookStripModel); hidden for a brand-new player. */
+  setMeta(model) {
+    this._lookStrip?.render(model);
+  }
+
+  flashLook(id, action) {
+    this._lookStrip?.flash(id, action);
   }
 
   _setText(role, text) {
@@ -105,5 +119,6 @@ export class TitleScreen {
   dispose() {
     this.setVisible(false);
     this._el.play?.removeEventListener?.('click', this._onPlayClick);
+    this._lookStrip?.dispose();
   }
 }

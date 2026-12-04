@@ -16,6 +16,7 @@ export class Fairy extends Entity {
     super();
     this.type = 'fairy';
     this.color = color;
+    this.shotColor = null; // colour of this fairy's shots when not its team colour (the player's look)
     this.radius = FAIRY_RADIUS;
     this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
     this.aimCollisionRadius = FAIRY_AIM_COLLISION_RADIUS;

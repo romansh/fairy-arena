@@ -5,11 +5,12 @@ export class StartFlowController {
    * @param {object} [options]
    * @param {TitleScreen} [options.titleScreen] the view of the attract state (default: the page's #click-prompt)
    * @param {() => void} [options.onPlayActivated] PLAY was activated without a pointer (assistive tech, a script)
+   * @param {(id: string) => void} [options.onLookPicked] a look was clicked in the title screen's Fairy Dust strip
    */
-  constructor({ titleScreen = null, onPlayActivated = null } = {}) {
+  constructor({ titleScreen = null, onPlayActivated = null, onLookPicked = null } = {}) {
     this.state = 'attract';
     this._overlaySuppressed = false;
-    this._title = titleScreen ?? new TitleScreen(undefined, { onPlayActivated });
+    this._title = titleScreen ?? new TitleScreen(undefined, { onPlayActivated, onLookPicked });
     this._transitionTimer = 0;
     this._firstShotQueued = false;
     this._applyState();
@@ -18,6 +19,15 @@ export class StartFlowController {
   /** Copy of the title screen for the current input mode (see controlCopy.getControlCopy). */
   setControlCopy(copy) {
     this._title.setCopy(copy);
+  }
+
+  /** Fairy Dust strip of the title screen (see TitleScreen.setMeta). */
+  setMeta(model) {
+    this._title.setMeta?.(model);
+  }
+
+  flashLook(id, action) {
+    this._title.flashLook?.(id, action);
   }
 
   setOverlaySuppressed(active = false) {

@@ -37,7 +37,7 @@ import { FIXED_TEAM_COUNT, normalizeRuntimeTuning, loadRuntimeTuning, saveRuntim
 import { loadArenaConfigFromStorage, normalizeArenaConfig, saveArenaConfigToStorage, getFileArenaConfigDefaults } from './ArenaConfig.js';
 import { clamp } from '../utils/math.js';
 import { getArenaFloorY, applyWallSteerAssist } from './Physics.js';
-import { computeCloudDifficulty, applyCloudDifficulty } from './Difficulty.js';
+import { computeCloudDifficulty, applyCloudDifficulty, getRoundBotSpeedMultiplier } from './Difficulty.js';
 import { chooseSpawnHeading } from '../arena/SpawnSystem.js';
 import { PLAYER_SPAWN_PROTECTION_DURATION } from '../constants.js';
 import { recolorFairyMesh } from '../utils/ProceduralModels.js';
@@ -52,10 +52,17 @@ import {
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { createAdBreaks } from '../systems/AdBreaks.js';
-import { REWARDED_PLACEMENTS, REVIVE_OFFER_COUNTDOWN_SEC, REVIVE_DECLINED_MIN_COUNTDOWN_SEC } from '../systems/AdPlacements.js';
+import {
+  REWARDED_PLACEMENTS,
+  REVIVE_OFFER_COUNTDOWN_SEC,
+  REVIVE_DECLINED_MIN_COUNTDOWN_SEC,
+  DOUBLE_REWARD_OFFER_SHOW_MS,
+  DOUBLE_REWARD_RESULT_SHOW_MS,
+} from '../systems/AdPlacements.js';
 import {
   buildRewardedOfferButton,
   buildRewardedOfferNote,
+  buildRewardedOfferSlot,
   REWARDED_OFFER_BUTTON_ROLE,
   REWARDED_OFFER_SLOT_ROLE,
   REVIVE_OFFER_ID,
@@ -64,6 +71,17 @@ import {
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
+import { META_EVENTS, MetaProgress } from '../meta/MetaProgress.js';
+import { readWithLegacyCopy } from '../meta/Profile.js';
+import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
+import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
+import {
+  buildRoundRewardLine,
+  buildRoundRewardInner,
+  ROUND_REWARD_ROLE,
+  DOUBLE_REWARD_OFFER_ID,
+  formatDoubleRewardLabel,
+} from '../ui/roundReward.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -142,9 +160,7 @@ const CLOUD_BEEP_INTERVAL_FAR_MS = 1600;
 const CLOUD_BEEP_INTERVAL_NEAR_MS = 700;
 const CLOUD_BEEP_VOLUME_SCALE = 0.8;
 
-const ROUND_PROGRESS_STORAGE_KEY = 'fairy-arena-round-progress';
 const ROUND_PROGRESS_MAX_WINS = 10;
-const ROUND_SPEED_STEP = 0.10;
 const ROUND_RESET_DELAY_MS = 2800;
 const FINAL_CYCLE_DELAY_MS = 7600;
 const FINAL_CYCLE_MESSAGE_SWAP_MS = 3600;
@@ -328,7 +344,10 @@ export class Game {
   _setupUi() {
     // ui
     this.hud = new HUD(this.renderer);
-    this.startFlow = new StartFlowController({ onPlayActivated: () => this._startRoundFromTitleActivation() });
+    this.startFlow = new StartFlowController({
+      onPlayActivated: () => this._startRoundFromTitleActivation(),
+      onLookPicked: (id) => this._handleLookPick(id),
+    });
     this.respawnFlow = new RespawnController();
     this.screenEffects = new ScreenEffects();
     this.scoring = new ScoringSystem();
@@ -404,6 +423,7 @@ export class Game {
     this._runtimeTuningSaveTimer = null;
     this._runtimeTuningSavePromise = null;
     this._currentTeamSize = this._loadPersistedCurrentTeamSize();
+    this._endlessRounds = this._loadPersistedEndlessRounds(); // rounds played past the last scripted one
     this._pointerUnlockGraceUntil = 0;
     this._pointerRelockAfter = 0;
     this._pauseResumePending = false;
@@ -451,10 +471,11 @@ export class Game {
       KNOCKBACK_TRAIL_MAX_LENGTH_METERS,
     );
     this._syncAudioPreferencesToRuntimeTuning();
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
     this.startFlow?.setRoundIntro?.(this._getRoundNumber());
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     this._setupOnboarding();
+    this._setupMetaProgress();
 
     this.input.onPointerLockChange((isLocked) => {
       this._handlePointerLockChange(isLocked);
@@ -537,7 +558,7 @@ export class Game {
     if (!auto && this._lastPauseToggleAt && (_now - this._lastPauseToggleAt) < 600) return;
     this.hud?.show?.();
     this._updateTeamObjectivesUI();
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
     this.hud?.setIntroHintsVisible?.(this.startFlow?.shouldSpectate?.() === true);
     this._setPointerLockHintMessage();
     const wasFreeSpectator = this._freeSpectatorState?.active === true;
@@ -872,6 +893,119 @@ export class Game {
     if (!reachedMastery) return;
     this.platform?.happyTime?.();
     this.analytics?.track?.('game_complete');
+  }
+
+  // --- meta progression: Fairy Dust, fairy looks, best round (logic in src/meta) ---
+
+  _getMeta() {
+    this._meta ??= new MetaProgress({
+      storage: this._getMetaStorage(),
+      legacyStorage: getSafeLocalStorage(),
+      analytics: this.analytics,
+    });
+    return this._meta;
+  }
+
+  _setupMetaProgress() {
+    this._getMeta();
+    this._syncTitleMeta();
+    // On CrazyGames the data module only answers once the SDK has started; until then the
+    // platform store reads the page's localStorage. Re-read both saves once it is ready.
+    Promise.resolve(this._platformReady)
+      .then(() => this._reconcileStoredProgress())
+      .catch(() => {});
+  }
+
+  /**
+   * The platform store became authoritative: the profile is merged (see ProfileStore.reconcile),
+   * the round progress is re-read while nothing has been played yet, and both are written back,
+   * which also copies a save that only exists in the fallback into the store.
+   */
+  _reconcileStoredProgress() {
+    this._getMeta().reconcile();
+    const untouched = this._roundOutcomeSeen !== true && this.startFlow?.shouldSpectate?.() !== false;
+    if (untouched) {
+      const teamSizeBefore = this._getCurrentTeamSize();
+      const saved = this._readRoundProgress();
+      this._currentTeamSize = saved.teamSize;
+      this._endlessRounds = saved.endlessRounds;
+      this._roundClearCounts = saved.clearCounts;
+      // A roster already built (or queued) for the old team size is rebuilt on the title screen.
+      const rosterBuilt = (this.bots?.length ?? 0) > 0 || (this._botCreationQueue?.length ?? 0) > 0;
+      if (rosterBuilt && this._getCurrentTeamSize() !== teamSizeBefore) this._resetCombatLoop({ rebuildBots: true });
+    }
+    this._persistRoundProgress();
+    this._refreshPlayerLook();
+    this._syncTitleMeta();
+  }
+
+  /** Balance, best round and the looks on the title screen. */
+  _syncTitleMeta() {
+    this.startFlow?.setMeta?.(this._getMeta().stripModel());
+  }
+
+  /** The round ended (won or lost): pays its Fairy Dust once and records the best round. */
+  _settleRoundMeta(won) {
+    this._roundOutcomeSeen = true;
+    const record = this._getMeta().settleRound({
+      won,
+      roundNumber: this._getRoundNumber(),
+      stats: this._getRoundStats().snapshot(),
+      score: this.scoring?.score ?? 0,
+    });
+    this._syncTitleMeta();
+    return record;
+  }
+
+  _buildRoundRewardMarkup(record) {
+    const view = this._getMeta().rewardView(record);
+    return view ? buildRoundRewardLine(view) : '';
+  }
+
+  /**
+   * The reward of the round that ended last: { round, won, amount, bonus, doubled, total },
+   * or null before the first round ended.
+   */
+  getLastRoundReward() {
+    return this._getMeta().getLastReward();
+  }
+
+  /**
+   * Seam for the rewarded-ad button: pays the Fairy Dust of the round that just ended a second
+   * time and updates the reward line on screen and the title-screen balance. Once per round;
+   * returns the bonus granted (0 when there is nothing to double or it was doubled already).
+   * @returns {number}
+   */
+  doubleLastRoundReward() {
+    const bonus = this._getMeta().doubleLastReward();
+    if (bonus > 0) {
+      const line = this._roundOverlay?.querySelector?.(`[data-role="${ROUND_REWARD_ROLE}"]`);
+      const view = this._getMeta().rewardView();
+      if (line && view) line.innerHTML = buildRoundRewardInner(view);
+      this._syncTitleMeta();
+    }
+    return bonus;
+  }
+
+  /** A click on a look in the title-screen strip: select it, buy it, or shake it when locked. */
+  _handleLookPick(id) {
+    const result = this._getMeta().pickLook(id);
+    if (result.action === 'bought' || result.changed) {
+      this._refreshPlayerLook();
+      this.audio?.play?.(result.action === 'bought' ? 'uiPop' : 'uiClick', 0.2);
+    }
+    this.startFlow?.flashLook?.(id, result.action);
+    this._syncTitleMeta();
+    return result;
+  }
+
+  /** Puts the selected look on the player's fairy: waist ring, wand star and shot colour. */
+  _refreshPlayerLook() {
+    const player = this.player;
+    if (!player) return;
+    const look = this._getMeta().look;
+    player.shotColor = nextShotColor(look);
+    applyLookToFairyMesh(player.mesh, look, TEAM_COLORS[0]);
   }
 
   /** Shows the on-screen pause button only while a pause is possible (not in attract / overlays). */
@@ -1708,6 +1842,7 @@ export class Game {
   applyArenaConfig(nextConfig) {
     const previousRoundLimit = this._getRoundLimit();
     const previousTeamSize = this._getCurrentTeamSize();
+    const previousRoundNumber = this._getRoundNumber();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
     saveArenaConfigToStorage(this.arenaConfig);
     this.environmentBuilder.rebuild(this.arenaConfig);
@@ -1715,7 +1850,8 @@ export class Game {
 
     if (previousRoundLimit !== this._getRoundLimit()) {
       this._ensureRoundClearCountsLength();
-      this._currentTeamSize = clamp(this._getCurrentTeamSize(), this._getInitialTeamSize(), this._getProgressMaxTeamSize());
+      // Same round as before under the new limit (it may now be an endless round, or a scripted one again).
+      this._setRoundNumber(previousRoundNumber);
       this._persistRoundProgress();
       if (this._running && this._getCurrentTeamSize() !== previousTeamSize) {
         this._resetCombatLoop({ rebuildBots: true });
@@ -1850,6 +1986,7 @@ export class Game {
 
     this.allFairies.push(this.player);
     this.renderer.add(this.player.mesh);
+    this._refreshPlayerLook();
 
     // Queue bot creation instead of creating immediately to avoid frame stalls.
     // A loader drains the queue with createQueuedBots() before the first frame;
@@ -1953,35 +2090,32 @@ export class Game {
     return this.runtimeTuning?.initialTeamSize ?? 3;
   }
 
+  /**
+   * Store of the round progress and the profile: platform.storage (the portal's data module on
+   * CrazyGames, localStorage elsewhere), or the page's localStorage without a platform.
+   */
+  _getMetaStorage() {
+    const storage = this.platform?.storage;
+    if (storage && typeof storage.getItem === 'function' && typeof storage.setItem === 'function') return storage;
+    return getSafeLocalStorage();
+  }
+
+  /** The saved round progress (see RoundProgress.parseRoundProgress); an old localStorage save is copied over once. */
+  _readRoundProgress() {
+    const text = readWithLegacyCopy(this._getMetaStorage(), getSafeLocalStorage(), ROUND_PROGRESS_STORAGE_KEY);
+    return parseRoundProgress(text, { initialTeamSize: this._getInitialTeamSize(), roundLimit: this._getRoundLimit() });
+  }
+
   _loadPersistedCurrentTeamSize() {
-    const fallback = this._getInitialTeamSize();
-    const maxTeamSize = this._getProgressMaxTeamSize();
-    const storage = getSafeLocalStorage();
-    if (!storage?.getItem) return fallback;
-    try {
-      const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
-      const teamSize = Math.round(value?.currentTeamSize ?? fallback);
-      if (!Number.isFinite(teamSize)) return fallback;
-      return clamp(teamSize, 1, maxTeamSize);
-    } catch {
-      return fallback;
-    }
+    return this._readRoundProgress().teamSize;
+  }
+
+  _loadPersistedEndlessRounds() {
+    return this._readRoundProgress().endlessRounds;
   }
 
   _loadRoundClearCounts() {
-    const roundLimit = this._getRoundLimit();
-    const storage = getSafeLocalStorage();
-    if (!storage?.getItem) return Array.from({ length: roundLimit }, () => 0);
-    try {
-      const value = JSON.parse(storage.getItem(ROUND_PROGRESS_STORAGE_KEY) || 'null');
-      const source = Array.isArray(value?.roundClearCounts) ? value.roundClearCounts : [];
-      return Array.from({ length: roundLimit }, (_, index) => {
-        const count = Math.round(source[index] ?? 0);
-        return Number.isFinite(count) && count > 0 ? count : 0;
-      });
-    } catch {
-      return Array.from({ length: roundLimit }, () => 0);
-    }
+    return this._readRoundProgress().clearCounts;
   }
 
   _getRoundLimit() {
@@ -2007,33 +2141,66 @@ export class Game {
   _recordRoundClear(roundIndex) {
     this._ensureRoundClearCountsLength();
     const safeIndex = clamp(roundIndex, 0, this._getRoundLimit() - 1);
+    // Endless rounds have no slot of their own: the row stays as the scripted rounds left it.
+    if (roundIndex > safeIndex) return safeIndex;
     this._roundClearCounts[safeIndex] = Math.max(0, Math.round(this._roundClearCounts[safeIndex] ?? 0)) + 1;
     return safeIndex;
   }
 
   _persistRoundProgress() {
     this._ensureRoundClearCountsLength();
-    const storage = getSafeLocalStorage();
+    const storage = this._getMetaStorage();
     if (storage?.setItem) {
-      storage.setItem(ROUND_PROGRESS_STORAGE_KEY, JSON.stringify({
-        currentTeamSize: this._getCurrentTeamSize(),
+      storage.setItem(ROUND_PROGRESS_STORAGE_KEY, serializeRoundProgress({
+        teamSize: this._getCurrentTeamSize(),
         completedRounds: this._getCompletedRoundCount(),
         roundLimit: this._getRoundLimit(),
-        roundClearCounts: this._roundClearCounts,
+        clearCounts: this._roundClearCounts,
+        endlessRounds: this._getEndlessRounds(),
+        roundNumber: this._getRoundNumber(),
       }));
     }
-    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+    this._syncRoundProgressHud();
+  }
+
+  /** The HUD's round chip: one slot per scripted round, the real round number past them. */
+  _syncRoundProgressHud() {
+    this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts, this._getRoundNumber());
   }
 
   _resetRoundProgress() {
     this._currentTeamSize = this._getInitialTeamSize();
+    this._endlessRounds = 0;
     this._roundClearCounts = Array.from({ length: this._getRoundLimit() }, () => 0);
     this._persistRoundProgress();
   }
 
+  /** Next round: one more fairy per team up to the cap, then endless rounds at the cap. */
   _advanceRoundProgress() {
-    this._currentTeamSize = Math.min(this._getCurrentTeamSize() + 1, this._getProgressMaxTeamSize());
+    if (this._getCurrentTeamSize() < this._getProgressMaxTeamSize()) {
+      this._currentTeamSize = this._getCurrentTeamSize() + 1;
+    } else {
+      this._currentTeamSize = this._getProgressMaxTeamSize();
+      this._endlessRounds = this._getEndlessRounds() + 1;
+      this._getMeta().noteEndlessRound(this._getRoundNumber());
+    }
     this._persistRoundProgress();
+  }
+
+  /**
+   * Sets the round progress to `roundNumber` for the current round limit (team size up to the
+   * cap, endless rounds past it). Used when the round limit changes under a running game.
+   */
+  _setRoundNumber(roundNumber) {
+    const round = Math.max(1, Math.round(roundNumber) || 1);
+    const limit = this._getRoundLimit();
+    this._currentTeamSize = this._getInitialTeamSize() + Math.min(round, limit) - 1;
+    this._endlessRounds = Math.max(0, round - limit);
+  }
+
+  _getEndlessRounds() {
+    const value = Math.round(this._endlessRounds ?? 0);
+    return Number.isFinite(value) && value > 0 ? value : 0;
   }
 
   _getDesiredTeamCount() {
@@ -2045,7 +2212,7 @@ export class Game {
   }
 
   _getRoundIndex() {
-    return Math.max(0, this._getCurrentTeamSize() - this._getInitialTeamSize());
+    return Math.max(0, this._getCurrentTeamSize() - this._getInitialTeamSize()) + this._getEndlessRounds();
   }
 
   _getCompletedRoundCount() {
@@ -2068,6 +2235,8 @@ export class Game {
 
   _getRoundAdvanceCopy(roundNumber = this._getRoundNumber()) {
     const safeRound = Math.max(2, Math.round(roundNumber) || 2);
+    // Past the last scripted round the team size stays: no "+1 Fairy per team".
+    if (safeRound > this._getRoundLimit()) return getEndlessAdvanceCopy(safeRound, this._getRoundLimit());
     const scripted = ROUND_ADVANCE_COPY[safeRound];
     if (scripted) return scripted;
     return {
@@ -2077,13 +2246,19 @@ export class Game {
     };
   }
 
-  _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber()) {
+  /**
+   * `rewardLine`: the Fairy Dust line of the round just won. It goes first and replaces the
+   * optional third line, so the overlay is never taller than before (it shares the screen with
+   * the round-win alert below it).
+   */
+  _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber(), rewardLine = '') {
     const copy = this._getRoundAdvanceCopy(roundNumber);
     const lines = [
+      rewardLine,
       `<span style="display:block;font-size:30px;font-weight:900;letter-spacing:1.2px">${copy.line1}</span>`,
       `<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line2}</span>`,
     ];
-    if (copy.line3) {
+    if (copy.line3 && !rewardLine) {
       lines.push(`<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line3}</span>`);
     }
     return lines.join('');
@@ -2230,9 +2405,9 @@ export class Game {
     }
   }
 
-  // Per-round flight speed growth. Applies to bots only (see _getBotFlightSpeed).
+  // Per-round flight speed growth. Applies to bots only (see _getBotFlightSpeed); capped in endless rounds.
   _getRoundFlightSpeedMultiplier() {
-    return 1 + this._getRoundIndex() * ROUND_SPEED_STEP;
+    return getRoundBotSpeedMultiplier(this._getRoundIndex(), this._getRoundLimit());
   }
 
   // Player flight speed: the tuning value as is. It no longer grows per round;
@@ -2503,6 +2678,7 @@ export class Game {
 
   _getTrailPalette(entity) {
     const teamId = entity === this.player ? 0 : (entity?.teamId ?? null);
+    if (entity === this.player && this._meta?.look?.trailPalette) return this._meta.look.trailPalette;
     if (teamId === 0) {
       return {
         startColor: '#f4ffff',
@@ -2878,6 +3054,7 @@ export class Game {
     if (this.player) {
       this.player.color = TEAM_COLORS[0];
       if (this.player.mesh) recolorFairyMesh(this.player.mesh, TEAM_COLORS[0]);
+      this._refreshPlayerLook();
     }
 
     for (const bot of this.bots) {
@@ -3055,9 +3232,20 @@ export class Game {
     this._noteRoundOutcome(teamId === 1); // mercy rule: enemy team captured = player won
     if (teamId === 1) {
       const completedAfterWin = clamp(this._getCompletedRoundCount() + 1, 0, roundLimit);
-      const reachedMastery = completedAfterWin >= roundLimit;
+      // The final celebration marks clearing the last scripted round; endless rounds follow it.
+      const endlessRound = this._getRoundNumber() > roundLimit;
+      const reachedMastery = !endlessRound && completedAfterWin >= roundLimit;
       const nextRound = this._getRoundNumber() + 1;
-      this.hud?.showCaptureAlert?.('No enemies left. Round clear!', teamColor, 'round-win');
+      const rewardLine = this._buildRoundRewardMarkup(this._settleRoundMeta(true));
+      const enterNextRound = () => {
+        this._advanceRoundProgress();
+        this.startFlow?.setRoundIntro?.(this._getRoundNumber());
+      };
+      // The round overlay below says it ("ROUND CLEAR!" above the reward): a separate alert on
+      // top of it duplicated the message and, in small portal frames, sat on the reward line and
+      // the offer button. Older alerts still go, as the high-priority alert used to do.
+      this.hud?.clearAlerts?.();
+      const clearLine = `<span style="display:block;margin-bottom:6px;font-size:clamp(15px,2.4vw,21px);font-weight:900;letter-spacing:2px;color:${this._getTeamColorHex({ teamId: 0 })}">ROUND CLEAR!</span>`;
       this._notePlatformRoundWin(completedAfterWin, roundLimit, reachedMastery);
       this._spawnTreeFireworks();
       const fallbackSlot = Math.max(0, completedAfterWin - 1);
@@ -3067,13 +3255,10 @@ export class Game {
         this._startFinalVictoryCelebration(FINAL_CYCLE_DELAY_MS);
         this._scheduleRoundReset(
           'All rounds completed!',
-          'Your team wins!',
+          `Your team wins!${rewardLine}`,
           FINAL_CYCLE_DELAY_MS,
-          { rebuildBots: true, resetScore: false, resetTeamSize: true, autoStartRound: false },
-          () => {
-            this._resetRoundProgress();
-            this.startFlow?.setRoundIntro?.(1);
-          },
+          { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
+          enterNextRound,
           { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
         );
         this._cycleMessageTimer = setTimeout(() => {
@@ -3084,8 +3269,8 @@ export class Game {
           }
           this._roundResetClickOnly = true;
           this._showRoundOverlay(
-            'New Cycle Begins',
-            '',
+            `ROUND ${nextRound}`,
+            this._buildRoundAdvanceSubtitle(nextRound, rewardLine),
             null,
             {
               transparentBackdrop: true,
@@ -3099,17 +3284,17 @@ export class Game {
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
       }
+      // Rewarded "double the Fairy Dust" offer under the reward line, when the ad policy allows one.
+      const doubleOffer = this._createDoubleRewardOffer();
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
-        this._buildRoundAdvanceSubtitle(nextRound),
-        ROUND_RESET_DELAY_MS,
+        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildDoubleRewardOfferSlot(doubleOffer)),
+        doubleOffer ? DOUBLE_REWARD_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
-        () => {
-          this._advanceRoundProgress();
-          this.startFlow?.setRoundIntro?.(this._getRoundNumber());
-        },
+        doubleOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(doubleOffer); } : enterNextRound,
         { overlayOptions: { showClickHint: false, allowClickSkip: false } },
       );
+      if (doubleOffer) this._openDoubleRewardOffer(doubleOffer);
       return;
     }
 
@@ -3141,6 +3326,7 @@ export class Game {
     this._lastLossTip = tip;
     const offer = this._createReviveOffer(cause);
     const countdownSec = offer ? REVIVE_OFFER_COUNTDOWN_SEC : LOSS_SCREEN_AUTO_CONTINUE_SEC;
+    const reward = this._settleRoundMeta(false);
     const { title, subtitle } = buildLossScreen({
       cause,
       stats: this._getRoundStats().snapshot(),
@@ -3148,6 +3334,8 @@ export class Game {
       remainingSec: countdownSec,
       touch,
       offer,
+      reward: this._getMeta().rewardView(reward),
+      newBestRound: this._getMeta().newBestRoundOf(reward),
     });
     this._scheduleRoundReset(
       title,
@@ -3213,6 +3401,7 @@ export class Game {
     button.blur?.(); // a focused button would be clicked again by Space
     if (button.disabled) return;
     if (button.dataset?.offer === REVIVE_OFFER_ID) this._startReviveOffer();
+    else if (button.dataset?.offer === DOUBLE_REWARD_OFFER_ID) this._startDoubleRewardOffer();
   }
 
   /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
@@ -3275,6 +3464,7 @@ export class Game {
 
     this._getLives().grantLife(1);
     this._undoCloudLossBookkeeping();
+    this._meta?.resumeRound(); // the round's end pays the rest of its Fairy Dust
 
     // Leave the break: nothing of the retry reset runs.
     this._roundResetPending = false;
@@ -3310,6 +3500,65 @@ export class Game {
       this._consecutiveRoundLosses = Math.max(0, (this._consecutiveRoundLosses ?? 0) - 1);
       this._roundOutcomeNoted = false;
     }
+  }
+
+  // --- rewarded ads: double the round's Fairy Dust on the round-clear overlay ---------------------
+  //
+  // Same flow as the revive: one button in the overlay's offer slot, the pointer lock given back
+  // while it is up. The overlay still ends on its own timer; only while the ad is being requested
+  // (and watched) it waits, then stays a moment so the doubled amount can be read.
+
+  /** The offer for this round clear, or null when none is allowed (no ads, adblock, nothing to double). */
+  _createDoubleRewardOffer() {
+    const ads = this._getAdBreaks();
+    const reward = this.getLastRoundReward();
+    if (!ads || !(reward?.amount > 0) || reward.doubled) return null;
+    const decision = ads.placements.canOfferDoubleReward({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!decision.allowed) return null;
+    ads.placements.noteDoubleRewardOffered();
+    this.analytics?.track?.(META_EVENTS.DOUBLE_OFFERED, { round: reward.round, amount: reward.amount });
+    return { id: DOUBLE_REWARD_OFFER_ID, label: formatDoubleRewardLabel(reward.amount), state: 'ready', releasedLock: false };
+  }
+
+  _buildDoubleRewardOfferSlot(offer) {
+    if (!offer) return '';
+    return buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label }), { marginTop: 10 });
+  }
+
+  /** The offer is on screen: a captured mouse cannot click it, so the lock is given back (see _openReviveOffer). */
+  _openDoubleRewardOffer(offer) {
+    this._doubleRewardOffer = offer;
+    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
+    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
+  }
+
+  /** The button was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
+  _startDoubleRewardOffer() {
+    const offer = this._doubleRewardOffer;
+    if (!offer || offer.state !== 'ready' || this._roundResetPending !== true || !this._roundResetTimer) return;
+    offer.state = 'busy';
+    clearTimeout(this._roundResetTimer);
+    this._roundResetTimer = null;
+    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._requestRewardedOffer(
+      REWARDED_PLACEMENTS.DOUBLE_REWARD,
+      () => this._finishDoubleRewardOffer(offer, true),
+      () => this._finishDoubleRewardOffer(offer, false),
+    );
+  }
+
+  /** Pays on a watched ad only; the button goes either way and the overlay moves on by itself. */
+  _finishDoubleRewardOffer(offer, rewarded) {
+    if (rewarded) this.doubleLastRoundReward(); // once per round, also if the round moved on meanwhile
+    if (this._doubleRewardOffer !== offer) return;
+    offer.state = 'done';
+    this._setRewardedOfferSlot(rewarded ? '' : buildRewardedOfferNote());
+    const proceed = this._pendingResetCallback;
+    if (this._roundResetPending !== true || this._roundResetTimer || !proceed) return;
+    this._roundResetTimer = setTimeout(() => {
+      this._roundResetTimer = null;
+      if (this._pendingResetCallback === proceed) proceed();
+    }, DOUBLE_REWARD_RESULT_SHOW_MS);
   }
 
   /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
@@ -3490,6 +3739,7 @@ export class Game {
     this.runtimeTuning = normalizeRuntimeTuning(nextTuning);
     if (prevInitialTeamSize !== this._getInitialTeamSize()) {
       this._currentTeamSize = this._getInitialTeamSize();
+      this._endlessRounds = 0;
     } else {
       this._currentTeamSize = clamp(this._getCurrentTeamSize(), 1, this._getProgressMaxTeamSize());
     }
@@ -3537,7 +3787,7 @@ export class Game {
       if (this._frozenSince == null) this._frozenSince = performance.now();
       this.hud?.show?.();
       this._updateTeamObjectivesUI();
-      this.hud?.updateRoundProgress?.(this._getCompletedRoundCount(), this._getRoundLimit(), this._roundClearCounts);
+      this._syncRoundProgressHud();
       this.hud?.setCrosshairVisible?.(false);
       this.touchStick?.hide?.();
       this.input.consumeLookDelta();
@@ -3846,12 +4096,13 @@ export class Game {
 
         if (f.speed > 3 && f._wingTrailCooldown <= 0) {
           const isBotFairy = f.type === 'bot';
-          this.particles.emit('wingTrail', f.position, isBotFairy ? { count: 1 } : undefined);
+          // The player's sparkles take the colour of the selected look (undefined = classic).
+          this.particles.emit('wingTrail', f.position, isBotFairy ? { count: 1 } : nextTrailEmit(this._meta?.look));
           f._wingTrailCooldown = isBotFairy ? 0.14 : 0.065;
         }
 
         if (f.chargeLevel > 0.5 && f._chargeGlowCooldown <= 0) {
-          this.particles.emit('chargeGlow', f.position);
+          this.particles.emit('chargeGlow', f.position, f === this.player ? (this._meta?.look?.sparkEmit ?? undefined) : undefined);
           f._chargeGlowCooldown = 0.1;
         }
 
@@ -4132,7 +4383,9 @@ export class Game {
       }
     }
     if (shot.position && shot.direction) {
-      const color = shot.owner?.color ?? 0x88eeff;
+      const color = shot.owner?.shotColor ?? shot.owner?.color ?? 0x88eeff;
+      // Prism look: the next burst takes the next colour.
+      if (shot.owner === this.player && this._meta?.look?.prism) this.player.shotColor = nextShotColor(this._meta.look);
       const baseScale = 0.85 + shot.power * 0.2;
       this.particles.emit('plasmaMuzzle', shot.position, {
         color,
@@ -4201,7 +4454,7 @@ export class Game {
     this.particles.emit('laserImpact', shot.endPoint, {
       count: shot.hitEntity || shot.hitCloud ? 3 : hitObstacle ? 5 : 3,
       scale: shot.hitEntity || shot.hitCloud ? 0.72 : hitObstacle ? 0.84 : 0.72,
-      color: hitObstacle ? wallImpactColor : (shot.owner?.color ?? 0x88eeff),
+      color: hitObstacle ? wallImpactColor : (shot.owner?.shotColor ?? shot.owner?.color ?? 0x88eeff),
       direction: impactDir,
     });
 
@@ -4654,10 +4907,12 @@ export class Game {
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
     this._reviveOffer = null;
+    this._doubleRewardOffer = null;
     this._adBreakToken = null; // a midgame request still open must not start a second reset
     this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
-    // Every round start and retry: full lives, fresh stats for the loss screen.
+    // Every round start and retry: full lives, fresh stats for the loss screen, a new reward.
     this._getLives().reset();
+    this._meta?.beginRound();
     this._syncLivesHud();
     this._getRoundStats().reset();
     this._hideRoundOverlay();

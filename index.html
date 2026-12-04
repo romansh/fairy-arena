@@ -474,6 +474,59 @@
       text-shadow: 0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84);
     }
     #click-prompt .ts-alt:empty { display: none; }
+    /* Fairy Dust strip (LookStrip.js): balance, the fairy looks, best round. Shown once the player has
+       finished a round; the only part of the title screen that takes the pointer, and only while the
+       screen is visible. */
+    #click-prompt .ts-meta {
+      display: none; align-items: center; justify-content: center; flex-wrap: wrap;
+      column-gap: clamp(8px, 1.4vw, 16px); row-gap: 4px;
+      max-width: 100%;
+      padding: clamp(3px, 0.7vh, 7px) clamp(10px, 1.4vw, 16px);
+      border-radius: 16px;
+      border: 1px solid rgba(143,223,255,0.4);
+      background: rgba(8,14,22,0.68);
+      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
+      color: rgba(233,242,252,0.97);
+      font: 800 clamp(13px, 2.3vh, 17px)/1.1 'Rajdhani', 'Segoe UI', sans-serif;
+      letter-spacing: 0.3px;
+    }
+    #click-prompt .ts-meta.shown { display: flex; }
+    #click-prompt.visible .ts-meta.shown { pointer-events: auto; }
+    #click-prompt .ts-wallet { color: #ffb8ee; font-weight: 900; font-size: clamp(16px, 2.8vh, 21px); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #click-prompt .ts-best { color: #fff0d1; white-space: nowrap; }
+    #click-prompt .ts-best[hidden] { display: none; }
+    #click-prompt .ts-looks { display: flex; gap: clamp(2px, 0.5vw, 6px); }
+    #click-prompt .ts-look {
+      appearance: none; -webkit-appearance: none; border: 0; background: none; margin: 0;
+      padding: 2px 3px; display: flex; flex-direction: column; align-items: center; gap: 2px;
+      color: inherit; font: inherit; cursor: pointer;
+      -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+    }
+    #click-prompt .ts-look-gem {
+      display: grid; place-items: center;
+      width: clamp(26px, 5.6vh, 40px); height: clamp(26px, 5.6vh, 40px);
+      border-radius: 999px; border: 2px solid var(--ring);
+      background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.16), rgba(8,14,22,0.4) 70%);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--ring) 45%, transparent);
+      transition: transform 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+    }
+    #click-prompt .ts-look.is-prism .ts-look-gem { border-color: transparent; background: radial-gradient(circle, rgba(8,14,22,0.82) 56%, transparent 58%), var(--prism); }
+    #click-prompt .ts-look-gem svg { width: 64%; height: 64%; fill: var(--trail); filter: drop-shadow(0 0 4px var(--trail)); }
+    #click-prompt .ts-look.is-prism .ts-look-gem svg { fill: #fff; }
+    #click-prompt .ts-look-price {
+      min-height: 1em; color: rgba(255,226,248,0.62);
+      font: 900 clamp(10px, 1.9vh, 13px)/1 'Rajdhani', 'Segoe UI', sans-serif; white-space: nowrap;
+    }
+    #click-prompt .ts-look.is-locked .ts-look-gem { opacity: 0.4; }
+    #click-prompt .ts-look.is-affordable .ts-look-price { color: #ffb8ee; }
+    #click-prompt .ts-look.is-affordable .ts-look-gem { animation: lookReady 1.6s ease-in-out infinite; }
+    #click-prompt .ts-look.is-selected .ts-look-gem { border-color: #ffd69f; box-shadow: 0 0 0 2px rgba(255,214,159,0.35), 0 0 14px rgba(255,214,159,0.7); transform: scale(1.1); }
+    #click-prompt .ts-look:hover .ts-look-gem { transform: scale(1.1); opacity: 1; }
+    #click-prompt .ts-look.shake { animation: lookShake 320ms ease; }
+    #click-prompt .ts-look.pop .ts-look-gem { animation: lookPop 420ms ease; }
+    @keyframes lookReady { 0%, 100% { box-shadow: 0 0 6px rgba(255,184,238,0.4); } 50% { box-shadow: 0 0 14px rgba(255,184,238,0.95); } }
+    @keyframes lookShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+    @keyframes lookPop { 0% { transform: scale(1.1); } 40% { transform: scale(1.35); } 100% { transform: scale(1.1); } }
     #click-prompt .ts-cards {
       list-style: none;
       display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -509,7 +562,7 @@
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
     @media (max-height: 340px) { #click-prompt .ts-cards { display: none; } }
-    @media (prefers-reduced-motion: reduce) { #click-prompt .ts-play { animation: none; } }
+    @media (prefers-reduced-motion: reduce) { #click-prompt .ts-play, #click-prompt .ts-look, #click-prompt .ts-look-gem { animation: none !important; } }
 
     @media (max-width: 1024px) {
       #kill-feed {
@@ -614,6 +667,7 @@
         </picture>
         <button class="ts-play" type="button" tabindex="-1" data-role="play">Play</button>
         <div class="ts-alt" data-role="alt">or press Enter</div>
+        <div class="ts-meta" data-role="meta"></div>
       </div>
       <ul class="ts-cards">
         <li class="ts-card"><span class="ts-icon" data-role="steer-icon" aria-hidden="true"></span><span data-role="steer-text">Move the mouse or use arrow keys / WASD</span></li>

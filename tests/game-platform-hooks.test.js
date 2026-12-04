@@ -172,7 +172,7 @@ describe('win branch of _handleFullTeamCapture', () => {
       _roundDurationSec: 180,
       _roundTimeRemainingSec: 90,
       startFlow: { isGameplayActive: () => true, setRoundIntro: vi.fn() },
-      hud: { showKillFeed: vi.fn(), showCaptureAlert: vi.fn(), playCoinAward: vi.fn() },
+      hud: { showKillFeed: vi.fn(), showCaptureAlert: vi.fn(), clearAlerts: vi.fn(), playCoinAward: vi.fn() },
       _getRoundLimit: () => roundLimit,
       _getCompletedRoundCount: () => completed - 1,
       _roundClearCounts: [],
@@ -192,7 +192,9 @@ describe('win branch of _handleFullTeamCapture', () => {
 
     game._handleFullTeamCapture(1);
 
-    expect(game.hud.showCaptureAlert).toHaveBeenCalledWith('No enemies left. Round clear!', '#ffffff', 'round-win');
+    // The round overlay carries "round clear" itself; no separate alert stacks on top of it.
+    expect(game.hud.showCaptureAlert).not.toHaveBeenCalled();
+    expect(game.hud.clearAlerts).toHaveBeenCalledTimes(1);
     expect(game.platform.gameplayStop).toHaveBeenCalledTimes(1);
     expect(game.analytics.track).toHaveBeenCalledWith('round_win', { round: 3, seconds: 90, overtime: false });
     expect(game.platform.reportProgress).toHaveBeenCalledWith(37.5);
@@ -214,8 +216,9 @@ describe('win branch of _handleFullTeamCapture', () => {
 
     game._handleFullTeamCapture(0);
 
-    expect(game.analytics.track).toHaveBeenCalledTimes(1);
     expect(game.analytics.track).toHaveBeenCalledWith('round_lost', expect.objectContaining({ cause: 'team' }));
+    expect(game.analytics.track).not.toHaveBeenCalledWith('round_win', expect.anything());
+    expect(game.analytics.track).toHaveBeenCalledWith('round_reward', expect.objectContaining({ won: false }));
     expect(game.platform.gameplayStop).toHaveBeenCalledTimes(1);
     expect(game.platform.reportProgress).not.toHaveBeenCalled();
     expect(game.platform.happyTime).not.toHaveBeenCalled();
