@@ -31,6 +31,14 @@ export class LivesSystem {
     return { livesLeft: this.lives, roundLost };
   }
 
+  /** A life won back (the rewarded revive): never above the maximum, and no pending respawn is left over. */
+  grantLife(count = 1) {
+    const extra = Math.max(0, Math.round(Number(count)) || 0);
+    this.lives = Math.min(this.maxLives, this.lives + extra);
+    this._respawnInSec = null;
+    return this.lives;
+  }
+
   isRespawnPending() {
     return this._respawnInSec != null;
   }

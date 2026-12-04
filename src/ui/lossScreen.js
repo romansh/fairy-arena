@@ -2,6 +2,8 @@
 // round, and the auto-continue countdown. Pure functions; Game shows the result in its round
 // overlay (same look as the other round messages).
 
+import { buildRewardedOfferButton, buildRewardedOfferSlot, REVIVE_OFFER_ID } from './rewardedOffer.js';
+
 export const LOSS_SCREEN_TITLES = {
   cloud: 'The cloud caught you',
   team: 'Your team got scooped',
@@ -71,16 +73,20 @@ function escapeHtml(text) {
 
 /**
  * Title and subtitle markup for Game's round overlay. The countdown line carries
- * data-role="loss-countdown" so Game can update it every second.
+ * data-role="loss-countdown" so Game can update it every second. `offer` ({ label, id? }) adds
+ * the rewarded button in its slot between the tip and the countdown (see rewardedOffer.js).
  */
-export function buildLossScreen({ cause = 'cloud', stats = {}, tip = '', remainingSec = 0, touch = false } = {}) {
+export function buildLossScreen({ cause = 'cloud', stats = {}, tip = '', remainingSec = 0, touch = false, offer = null } = {}) {
   const lines = [
     `<span style="display:block;color:#fff0d1;font-size:clamp(16px,2.6vw,22px);font-weight:900;letter-spacing:0.6px">${escapeHtml(formatLossStats(stats))}</span>`,
   ];
   if (tip) {
     lines.push(`<span style="display:block;margin-top:10px;font-size:clamp(14px,2vw,17px);font-weight:800;opacity:0.92">Tip: ${escapeHtml(tip)}</span>`);
   }
-  lines.push(`<span data-role="${LOSS_COUNTDOWN_ROLE}" style="display:block;margin-top:16px;color:rgba(218,235,250,0.9);font-size:clamp(13px,1.9vw,17px);font-weight:900;letter-spacing:1.1px">${escapeHtml(formatLossCountdown(remainingSec, { touch }))}</span>`);
+  if (offer) {
+    lines.push(buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id ?? REVIVE_OFFER_ID, label: offer.label }), { marginTop: 14 }));
+  }
+  lines.push(`<span data-role="${LOSS_COUNTDOWN_ROLE}" style="display:block;margin-top:${offer ? 12 : 16}px;color:rgba(218,235,250,0.9);font-size:clamp(13px,1.9vw,17px);font-weight:900;letter-spacing:1.1px">${escapeHtml(formatLossCountdown(remainingSec, { touch }))}</span>`);
   return {
     title: getLossTitle(cause),
     subtitle: lines.join(''),

@@ -51,6 +51,16 @@ import {
 } from '../constants.js';
 import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/LivesSystem.js';
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
+import { createAdBreaks } from '../systems/AdBreaks.js';
+import { REWARDED_PLACEMENTS, REVIVE_OFFER_COUNTDOWN_SEC, REVIVE_DECLINED_MIN_COUNTDOWN_SEC } from '../systems/AdPlacements.js';
+import {
+  buildRewardedOfferButton,
+  buildRewardedOfferNote,
+  REWARDED_OFFER_BUTTON_ROLE,
+  REWARDED_OFFER_SLOT_ROLE,
+  REVIVE_OFFER_ID,
+  REVIVE_OFFER_LABEL,
+} from '../ui/rewardedOffer.js';
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 
@@ -213,6 +223,7 @@ export class Game {
     this.analytics = options.analytics ?? getAnalytics();
     this._platformReady = this.platform.init?.();
     this.analytics.attachLifecycle?.();
+    this._getAdBreaks(); // ad policy; resolves the adblock check once, early
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
     this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
@@ -843,6 +854,7 @@ export class Game {
     const started = handoff && this._platformHandoffSeen !== true;
     this._platformHandoffSeen = handoff;
     if (!started) return;
+    this._adBreaks?.placements.noteRoundStarted();
     this._platformLive = true;
     this.platform?.gameplayStart?.();
     this.analytics?.trackOnce?.('play_clicked');
@@ -851,6 +863,7 @@ export class Game {
 
   /** The player's team won the round. `completedRounds` already counts this win. */
   _notePlatformRoundWin(completedRounds, roundLimit, reachedMastery) {
+    this._adBreaks?.placements.noteRoundEnded('win');
     this._platformLive = false;
     this.platform?.gameplayStop?.();
     const seconds = Math.max(0, (this._roundDurationSec ?? 0) - (this._roundTimeRemainingSec ?? 0));
@@ -3041,27 +3054,189 @@ export class Game {
       seconds: Math.round(roundStats?.survivedSec ?? 0),
       cause,
     });
+    this._adBreaks?.placements.noteRoundEnded('loss');
     const touch = this.input?.isTouchDevice === true;
     const tip = pickLossTip({ previous: this._lastLossTip ?? null, touch });
     this._lastLossTip = tip;
+    const offer = this._createReviveOffer(cause);
+    const countdownSec = offer ? REVIVE_OFFER_COUNTDOWN_SEC : LOSS_SCREEN_AUTO_CONTINUE_SEC;
     const { title, subtitle } = buildLossScreen({
       cause,
       stats: this._getRoundStats().snapshot(),
       tip,
-      remainingSec: LOSS_SCREEN_AUTO_CONTINUE_SEC,
+      remainingSec: countdownSec,
       touch,
+      offer,
     });
     this._scheduleRoundReset(
       title,
       subtitle,
       0,
       { rebuildBots: true, resetScore: false, autoStartRound: true },
-      null,
+      offer ? () => this._holdForRelockAfterOffer(offer) : null,
       {
-        autoContinueSec: LOSS_SCREEN_AUTO_CONTINUE_SEC,
+        autoContinueSec: countdownSec,
         overlayOptions: { showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(34px, 6.4vw, 56px)' },
       },
     );
+    if (offer) this._openReviveOffer(offer);
+  }
+
+  // --- rewarded ads: the revive offer on the loss screen -----------------------------------------
+  //
+  // The round state (bots, captured fairies, score, timers) is NOT torn down when the loss screen
+  // appears: only the reset that follows the countdown / click rebuilds it (_resetCombatLoop). While
+  // the screen is up the world stands still (the dead player is not "interactive", so the bots, the
+  // weapons and the round clock are idle). A revive therefore just takes the loss back and
+  // respawns the player: see _reviveInPlace. The policy (when to offer) is src/systems/AdPlacements.js.
+
+  /** The offer descriptor for this loss, or null when no offer is allowed (no ads, adblock, already offered). */
+  _createReviveOffer(cause) {
+    const ads = this._getAdBreaks();
+    if (!ads || cause !== 'cloud') return null;
+    const decision = ads.placements.canOfferRevive({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!decision.allowed) return null;
+    ads.placements.noteReviveOffered();
+    this.analytics?.track?.('revive_offered', { round: this._getRoundNumber() });
+    return { id: REVIVE_OFFER_ID, label: REVIVE_OFFER_LABEL, state: 'ready', releasedLock: false };
+  }
+
+  /**
+   * The offer is on screen. A captured mouse cannot click a button: the lock is given back while the
+   * offer is up (a click elsewhere, Space or Enter take it again; see _holdForRelockAfterOffer).
+   */
+  _openReviveOffer(offer) {
+    this._reviveOffer = offer;
+    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
+    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
+  }
+
+  /**
+   * The round goes on (or restarts) without the player having clicked into the canvas, so a lock
+   * given back for the offer is still missing: wait for the click that takes it, like after an ad.
+   */
+  _holdForRelockAfterOffer(offer) {
+    if (offer?.releasedLock !== true) return;
+    if (this.input?.isPointerLocked || !this._expectsPointerLock() || this._keyboardRound === true) return;
+    if (this.startFlow?.isGameplayActive?.() !== true) return;
+    this._awaitingRelockClick = true;
+    this.hud?.showPointerLockHint?.(this._getPointerLockHintMessage());
+  }
+
+  /** Click on a rewarded-offer button inside the round overlay (one listener for every offer). */
+  _handleRoundOverlayClick(e) {
+    const button = e?.target?.closest?.(`[data-role="${REWARDED_OFFER_BUTTON_ROLE}"]`);
+    if (!button) return;
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    button.blur?.(); // a focused button would be clicked again by Space
+    if (button.disabled) return;
+    if (button.dataset?.offer === REVIVE_OFFER_ID) this._startReviveOffer();
+  }
+
+  /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
+  _setRewardedOfferSlot(html) {
+    const slot = this._roundOverlay?.querySelector?.(`[data-role="${REWARDED_OFFER_SLOT_ROLE}"]`);
+    if (slot) slot.innerHTML = html;
+  }
+
+  /**
+   * Reusable rewarded offer: asks the platform for ONE rewarded ad for `placement` (an analytics
+   * label such as 'revive'). `onRewarded()` runs only when the ad was watched to the end;
+   * `onDeclined(reason)` for everything else (error, closed, no fill, adblock, no ads at all).
+   * Exactly one of them runs, never both. The game is paused and muted for the whole ad by the
+   * platform hooks (_handleAdState). Resolves { rewarded, reason? } after the callback ran.
+   */
+  _requestRewardedOffer(placement, onRewarded, onDeclined) {
+    const ads = this._getAdBreaks();
+    const request = ads ? ads.requestRewarded(placement) : Promise.resolve({ rewarded: false, reason: 'unavailable' });
+    return request.then((result) => {
+      try {
+        if (result.rewarded) onRewarded?.();
+        else onDeclined?.(result.reason);
+      } catch (error) {
+        globalThis.console?.error?.(error);
+      }
+      return result;
+    });
+  }
+
+  /** The revive button was clicked: stop the countdown (see _tickRoundResetAutoContinue), ask for the ad. */
+  _startReviveOffer() {
+    const offer = this._reviveOffer;
+    if (!offer || offer.state !== 'ready' || this._roundResetPending !== true) return;
+    offer.state = 'busy';
+    this._setRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id, label: offer.label, busy: true }));
+    this._requestRewardedOffer(
+      REWARDED_PLACEMENTS.REVIVE,
+      () => this._reviveInPlace(offer),
+      () => this._declineRevive(offer),
+    );
+  }
+
+  /** No reward: the button goes, a neutral note takes its place and the countdown carries on. */
+  _declineRevive(offer) {
+    if (this._reviveOffer !== offer) return; // the round was reset meanwhile
+    offer.state = 'done';
+    this._setRewardedOfferSlot(buildRewardedOfferNote());
+    const countdown = this._roundResetAutoContinue;
+    if (countdown) countdown.remainingSec = Math.max(countdown.remainingSec, REVIVE_DECLINED_MIN_COUNTDOWN_SEC);
+  }
+
+  /**
+   * The ad was watched: the SAME round goes on in place. The loss is taken back, the player comes
+   * back at a safe spot with 1 life and the usual spawn shield; bots, captured fairies, score and
+   * the round clock stay as they were.
+   */
+  _reviveInPlace(offer) {
+    if (this._reviveOffer !== offer || this._roundResetPending !== true || this._adBreakToken) return;
+    this._reviveOffer = null;
+
+    this._getLives().grantLife(1);
+    this._undoCloudLossBookkeeping();
+
+    // Leave the break: nothing of the retry reset runs.
+    this._roundResetPending = false;
+    this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    this._pendingResetCallback = null;
+    this._overlayQueue.length = 0;
+    this._hideRoundOverlay();
+    this._adBreaks?.placements.noteRoundResumed();
+
+    this._syncLivesHud();
+    this._updateTeamObjectivesUI();
+    this._respawnPlayerAfterLifeLoss(); // safe spawn, spawn shield, camera fly-in
+    this._lastTime = performance.now();
+    this._holdForRelockAfterOffer(offer);
+
+    // Gameplay is live again. If the game waits for a click first (see above), the pause hook
+    // reports the start when that click comes.
+    const frozen = this._isGamePaused() === true;
+    this._platformLive = !frozen;
+    if (!frozen) this.platform?.gameplayStart?.();
+    this.analytics?.track?.('revive_used', { round: this._getRoundNumber() });
+  }
+
+  /** Takes back what the final loss recorded (see _onPlayerCaughtByCloud): the round was not lost. */
+  _undoCloudLossBookkeeping() {
+    if (this.teamCloudCaptures) this.teamCloudCaptures[0] = Math.max(0, this._getTeamCapturedCount(0) - 1);
+    this._ensureRoundClearCountsLength();
+    const index = clamp(this._getRoundIndex(), 0, this._getRoundLimit() - 1);
+    this._roundClearCounts[index] = Math.max(0, Math.round(this._roundClearCounts[index] ?? 0) - 1);
+    this._persistRoundProgress();
+    if (this._roundOutcomeNoted) {
+      this._consecutiveRoundLosses = Math.max(0, (this._consecutiveRoundLosses ?? 0) - 1);
+      this._roundOutcomeNoted = false;
+    }
+  }
+
+  /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
+  _getAdBreaks() {
+    if (!this._adBreaks && this.platform) {
+      this._adBreaks = createAdBreaks({ platform: this.platform, analytics: this.analytics, ready: this._platformReady });
+    }
+    return this._adBreaks ?? null;
   }
 
   _applyPlayerHitScore(target, worldPos = null) {
@@ -3366,6 +3541,7 @@ export class Game {
       this.scoring.update(dt);
       this._getRoundStats().addSurvivalTime(dt);
     }
+    if (roundInteractive && !this._roundResetPending) this._adBreaks?.placements.addGameplayTime(dt);
 
     const requestedRejoin = this.respawnFlow.consumePendingRejoin();
     if (requestedRejoin) {
@@ -4395,6 +4571,9 @@ export class Game {
     this._pendingResetCallback = null;
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
+    this._reviveOffer = null;
+    this._adBreakToken = null; // a midgame request still open must not start a second reset
+    this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
     // Every round start and retry: full lives, fresh stats for the loss screen.
     this._getLives().reset();
     this._syncLivesHud();
@@ -4522,12 +4701,15 @@ export class Game {
     }
     this._roundResetPending = true;
 
-    const doReset = () => {
+    const runReset = () => {
       this._roundResetPending = false;
       this._pendingResetCallback = null;
       beforeReset?.();
       this._resetCombatLoop(resetOptions);
     };
+    // The timer, the loss-screen countdown and every click / key skip end up here: between two
+    // rounds a midgame ad may be requested first, the next round then waits for the request.
+    const doReset = () => this._resetAfterAdBreak(runReset);
 
     // Store the reset callback so click-skip can invoke it immediately
     this._pendingResetCallback = doReset;
@@ -4578,10 +4760,41 @@ export class Game {
     this._resetCombatLoop(options);
   }
 
+  /**
+   * The break between two rounds is over and `runReset` would start the next one (after a win, or
+   * the retry of a lost round). If the ad policy allows, a midgame ad is requested first and the
+   * reset waits until the request settled, shown or not; the game is paused and muted for the ad
+   * by _handleAdState. Without ads (or when no ad is allowed) `runReset` runs at once.
+   * The timer path never stops for a pause, so the wait is held here and nothing else can restart
+   * the round meanwhile (_resetCombatLoop drops the token if something else does).
+   */
+  _resetAfterAdBreak(runReset) {
+    const ads = this._getAdBreaks();
+    if (!ads || this._adBreakToken) {
+      runReset();
+      return;
+    }
+    const token = {};
+    this._adBreakToken = token;
+    const deferred = ads.runMidgameBreak(() => {
+      if (this._adBreakToken !== token) return; // the round was reset some other way meanwhile
+      this._adBreakToken = null;
+      runReset();
+      this._lastTime = performance.now();
+    });
+    if (!deferred || this._adBreakToken !== token) return;
+    // Callers clear the pending state before they call the reset: put it back, the round stays over.
+    this._roundResetPending = true;
+    this._roundResetClickOnly = false;
+    this._roundResetAutoContinue = null;
+    this._pendingResetCallback = null;
+  }
+
   /** `auto`: the loss-screen countdown ran out (no minimum display time then). */
   _completeRoundResetClickToContinue({ auto = false } = {}) {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (this.pauseMenu?.isPaused || this._photoPauseActive) return false;
+    if (this._reviveOffer?.state === 'busy') return false; // no retry while the rewarded ad is being requested
     // A click or key from the last moment of play must not skip the loss screen unread.
     const autoContinue = this._roundResetAutoContinue;
     if (!auto && autoContinue && autoContinue.elapsedSec < autoContinue.minShowSec) return false;
@@ -4620,6 +4833,7 @@ export class Game {
       this._roundResetAutoContinue = null;
       return false;
     }
+    if (this._reviveOffer?.state === 'busy') return false; // the rewarded ad is being requested: the countdown waits
     const step = Number.isFinite(dt) && dt > 0 ? dt : 0;
     state.elapsedSec += step;
     state.remainingSec = Math.max(0, state.remainingSec - step);
@@ -4682,6 +4896,9 @@ export class Game {
       ].join(';');
       document.body.appendChild(overlay);
       this._roundOverlay = overlay;
+      // Rewarded-offer buttons inside the overlay (the overlay itself ignores the pointer).
+      this._boundRoundOverlayClick ??= (e) => this._handleRoundOverlayClick(e);
+      overlay.addEventListener('click', this._boundRoundOverlayClick);
     }
 
     // Remove previous click-skip handler
@@ -4847,6 +5064,8 @@ export class Game {
     this._overlayPointerEventsBeforePause = null;
     this._roundOverlay.style.visibility = 'visible';
     this._roundOverlay.style.opacity = '0';
+    // A faded-out offer button would still catch clicks (it takes the pointer on its own).
+    this._setRewardedOfferSlot('');
   }
 
   _setRoundOverlaySuppressedForPause(active = false) {

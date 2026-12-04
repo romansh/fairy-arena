@@ -79,6 +79,8 @@ describe('funnel event names', () => {
       PAUSE_OPENED: 'pause_opened',
       AD_REQUESTED: 'ad_requested',
       AD_RESULT: 'ad_result',
+      REVIVE_OFFERED: 'revive_offered',
+      REVIVE_USED: 'revive_used',
       SESSION_END: 'session_end',
     });
     expect(Object.isFrozen(FunnelEvents)).toBe(true);
