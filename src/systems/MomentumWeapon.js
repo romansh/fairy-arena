@@ -400,6 +400,7 @@ export class MomentumWeapon {
   update(fairies, dt, scene, arena, cloud = null, camera = null, spatialGrid = null) {
     const newShots = [];
     this._arena = arena ?? null;
+    this._lastStepDt = dt;
     const now = performance.now();
 
     this._updatePlasmaBolts(dt, fairies, cloud, scene);
@@ -1225,7 +1226,10 @@ export class MomentumWeapon {
           // Slight homing / attraction within 2 radii
           const currentSpeed = r.velocity.length();
           _spawnPos.subVectors(e.position, r.position).normalize().multiplyScalar(currentSpeed);
-          r.velocity.lerp(_spawnPos, 0.40); // 0.4 lerp makes it noticeably turn and pull towards target
+          // 0.4 per 60 Hz frame makes it noticeably turn towards the target; scaled by the
+          // frame time so the pull is the same at 30 fps and at 144 Hz.
+          const stepDt = Number.isFinite(this._lastStepDt) && this._lastStepDt > 0 ? this._lastStepDt : 1 / 60;
+          r.velocity.lerp(_spawnPos, 1 - Math.pow(0.6, Math.min(stepDt * 60, 6)));
           r.direction.copy(r.velocity).normalize();
         }
       }

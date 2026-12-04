@@ -54,11 +54,15 @@ export class JuiceSystem {
   }
 
   update(dt) {
+    // The decay rates below are per 60 Hz frame; scale them so shake and flashes last the
+    // same time at 30 fps on a weak machine and at 144 Hz.
+    const frames = Number.isFinite(dt) && dt > 0 ? Math.min(dt * 60, 6) : 1;
+
     // decay chaos
-    this.chaosLevel = Math.max(0, this.chaosLevel - CHAOS_DECAY_RATE);
+    this.chaosLevel = Math.max(0, this.chaosLevel - CHAOS_DECAY_RATE * frames);
 
     // screen shake decay
-    this._shakeIntensity *= SCREEN_SHAKE_DECAY;
+    this._shakeIntensity *= Math.pow(SCREEN_SHAKE_DECAY, frames);
     if (this._shakeIntensity > 0.01) {
       this._shakeOffset.set(
         (Math.random() - 0.5) * this._shakeIntensity,
@@ -72,7 +76,7 @@ export class JuiceSystem {
     }
 
     // vignette decay — skip DOM write when already at 0
-    this._vignetteIntensity *= 0.93;
+    this._vignetteIntensity *= Math.pow(0.93, frames);
     const vigOp = this._vignetteIntensity > 0.005 ? Math.min(1, this._vignetteIntensity).toFixed(3) : '0';
     if (vigOp !== this._lastVignetteOp) {
       this._vignette.style.opacity = vigOp;
