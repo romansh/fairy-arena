@@ -256,6 +256,23 @@
     return best;
   };
 
+  /** How close the camera comes to a drawn crown balloon (metres from its surface; negative inside). */
+  const crownClearance = () => {
+    let best = 99;
+    for (const orb of crownOrbs()) best = Math.min(best, orbGap(orb, camera.position));
+    return best;
+  };
+
+  /** The most faded other fairy this frame (NearCameraFade: 1 drawn whole, 0 not drawn). */
+  const strongestFairyFade = () => {
+    let fade = 1;
+    for (const bot of game.bots) {
+      const value = bot.mesh?.userData?.fairyMergedRuntime?.fade?.value;
+      if (!bot.isDead && Number.isFinite(value)) fade = Math.min(fade, value);
+    }
+    return fade;
+  };
+
   /** How far the view turned (degrees) and the camera moved (metres) since the last frame: a snap reads as a cut. */
   const viewDirection = new Vector3();
   const lastViewDirection = new Vector3();
@@ -505,6 +522,9 @@
       heroOut: hero.out,
       fairyCam: +nearestFairyToCamera().toFixed(2),
       fanCam: +fanClearance().toFixed(2),
+      crownCam: +crownClearance().toFixed(2),
+      fairyFade: +strongestFairyFade().toFixed(2),
+      heroFade: +(player.mesh?.userData?.fairyMergedRuntime?.fade?.value ?? 1).toFixed(2),
       turn: +step.turn.toFixed(1),
       camMove: +step.move.toFixed(2),
       dead: player.isDead ? 1 : 0,

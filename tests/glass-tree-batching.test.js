@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import { Greenhouse } from '../src/arena/Greenhouse.js';
+import { FADE_START_GAP, getNearCameraFade, getOrbGap } from '../src/systems/NearCameraFade.js';
 
 const CROWN_ORBS_PER_TREE = 20;
 
@@ -217,6 +218,38 @@ describe('Glass tree batching', () => {
     }
   });
 
+  it('thins out a crown balloon the camera comes right up to, and only that one', () => {
+    const greenhouse = buildGreenhouse();
+    const crownMesh = getCrowns(greenhouse)[0];
+    const fade = crownMesh.geometry.getAttribute('instanceFade');
+    expect(fade.count).toBe(crownMesh.count);
+    greenhouse.update(0.016);
+    expect(Array.from(fade.array).every((value) => value === 1)).toBe(true); // no camera yet
+
+    const pieces = greenhouse._glassTrees.flatMap((tree) => tree.crownPieces);
+    const piece = pieces[0];
+    const camera = new THREE.PerspectiveCamera();
+    greenhouse._bubbleViewCamera = camera;
+    // Inside the balloon: not drawn.
+    camera.position.set(piece.orb.x, piece.orb.y, piece.orb.z);
+    greenhouse.update(0.016);
+    expect(fade.getX(piece.instanceIndex)).toBe(0);
+    // Each balloon by its own gap to the camera; those a few metres away stay whole.
+    camera.position.set(piece.orb.x, piece.orb.y + piece.orb.rv + 0.6, piece.orb.z);
+    greenhouse.update(0.016);
+    for (const other of pieces) {
+      const gap = getOrbGap(other.orb, camera.position);
+      expect(fade.getX(other.instanceIndex)).toBeCloseTo(getNearCameraFade(gap), 5);
+      if (gap > FADE_START_GAP) expect(fade.getX(other.instanceIndex)).toBe(1);
+    }
+    expect(fade.getX(piece.instanceIndex)).toBeGreaterThan(0);
+    expect(fade.getX(piece.instanceIndex)).toBeLessThan(1);
+    // Gone again: every balloon whole.
+    camera.position.set(0, 400, 0);
+    greenhouse.update(0.016);
+    expect(Array.from(fade.array).every((value) => value === 1)).toBe(true);
+  });
+
   it('animates the bubbles with the former per-bubble motion and opacity (no camera yet: band by height)', () => {
     const greenhouse = buildGreenhouse();
     const matrix = new THREE.Matrix4();
@@ -354,6 +387,9 @@ describe('Glass tree batching', () => {
     const crownShader = compilePatched(getCrowns(greenhouse)[0].material);
     expect(crownShader.vertexShader).toContain('attribute float instanceEmissiveScale;');
     expect(crownShader.fragmentShader).toContain('totalEmissiveRadiance *= vColor.rgb * vInstanceEmissiveScale;');
+    expect(crownShader.vertexShader).toContain('attribute float instanceFade;');
+    expect(crownShader.fragmentShader).toContain('if ( ditherFadeDrops( vInstanceFade ) ) discard;');
+    expect(crownShader.fragmentShader).toContain('bool ditherFadeDrops( float fade )');
 
     const bubbleShader = compilePatched(greenhouse._glassTrees[0].bubbleMaterial);
     expect(bubbleShader.vertexShader).toContain('attribute float instanceOpacity;');

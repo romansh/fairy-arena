@@ -91,6 +91,7 @@ import { readWithLegacyCopy } from '../meta/Profile.js';
 import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
 import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
 import { buildRoundRewardLine } from '../ui/roundReward.js';
+import { updateNearCameraFade } from '../systems/NearCameraFade.js';
 
 const _playerLookDir = new THREE.Vector3();
 const _playerMoveDir = new THREE.Vector3();
@@ -4161,6 +4162,8 @@ export class Game {
 
     const activeCameraTarget = (this.player.isDead || this.respawnFlow.isBlockingGameplay() || celebrationActive) ? null : this.player;
     this.renderer.updateCamera(rawDt, activeCameraTarget, this.allFairies, this.cloud);
+    // Fairies right at the camera thin out instead of filling the screen (NearCameraFade.js).
+    updateNearCameraFade(this.renderer.camera, this.allFairies);
     this._updateKnockbackTrails();
 
     // momentum weapons

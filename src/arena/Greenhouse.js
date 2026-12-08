@@ -12,6 +12,8 @@ import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, isArenaPointIns
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { buildArenaShell, createStaticObjectMesh } from './ArenaShell.js';
 import { describeCrown } from '../core/VisualClearance.js';
+import { getNearCameraFade, getOrbGap } from '../systems/NearCameraFade.js';
+import { DITHER_FADE_GLSL } from '../utils/ditherFade.js';
 
 const GLASS_TREE_GLOW_PALETTE = [0x67f2ff, 0xff8ccf, 0xffc96b, 0x8aff7a, 0xb48dff];
 const GLASS_TREE_CROWN_EMISSIVE = 0.71;
@@ -38,17 +40,19 @@ function patchInstanceOpacity(material) {
 
 // Crown orbs share one material: the instance colour is both the diffuse tint and the emissive
 // tint (as before, where each orb had color = emissive = tint), and a per-instance factor carries
-// the animated emissive intensity.
+// the animated emissive intensity. A second one thins out a balloon the camera comes right up to
+// (NearCameraFade.js): without it the bright balloon filled the frame for a moment.
 function patchCrownInstanceEmissive(material) {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float instanceEmissiveScale;\nvarying float vInstanceEmissiveScale;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvInstanceEmissiveScale = instanceEmissiveScale;');
+      .replace('#include <common>', '#include <common>\nattribute float instanceEmissiveScale;\nvarying float vInstanceEmissiveScale;\nattribute float instanceFade;\nvarying float vInstanceFade;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvInstanceEmissiveScale = instanceEmissiveScale;\n\tvInstanceFade = instanceFade;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vInstanceEmissiveScale;')
+      .replace('#include <common>', `#include <common>\nvarying float vInstanceEmissiveScale;\nvarying float vInstanceFade;\n${DITHER_FADE_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n\tif ( ditherFadeDrops( vInstanceFade ) ) discard;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance *= vColor.rgb * vInstanceEmissiveScale;');
   };
-  material.customProgramCacheKey = () => 'glass-tree-crown-emissive-v1';
+  material.customProgramCacheKey = () => 'glass-tree-crown-emissive-v2';
   return material;
 }
 
@@ -433,6 +437,9 @@ export class Greenhouse {
     const emissiveScale = new THREE.InstancedBufferAttribute(new Float32Array(total).fill(GLASS_TREE_CROWN_INITIAL_EMISSIVE), 1);
     emissiveScale.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('instanceEmissiveScale', emissiveScale);
+    const fade = new THREE.InstancedBufferAttribute(new Float32Array(total).fill(1), 1);
+    fade.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('instanceFade', fade);
     const material = patchCrownInstanceEmissive(new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xffffff,
@@ -461,13 +468,14 @@ export class Greenhouse {
         // what Physics keeps the fairies' wings out of (see VisualClearance.js).
         const e = piece.baseMatrix.elements;
         const size = piece.size * (1 + GLASS_TREE_CROWN_BREATH);
-        orbs.push({
+        piece.orb = {
           x: e[12],
           y: e[13],
           z: e[14],
           rh: size * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[8], e[9], e[10])),
           rv: size * Math.hypot(e[4], e[5], e[6]),
-        });
+        };
+        orbs.push(piece.orb);
       }
       tree.group.userData.crown = describeCrown(orbs, tree.group.position.x, tree.group.position.z);
     }
@@ -1021,7 +1029,10 @@ export class Greenhouse {
     const crowns = this._glassTreeCrowns;
     const crownMatrices = crowns?.instanceMatrix.array;
     const crownEmissive = crowns?.geometry.getAttribute('instanceEmissiveScale');
-    const viewDirection = this._bubbleViewCamera?.getWorldDirection(_bubbleViewDirection) ?? null;
+    const crownFade = crowns?.geometry.getAttribute('instanceFade');
+    const viewCamera = this._bubbleViewCamera;
+    let fadeChanged = false;
+    const viewDirection = viewCamera?.getWorldDirection(_bubbleViewDirection) ?? null;
     this._bubbleViewCameraArmed = true;
     for (const tree of this._glassTrees) {
       const column = tree.bubbleColumn;
@@ -1047,11 +1058,20 @@ export class Greenhouse {
         crownEmissive.array[piece.instanceIndex] = GLASS_TREE_CROWN_EMISSIVE * pulse;
         const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * GLASS_TREE_CROWN_BREATH;
         this._writeCrownInstanceMatrix(crownMatrices, piece, scale);
+        if (crownFade && piece.orb) {
+          // A balloon right at the camera thins out (NearCameraFade.js); the rest stay whole.
+          const fade = viewCamera ? getNearCameraFade(getOrbGap(piece.orb, viewCamera.position)) : 1;
+          if (crownFade.array[piece.instanceIndex] !== fade) {
+            crownFade.array[piece.instanceIndex] = fade;
+            fadeChanged = true;
+          }
+        }
       }
     }
     if (crowns) {
       crowns.instanceMatrix.needsUpdate = true;
       crownEmissive.needsUpdate = true;
+      if (fadeChanged) crownFade.needsUpdate = true;
     }
   }
 

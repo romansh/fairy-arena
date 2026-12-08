@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DITHER_FADE_GLSL } from './ditherFade.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET, ARENA_GROUND_Y, ARENA_HEIGHT, COLOR_PLAYER, COLOR_ROCKET, COLOR_NECTAR, COLOR_WATER } from '../constants.js';
 import { createModelInstance, hasModelInstance } from '../assets/ModelLibrary.js';
@@ -610,7 +611,8 @@ const MERGED_FAIRY_FRAGMENT_PARS = `
 varying vec4 vFairyColor;
 varying vec4 vFairyEmissive;
 varying vec4 vFairyParams;
-`;
+uniform float fairyFade;
+${DITHER_FADE_GLSL}`;
 
 // Same normal as normal_fragment_begin with or without FLAT_SHADED, chosen per part.
 const MERGED_FAIRY_NORMAL = `
@@ -639,6 +641,9 @@ const MERGED_FAIRY_FRAGMENT_PATCHES = [
   ['vec4 diffuseColor = vec4( diffuse, opacity );', `#ifdef DOUBLE_SIDED
 	if ( vFairyParams.w > 0.5 && ! gl_FrontFacing ) discard;
 #endif
+	// Near the camera the fairy thins out (setFairyMeshFade): an ordered dither drops a growing
+	// share of its pixels, so it needs no blending or sorting and stays one opaque draw.
+	if ( ditherFadeDrops( fairyFade ) ) discard;
 	vec4 diffuseColor = vFairyColor;`],
   ['vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vFairyEmissive.rgb;'],
   ['#include <roughnessmap_fragment>', 'float roughnessFactor = vFairyEmissive.a;'],
@@ -668,6 +673,18 @@ function patchMergedFairyShader(shader) {
 
 function mergedFairyProgramCacheKey() {
   return 'fairy-merged-v1';
+}
+
+/**
+ * How much of a fairy is drawn, 1 (all of it) down to 0 (none): the near-camera fade
+ * (systems/NearCameraFade.js). Only the merged fairy (the one the game draws) can fade; returns
+ * whether this mesh could.
+ */
+export function setFairyMeshFade(mesh, value) {
+  const fade = mesh?.userData?.fairyMergedRuntime?.fade;
+  if (!fade) return false;
+  fade.value = value;
+  return true;
 }
 
 // Exposed for tests: patches a shader object the way the merged fairy materials do.
@@ -1219,7 +1236,7 @@ function createMergedFairyMaterial(kind) {
   return material;
 }
 
-function createMergedFairyPassRuntime(kind, layoutPass, material, nodes, root) {
+function createMergedFairyPassRuntime(kind, layoutPass, material, nodes, root, fade = { value: 1 }) {
   const spaceChains = MERGED_FAIRY_SPACES[kind].map((key) => {
     const chain = [];
     for (let node = nodes[key]; node && node !== root; node = node.parent) chain.unshift(node);
@@ -1238,6 +1255,7 @@ function createMergedFairyPassRuntime(kind, layoutPass, material, nodes, root) {
     fairySlotColor: { value: slotColor },
     fairySlotEmissive: { value: slotEmissive },
     fairySlotParams: { value: slotParams },
+    fairyFade: fade,
   };
   return {
     spaceChains,
@@ -1409,6 +1427,7 @@ function instantiateMergedFairy(layout, template) {
   const partCount = layout.transparent.partCount;
   const sortOrder = new Int32Array(partCount);
   for (let i = 0; i < partCount; i++) sortOrder[i] = i;
+  const fade = { value: 1 };
   const runtime = {
     layout,
     set,
@@ -1416,8 +1435,10 @@ function instantiateMergedFairy(layout, template) {
     nodes,
     opaqueMesh,
     transparentMesh,
-    opaque: createMergedFairyPassRuntime('opaque', layout.opaque, opaqueMaterial, nodes, root),
-    transparent: createMergedFairyPassRuntime('transparent', layout.transparent, transparentMaterial, nodes, root),
+    // One near-camera fade for both passes (setFairyMeshFade).
+    fade,
+    opaque: createMergedFairyPassRuntime('opaque', layout.opaque, opaqueMaterial, nodes, root, fade),
+    transparent: createMergedFairyPassRuntime('transparent', layout.transparent, transparentMaterial, nodes, root, fade),
     sortNodes: [root, ...MERGED_FAIRY_SPACES.transparent.map((key) => nodes[key])],
     sortRows: new Float64Array((MERGED_FAIRY_SPACES.transparent.length + 1) * 4),
     sortZ: new Float64Array(partCount),
