@@ -269,3 +269,82 @@ describe('Renderer fly-in camera', () => {
     expect(THREE.MathUtils.radToDeg(late.angleTo(toAim))).toBeLessThan(0.1);
   });
 });
+
+describe('Renderer post-processing precompile', () => {
+  function makeRenderer({ postProcessing = true } = {}) {
+    const calls = [];
+    let target = 'scene-target';
+    const quadMaterial = new THREE.MeshBasicMaterial();
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quadMaterial);
+    const bloom = {
+      enabled: true,
+      _fsQuad: { _mesh: quad },
+      materialHighPassFilter: new THREE.ShaderMaterial(),
+      separableBlurMaterials: [new THREE.ShaderMaterial(), new THREE.ShaderMaterial()],
+      compositeMaterial: new THREE.ShaderMaterial(),
+      blendMaterial: new THREE.ShaderMaterial(),
+    };
+    const copy = { enabled: true, fsQuad: { _mesh: quad }, material: new THREE.ShaderMaterial() };
+    const renderPass = { enabled: true };
+    const renderer = Object.create(Renderer.prototype);
+    renderer._pipeline = { postProcessing };
+    renderer._renderPass = renderPass;
+    renderer.camera = new THREE.PerspectiveCamera();
+    renderer._composer = {
+      passes: [renderPass, bloom, copy],
+      renderToScreen: true,
+      writeBuffer: 'write-buffer',
+      isLastEnabledPass: (index) => index === 2,
+    };
+    renderer.renderer = {
+      getContext: () => ({ isContextLost: () => false }),
+      getRenderTarget: () => target,
+      setRenderTarget: (next) => { target = next; },
+      compile: (object, camera) => calls.push({ object, camera, material: object.material, target }),
+    };
+    return { renderer, calls, quad, quadMaterial, bloom, copy, getTarget: () => target };
+  }
+
+  it('compiles every pass material on the pass quad with the scene camera and puts everything back', () => {
+    const { renderer, calls, quad, quadMaterial, bloom, copy, getTarget } = makeRenderer();
+    renderer.precompilePostProcessing();
+
+    expect(calls.map((call) => call.material)).toEqual([
+      bloom.materialHighPassFilter,
+      ...bloom.separableBlurMaterials,
+      bloom.compositeMaterial,
+      bloom.blendMaterial,
+      copy.material,
+    ]);
+    expect(calls.every((call) => call.object === quad && call.camera === renderer.camera)).toBe(true);
+    expect(calls.slice(0, -1).every((call) => call.target === 'write-buffer')).toBe(true);
+    expect(calls.at(-1).target).toBe(null); // the last pass draws to the screen
+    expect(quad.material).toBe(quadMaterial);
+    expect(getTarget()).toBe('scene-target');
+  });
+
+  it('creates nothing, so a seeded Math.random lays out the same arena afterwards', () => {
+    const { renderer } = makeRenderer();
+    const random = Math.random;
+    let draws = 0;
+    Math.random = () => { draws += 1; return random(); };
+    try {
+      renderer.precompilePostProcessing();
+    } finally {
+      Math.random = random;
+    }
+    expect(draws).toBe(0);
+    expect(renderer._warmUpQuadGeometry).toBeUndefined();
+  });
+
+  it('does nothing without post-processing or with a lost context', () => {
+    const plain = makeRenderer({ postProcessing: false });
+    plain.renderer.precompilePostProcessing();
+    expect(plain.calls).toHaveLength(0);
+
+    const lost = makeRenderer();
+    lost.renderer._contextLost = true;
+    lost.renderer.precompilePostProcessing();
+    expect(lost.calls).toHaveLength(0);
+  });
+});

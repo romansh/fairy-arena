@@ -614,6 +614,36 @@ export class Renderer {
     return !this.isContextLost();
   }
 
+  /**
+   * Starts compiling (without waiting) the post-processing programs of the current tier. They
+   * need neither the scene nor the models, so the loader calls this right after the renderer is
+   * made and they compile while the models still download; warmUpShaders() then finds them done.
+   * Nothing new is created here: each material compiles on its pass's own full-screen quad, with
+   * the scene camera (the camera plays no part in a program). three.js gives every new object an
+   * id from Math.random(), and the cover and video tools seed it to get the same arena every
+   * time, so nothing may be created before the arena is laid out (see Game.createActors).
+   */
+  precompilePostProcessing() {
+    const renderer = this.renderer;
+    if (!this._pipeline.postProcessing || typeof renderer?.compile !== 'function' || this.isContextLost()) return;
+    const previousTarget = renderer.getRenderTarget();
+    try {
+      for (const { material, quad, toScreen } of this._collectPostProcessingMaterials({ fallbackGeometry: false })) {
+        if (!quad) continue;
+        const shown = quad.material;
+        quad.material = material;
+        try {
+          renderer.setRenderTarget(toScreen ? null : this._composer.writeBuffer);
+          renderer.compile(quad, this.camera);
+        } finally {
+          quad.material = shown;
+        }
+      }
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+    }
+  }
+
   // Scene materials render into the composer's buffer, or into the canvas without post-processing.
   _getSceneRenderTarget(pipeline = this._pipeline) {
     return pipeline.postProcessing && this._composer ? this._composer.readBuffer : null;
@@ -953,8 +983,9 @@ export class Renderer {
   }
 
   // Full-screen materials of the post-processing passes, with the quad geometry
-  // they are drawn with and whether they draw to the screen.
-  _collectPostProcessingMaterials() {
+  // they are drawn with, the pass's own quad mesh and whether they draw to the screen.
+  // `fallbackGeometry: false` creates no stand-in quad geometry (precompilePostProcessing).
+  _collectPostProcessingMaterials({ fallbackGeometry = true } = {}) {
     const composer = this._composer;
     if (!composer?.passes) return [];
     const entries = [];
@@ -962,8 +993,9 @@ export class Renderer {
       if (!pass?.enabled || pass === this._renderPass) return;
       const toScreen = composer.renderToScreen === true && composer.isLastEnabledPass?.(index) === true;
       const fsQuad = pass._fsQuad ?? pass.fsQuad;
-      this._warmUpQuadGeometry ??= new THREE.PlaneGeometry(2, 2);
-      const geometry = fsQuad?._mesh?.geometry ?? this._warmUpQuadGeometry;
+      if (fallbackGeometry) this._warmUpQuadGeometry ??= new THREE.PlaneGeometry(2, 2);
+      const quad = fsQuad?._mesh ?? null;
+      const geometry = quad?.geometry ?? this._warmUpQuadGeometry;
       const offscreen = [
         pass.materialHighPassFilter,
         ...(Array.isArray(pass.separableBlurMaterials) ? pass.separableBlurMaterials : []),
@@ -971,9 +1003,9 @@ export class Renderer {
         pass.blendMaterial,
       ];
       for (const material of offscreen) {
-        if (material?.isMaterial) entries.push({ material, geometry, toScreen: false });
+        if (material?.isMaterial) entries.push({ material, geometry, quad, toScreen: false });
       }
-      if (pass.material?.isMaterial) entries.push({ material: pass.material, geometry, toScreen });
+      if (pass.material?.isMaterial) entries.push({ material: pass.material, geometry, quad, toScreen });
     });
     return entries;
   }

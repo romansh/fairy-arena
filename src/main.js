@@ -69,9 +69,25 @@ function startModelLoad() {
 }
 
 function buildStages(setupSteps, modelLoad) {
-  // Models first: while they download and parse, the GPU process finishes
-  // creating the WebGL context requested in bootstrap().
-  const stages = [{
+  // The graphics start first, then wait for the models: the post-processing
+  // shaders (9 of the 37 programs) compile while the models download and parse,
+  // which takes that much off the shader warm-up after the arena is built.
+  // The core step creates no arena objects, so the arena of a seeded run
+  // (cover and video tools) stays the same.
+  const coreStep = setupSteps.find((step) => step.id === 'core');
+  const stages = [];
+  if (coreStep) {
+    stages.push({
+      id: 'setup-core',
+      label: 'Starting the graphics',
+      run: () => {
+        coreStep.run();
+        watchGraphicsContext(game.renderer);
+        game.renderer.precompilePostProcessing();
+      },
+    });
+  }
+  stages.push({
     id: 'models',
     label: 'Loading models',
     run: async ({ report }) => {
@@ -80,16 +96,14 @@ function buildStages(setupSteps, modelLoad) {
       await modelLoad.promise;
       modelLoad.listener = null;
     },
-  }];
+  });
 
   for (const step of setupSteps) {
+    if (step === coreStep) continue;
     stages.push({
       id: `setup-${step.id}`,
-      label: step.id === 'core' ? 'Starting the graphics' : 'Building the arena',
-      run: () => {
-        step.run();
-        if (step.id === 'core') watchGraphicsContext(game.renderer);
-      },
+      label: 'Building the arena',
+      run: () => step.run(),
     });
   }
 
