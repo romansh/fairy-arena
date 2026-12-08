@@ -89,6 +89,11 @@ export default defineConfig(({ command, mode }) => {
     outDir: 'dist',
     target: 'es2020',
     minify: 'esbuild',
+    // One bundle on purpose (below): about 1.27 MB, 350 KB gzip, half of it three.js. Split into a
+    // three.js chunk and a game chunk it loaded no faster (headless Chrome, 10 and 3 Mbit/s, cold
+    // cache, 2026-12-08: the start-up time goes to building the scene and warming up the shaders,
+    // not to the download), so the default 500 KB warning only adds noise to every build.
+    chunkSizeWarningLimit: 1600,
     rollupOptions: {
       output: {
         inlineDynamicImports: true,
