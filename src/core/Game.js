@@ -91,7 +91,8 @@ import {
 import { readWithLegacyCopy } from '../meta/Profile.js';
 import { applyLookToFairyMesh, nextShotColor, nextTrailEmit } from '../meta/Cosmetics.js';
 import { ROUND_PROGRESS_STORAGE_KEY, parseRoundProgress, serializeRoundProgress, getEndlessAdvanceCopy } from '../meta/RoundProgress.js';
-import { buildRoundRewardLine } from '../ui/roundReward.js';
+import { DUST_COLOR, buildRoundRewardLine } from '../ui/roundReward.js';
+import { ComboTracker, STAR_FAIRY_DUST, STAR_POWER, getComboDust, getNewRoundFeature, hasRoundFeature } from '../meta/RoundFeatures.js';
 import { updateNearCameraFade } from '../systems/NearCameraFade.js';
 
 const _playerLookDir = new THREE.Vector3();
@@ -221,6 +222,9 @@ const ROUND_ADVANCE_COPY = {
   9: { line1: '+1 Fairy per team', line2: 'Speed increased', line3: 'Near maximum chaos' },
   10: { line1: '+1 Fairy per team', line2: 'Maximum speed', line3: 'Final chaos state' },
 };
+
+// Star Power in the HUD boost chip (same shape as a round boost for buildBoostChipInner).
+const STAR_POWER_CHIP = Object.freeze({ id: 'star-power', title: 'Star Power', color: STAR_POWER.color });
 
 function _pick(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -2393,11 +2397,12 @@ export class Game {
   _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber(), rewardLine = '') {
     const copy = this._getRoundAdvanceCopy(roundNumber);
     // What changes in the round that follows, as chips (look: InternalUiTheme.js, .fa-ov-perk).
-    const perks = [
-      `<span class="fa-ov-perk fa-ov-perk--lead">${copy.line1}</span>`,
-      `<span class="fa-ov-perk">${copy.line2}</span>`,
-    ];
-    if (copy.line3 && !rewardLine) perks.push(`<span class="fa-ov-perk">${copy.line3}</span>`);
+    // A round that brings a new feature (src/meta/RoundFeatures.js) leads with it instead.
+    const feature = getNewRoundFeature(roundNumber);
+    const perks = feature
+      ? [`<span class="fa-ov-perk fa-ov-perk--lead">New: ${feature.title}</span>`, `<span class="fa-ov-perk">${copy.line1}</span>`]
+      : [`<span class="fa-ov-perk fa-ov-perk--lead">${copy.line1}</span>`, `<span class="fa-ov-perk">${copy.line2}</span>`];
+    if (copy.line3 && !rewardLine && !feature) perks.push(`<span class="fa-ov-perk">${copy.line3}</span>`);
     return `${rewardLine}<span class="fa-ov-perks">${perks.join('')}</span>`;
   }
 
@@ -3172,10 +3177,33 @@ export class Game {
     return list;
   }
 
+  /**
+   * The Star Fairy (src/meta/RoundFeatures.js): in a played round that has it, exactly one active
+   * enemy carries the star (the bot "objective" glow); otherwise none does. Runs when bots are
+   * created and twice a second in play (_updateRoundFeatures), so a scooped star passes on.
+   */
   _syncObjectiveFlags() {
+    const starRound = this.startFlow?.isGameplayActive?.() === true && hasRoundFeature(this._getRoundNumber(), 'star-fairy');
+    let star = null;
     for (const bot of this.bots) {
-      bot.isObjective = false;
+      if (starRound && !star && bot.isObjective && this._isStarCandidate(bot)) star = bot;
+      else bot.isObjective = false;
     }
+    if (!starRound || star) return;
+    const candidates = this.bots.filter((bot) => this._isStarCandidate(bot));
+    if (candidates.length > 0) candidates[Math.floor(Math.random() * candidates.length)].isObjective = true;
+  }
+
+  /** The Star Fairy still flying, or null. */
+  _getStarFairy() {
+    for (const bot of this.bots ?? []) {
+      if (bot.isObjective === true && bot.gameState === 'active' && !bot.isDead) return bot;
+    }
+    return null;
+  }
+
+  _isStarCandidate(bot) {
+    return Boolean(bot) && !bot.isDead && bot.gameState === 'active' && !this._isPlayerTeam(bot);
   }
 
   _isPlayerTeam(entity) {
@@ -3239,8 +3267,13 @@ export class Game {
   }
 
   /** `creditedToPlayer`: the player pushed this enemy into the cloud (see `_consumePlayerScoopCredit`). */
-  _showCloudCaptureAlert(bot, creditedToPlayer = false) {
+  _showCloudCaptureAlert(bot, creditedToPlayer = false, featureBonus = null) {
     if (!bot || !this.hud) return;
+    // Fairy Dust from a round feature (Star Fairy, combo) is the news of this scoop, shown next.
+    if (featureBonus?.message) {
+      this.hud.showCaptureAlert(featureBonus.message, DUST_COLOR, 'capture', { first: true });
+      return;
+    }
     const isPlayerTeam = bot.teamId === 0;
     const label = bot.name || (isPlayerTeam ? 'Teammate' : 'Enemy');
     const remaining = this._getTeamActiveCount(bot.teamId);
@@ -3273,11 +3306,14 @@ export class Game {
     if (!this.startFlow?.isGameplayActive?.()) return;
     if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
 
-    // The round's boosts, first thing once the player flies.
+    // The round's new feature and its boosts, first thing once the player flies.
+    const feature = this._featureAnnouncement;
     const boosts = this._boostAnnouncement;
-    if (boosts?.length) {
+    if (feature || boosts?.length) {
+      this._featureAnnouncement = null;
       this._boostAnnouncement = null;
-      this.hud?.showCaptureAlert?.(formatBoostStartMessage(boosts), boosts[0].color, 'commentary');
+      if (feature) this.hud?.showCaptureAlert?.(`New: ${feature.title}! ${feature.text}`, STAR_POWER.color, 'commentary');
+      if (boosts?.length) this.hud?.showCaptureAlert?.(formatBoostStartMessage(boosts), boosts[0].color, 'commentary');
       return;
     }
 
@@ -3807,12 +3843,105 @@ export class Game {
     else state.clearActive();
     const boosts = state.active;
     const effects = getRoundBoostEffects(boosts);
-    this.combat?.setPlayerPushScale?.(effects.pushScale);
+    this._beginRoundFeatures({ playing });
+    this._applyPlayerPushScale();
     this.cloud?.setEnemyMagnet?.(effects.cloudMagnet);
-    this.hud?.setBoostChip?.(buildBoostChipInner(boosts));
+    this._syncBoostChip();
     // Said once the player is flying (after the fly-in and any PLAY prompt): _maybeShowRoundCommentary.
     this._boostAnnouncement = boosts.length ? boosts : null;
     return boosts;
+  }
+
+  /** The player's push: the round's boosts times Star Power while it lasts. */
+  _applyPlayerPushScale() {
+    const boostScale = getRoundBoostEffects(this._getRoundBoosts().active).pushScale;
+    this.combat?.setPlayerPushScale?.(boostScale * (this._starPowerSec > 0 ? STAR_POWER.pushScale : 1));
+  }
+
+  /** The HUD chip: the round's boosts, and Star Power while it lasts. */
+  _syncBoostChip() {
+    const shown = [...this._getRoundBoosts().active];
+    if (this._starPowerSec > 0) shown.push(STAR_POWER_CHIP);
+    this.hud?.setBoostChip?.(buildBoostChipInner(shown));
+  }
+
+  // --- round features: Star Fairy, combo scoops, Star Power (src/meta/RoundFeatures.js) ----------
+
+  /**
+   * A round starts (or a retry): no star, combo or Star Power carried over. The feature this round
+   * brings is announced once the player flies, on its first attempt in this session only.
+   */
+  _beginRoundFeatures({ playing = true } = {}) {
+    this._getComboTracker().reset();
+    this._starPowerSec = 0;
+    this._starCheckSec = 0;
+    for (const bot of this.bots ?? []) bot.isObjective = false;
+    this._featureAnnouncement = null;
+    if (!playing) return;
+    const feature = getNewRoundFeature(this._getRoundNumber());
+    this._announcedFeatures ??= new Set();
+    if (feature && !this._announcedFeatures.has(feature.id)) {
+      this._announcedFeatures.add(feature.id);
+      this._featureAnnouncement = feature;
+    }
+  }
+
+  _getComboTracker() {
+    this._comboTracker ??= new ComboTracker();
+    return this._comboTracker;
+  }
+
+  /** Twice a second while the round is played: the star passes on, Star Power runs out. */
+  _updateRoundFeatures(dt, roundInteractive) {
+    if (!roundInteractive) return;
+    this._starCheckSec = (this._starCheckSec ?? 0) - dt;
+    if (this._starCheckSec <= 0) {
+      this._starCheckSec = 0.5;
+      this._syncObjectiveFlags();
+    }
+    if (this._starPowerSec > 0) {
+      this._starPowerSec = Math.max(0, this._starPowerSec - dt);
+      if (this._starPowerSec === 0) {
+        this._applyPlayerPushScale();
+        this._syncBoostChip();
+      }
+    }
+  }
+
+  /**
+   * The player pushed `bot` into the cloud: Fairy Dust for a Star Fairy and for a combo, and Star
+   * Power, in the rounds that have them. Returns the line the scoop alert shows instead of the
+   * usual one, or null when nothing extra was earned.
+   */
+  _applyScoopFeatures(wasStar) {
+    const round = this._getRoundNumber();
+    const stats = this._getRoundStats();
+    const parts = [];
+    let dust = 0;
+    let starPower = false;
+    if (wasStar && hasRoundFeature(round, 'star-fairy')) {
+      dust += STAR_FAIRY_DUST;
+      parts.push('Star Fairy');
+      this.analytics?.track?.('star_fairy_scoop', { round });
+      if (hasRoundFeature(round, 'star-power')) {
+        starPower = true;
+        this._starPowerSec = STAR_POWER.durationSec;
+        this._applyPlayerPushScale();
+        this._syncBoostChip();
+      }
+    }
+    if (hasRoundFeature(round, 'combo')) {
+      const chain = this._getComboTracker().note(performance.now());
+      const comboDust = getComboDust(chain);
+      if (comboDust > 0) {
+        dust += comboDust;
+        parts.push(`Combo x${chain}`);
+        this.analytics?.track?.('combo_scoop', { round, chain });
+      }
+    }
+    if (dust <= 0) return null;
+    stats.noteBonusDust(dust);
+    return { message: `${parts.join(' + ')}! +${dust} Fairy Dust${starPower ? ' · Star Power!' : ''}` };
   }
 
   /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
@@ -3848,9 +3977,11 @@ export class Game {
     }
   }
 
+  // The Star Fairy pays when it is scooped (_applyScoopFeatures), not per hit: a kill-feed line for
+  // every shot of every burst would bury the feed.
   _awardObjectiveHitBonus(target, shooter) {
     if (!target?.isObjective || !this._isPlayerTeam(shooter)) return;
-    this._addObjectiveScore(25, target.position, 'Target hit +25');
+    this._addObjectiveScore(5, target.position);
   }
 
   /**
@@ -3884,8 +4015,11 @@ export class Game {
     } else {
       this.audio.play('capture', 0.45);
     }
+    const wasStar = bot.isObjective === true;
+    bot.isObjective = false;
     const creditedToPlayer = this._consumePlayerScoopCredit(bot);
-    this._showCloudCaptureAlert(bot, creditedToPlayer);
+    const featureBonus = creditedToPlayer ? this._applyScoopFeatures(wasStar) : null;
+    this._showCloudCaptureAlert(bot, creditedToPlayer, featureBonus);
     const scoreBeforeScoop = this.scoring.score;
     if (this.scoring.onBotCapturedByCloud(botId)) {
       this.hud?.showScorePopup?.(this.scoring.score - scoreBeforeScoop, bot.position);
@@ -4118,6 +4252,7 @@ export class Game {
       && !this.player.isDead
       && !celebrationActive;
     this._updateOnboarding(dt, roundInteractive);
+    this._updateRoundFeatures(dt, roundInteractive);
     const attractBattle = this.startFlow.shouldSpectate()
       && !this._freeSpectatorState.active
       && !this.respawnFlow.isBlockingGameplay()
@@ -4452,6 +4587,7 @@ export class Game {
       this.hud.hidePointerLockHint?.();
       this.hud.hide();
     }
+    this.hud.updateStarMarker?.(gameplayView && !this._roundResetPending ? this._getStarFairy() : null, this.renderer.camera);
 
     // Everything has moved for this frame: put the floor shadows under the fairies and the cloud.
     this.blobShadows?.update(this.player, this.bots, this.cloud);

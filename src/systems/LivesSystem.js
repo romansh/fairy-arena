@@ -87,6 +87,7 @@ export class RoundStats {
     this.survivedSec = 0;
     this.pushes = 0;
     this.scoops = 0;
+    this.bonusDust = 0; // Star Fairy and combo scoops (src/meta/RoundFeatures.js)
   }
 
   addSurvivalTime(dt) {
@@ -101,7 +102,12 @@ export class RoundStats {
     this.scoops += 1;
   }
 
+  noteBonusDust(amount) {
+    const add = Math.floor(Number(amount));
+    if (Number.isFinite(add) && add > 0) this.bonusDust += add;
+  }
+
   snapshot() {
-    return { survivedSec: this.survivedSec, pushes: this.pushes, scoops: this.scoops };
+    return { survivedSec: this.survivedSec, pushes: this.pushes, scoops: this.scoops, bonusDust: this.bonusDust };
   }
 }

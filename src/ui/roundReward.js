@@ -32,6 +32,27 @@ export function formatRewardHint(nextLook) {
   return missing > 0 ? `${missing} more for a new look` : 'New look ready on the title screen';
 }
 
+/** The reward line's hint when the round took the daily gift: "daily gift +30 included · day 2". */
+export function formatDailyGiftHint(daily) {
+  const amount = whole(daily?.amount);
+  if (amount <= 0) return '';
+  const streak = whole(daily?.streak);
+  return `daily gift +${amount} included${streak > 1 ? ` · day ${streak}` : ''}`;
+}
+
+/**
+ * The title screen's daily gift line (DailyGift.getDailyGiftState + day), or '' while the gift is off:
+ * "Daily gift: +30 after a round · day 2" before it is taken, "Tomorrow's gift: +40" after.
+ */
+export function formatDailyGiftStatus(state) {
+  if (!state) return '';
+  if (state.ready) {
+    const streak = whole(state.streakDay);
+    return `Daily gift: +${whole(state.amount)} after a round${streak > 1 ? ` · day ${streak}` : ''}`;
+  }
+  return `Tomorrow's gift: +${whole(state.tomorrowAmount)}`;
+}
+
 /** Inner markup of the reward line. */
 export function buildRoundRewardInner({ amount = 0, hint = '' } = {}) {
   const text = formatRewardText({ amount });

@@ -98,7 +98,7 @@ describe('RoundStats', () => {
     expect(snap.pushes).toBe(2);
     expect(snap.scoops).toBe(1);
     stats.reset();
-    expect(stats.snapshot()).toEqual({ survivedSec: 0, pushes: 0, scoops: 0 });
+    expect(stats.snapshot()).toEqual({ survivedSec: 0, pushes: 0, scoops: 0, bonusDust: 0 });
   });
 });
 

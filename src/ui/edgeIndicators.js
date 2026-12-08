@@ -189,3 +189,24 @@ export function separateMarkers(a, b, minDist, bounds) {
   b.x = Math.min(bounds.right, Math.max(bounds.left, b.x + tx * minDist));
   b.y = Math.min(bounds.bottom, Math.max(bounds.top, b.y + ty * minDist));
 }
+
+/**
+ * A marker that floats over a fairy in frame (the Star Fairy's gold star): `state` is getViewState
+ * of the point just over its head. Returns the marker's centre in pixels and its size, which follows
+ * the distance (`worldSize` world units on screen, within minPx..maxPx), written into `out`; null
+ * when that point is behind the camera or out of frame. `projScaleY` is
+ * camera.projectionMatrix.elements[5].
+ */
+export function placeOverheadMarker(state, width, height, projScaleY, out = {}, {
+  worldSize = 0.55,
+  minPx = 18,
+  maxPx = 30,
+  limit = 1,
+} = {}) {
+  if (!isInsideScreen(state, limit)) return null;
+  const pixelsPerUnit = (Math.abs(projScaleY) * height * 0.5) / Math.max(state.depth, 0.5);
+  out.size = Math.min(maxPx, Math.max(minPx, worldSize * pixelsPerUnit));
+  out.x = (state.ndcX * 0.5 + 0.5) * width;
+  out.y = (-state.ndcY * 0.5 + 0.5) * height - out.size * 0.5;
+  return out;
+}

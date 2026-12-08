@@ -7,6 +7,9 @@ export const PROFILE_STORAGE_KEY = 'fairy-arena-profile';
 export const PROFILE_VERSION = 1;
 export const DEFAULT_LOOK_ID = 'classic';
 
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/; // a local calendar day, see DailyGift.localDayKey
+const MAX_STREAK = 100000;
+
 const MAX_AMOUNT = 1e9;
 const MAX_OWNED = 64;
 const ID_PATTERN = /^[a-z0-9-]{1,32}$/;
@@ -38,6 +41,8 @@ export function createDefaultProfile() {
     selected: DEFAULT_LOOK_ID,
     roundsPlayed: 0,
     roundsWon: 0,
+    dailyDay: '', // the day the daily gift was last taken ('' = never)
+    dailyStreak: 0, // days in a row it was taken, up to dailyDay
   };
 }
 
@@ -59,6 +64,10 @@ export function normalizeProfile(raw) {
   if (!owned.includes(DEFAULT_LOOK_ID)) owned.unshift(DEFAULT_LOOK_ID);
   profile.owned = owned;
   profile.selected = typeof raw.selected === 'string' && owned.includes(raw.selected) ? raw.selected : DEFAULT_LOOK_ID;
+  if (typeof raw.dailyDay === 'string' && DAY_PATTERN.test(raw.dailyDay)) {
+    profile.dailyDay = raw.dailyDay;
+    profile.dailyStreak = Math.min(MAX_STREAK, wholeNumber(raw.dailyStreak));
+  }
   return profile;
 }
 
@@ -78,13 +87,17 @@ export function serializeProfile(profile) {
 
 /**
  * Two copies of the same player's profile -> one that loses nothing: the larger of every
- * amount and counter, the union of owned looks. `preferred` keeps its selection.
+ * amount and counter, the union of owned looks, the later daily gift. `preferred` keeps its
+ * selection.
  */
 export function mergeProfiles(preferred, other) {
   const a = normalizeProfile(preferred);
   const b = normalizeProfile(other);
   const owned = [...a.owned];
   for (const id of b.owned) if (!owned.includes(id) && owned.length < MAX_OWNED) owned.push(id);
+  // 'YYYY-MM-DD' compares as text; on the same day the longer streak wins.
+  let daily = a.dailyDay >= b.dailyDay ? a : b;
+  if (a.dailyDay === b.dailyDay) daily = a.dailyStreak >= b.dailyStreak ? a : b;
   return normalizeProfile({
     balance: Math.max(a.balance, b.balance),
     earned: Math.max(a.earned, b.earned),
@@ -94,6 +107,8 @@ export function mergeProfiles(preferred, other) {
     roundsWon: Math.max(a.roundsWon, b.roundsWon),
     owned,
     selected: a.selected,
+    dailyDay: daily.dailyDay,
+    dailyStreak: daily.dailyStreak,
   });
 }
 
@@ -230,9 +245,10 @@ export class ProfileStore {
   /**
    * One finished round (won or lost): counters, records and the reward, saved in one write.
    * `repeat`: the same round again after a revive (not counted as another round played).
-   * Returns what changed, for the round-end screens.
+   * `daily` ({ day, streak }): the daily gift is taken with this round (its Fairy Dust is part of
+   * `reward`). Returns what changed, for the round-end screens.
    */
-  recordRound({ won = false, roundNumber = 1, score = 0, reward = 0, repeat = false } = {}) {
+  recordRound({ won = false, roundNumber = 1, score = 0, reward = 0, repeat = false, daily = null } = {}) {
     const d = this.data;
     const round = Math.max(1, wholeNumber(roundNumber));
     const previousBestRound = d.bestRound;
@@ -241,6 +257,10 @@ export class ProfileStore {
     if (won) d.roundsWon = Math.min(d.roundsPlayed, d.roundsWon + 1);
     d.bestRound = Math.max(d.bestRound, round);
     d.bestScore = Math.max(d.bestScore, wholeNumber(score));
+    if (daily && typeof daily.day === 'string' && DAY_PATTERN.test(daily.day)) {
+      d.dailyDay = daily.day;
+      d.dailyStreak = Math.min(MAX_STREAK, Math.max(1, wholeNumber(daily.streak)));
+    }
     const added = Math.min(wholeNumber(reward), MAX_AMOUNT - d.balance);
     d.balance += added;
     d.earned = Math.min(MAX_AMOUNT, d.earned + added);

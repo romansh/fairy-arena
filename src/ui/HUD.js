@@ -4,6 +4,7 @@ import {
   getViewState,
   isInsideScreen,
   placeOnEdge,
+  placeOverheadMarker,
   separateMarkers,
   slideClearOfRects,
 } from './edgeIndicators.js';
@@ -111,6 +112,8 @@ const TEAM_DOTS_COUNT_CLEARANCE = 6;
 // and a see-through clock would show that edge through itself.
 const HUD_WIDGET_CSS = `
 @keyframes faEdgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3); } }
+@keyframes faStarBob { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-3px) scale(1.12); } }
+.fa-star-bob { animation: faStarBob 900ms ease-in-out infinite; }
 @keyframes faTimerWarn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 .fa-edge-pulse { animation: faEdgePulse 520ms ease-in-out infinite; }
 .fa-timer-warn { animation: faTimerWarn 1000ms ease-in-out infinite; }
@@ -122,6 +125,11 @@ const _trailProjected = Array.from({ length: 64 }, () => ({ x: 0, y: 0 }));
 // Pre-allocated scratch for color mixing — avoids per-frame {r,g,b} allocations.
 const _colorScratch = { r: 0, g: 0, b: 0 };
 const _cloudGapPoint = new THREE.Vector3();
+// The Star Fairy's marker: how far over the fairy's centre it floats (world units), its colour.
+const STAR_MARKER_LIFT = 1.05;
+const STAR_MARKER_COLOR = '#ffe27a';
+const STAR_MARKER_PATH = 'M24 5l5.6 12 13 1.5-9.6 8.9 2.6 12.9L24 33.8 12.4 40.3 15 27.4 5.4 18.5l13-1.5z';
+const _starAnchor = new THREE.Vector3();
 const _colorScratchA = { r: 0, g: 0, b: 0 };
 const _colorScratchB = { r: 0, g: 0, b: 0 };
 // Reusable rgba string cache (avoids template literal allocations for common colors).
@@ -1385,8 +1393,12 @@ export class HUD {
     }
   }
 
-  /** Soft center-screen alert for notable arena events */
-  showCaptureAlert(message, color = '#dbe9ff', variant = 'capture') {
+  /**
+   * Soft center-screen alert for notable arena events. Alerts show one at a time; `first` puts
+   * this one ahead of the waiting ones (a reward the player just earned, e.g. Star Power, which
+   * is over in seconds).
+   */
+  showCaptureAlert(message, color = '#dbe9ff', variant = 'capture', { first = false } = {}) {
     // Round-loss is rendered as a fullscreen round overlay in Game; drawing it
     // here duplicates messaging and can visually stack alerts.
     if (variant === 'round-loss') return;
@@ -1405,7 +1417,8 @@ export class HUD {
       this._activeAlert = null;
     }
 
-    this._alertQueue.push({ message, color, variant });
+    if (first) this._alertQueue.unshift({ message, color, variant });
+    else this._alertQueue.push({ message, color, variant });
     this._drainAlertQueue();
   }
 
@@ -2137,6 +2150,8 @@ export class HUD {
     this._cloudMarker = this._createEdgeMarker('#fff8ea', 'rgba(38,20,88,0.95)', 'rgba(226,210,255,0.55)', true);
     this._edgeLayer.appendChild(this._enemyMarker.root);
     this._edgeLayer.appendChild(this._cloudMarker.root);
+    this._starMarker = this._createStarMarker();
+    this._edgeLayer.appendChild(this._starMarker.root);
     this._hud.appendChild(this._edgeLayer);
 
     this._edgeViewport = { width: this._viewW, height: this._viewH };
@@ -2150,6 +2165,62 @@ export class HUD {
     this._edgeInsetsDirty = true;
     this._applyEdgeMarkerSize();
     this._applyOverlayLayerVisibility();
+  }
+
+  /** The Star Fairy's gold star (the same star as the Star Power boost icon), hidden at first. */
+  _createStarMarker() {
+    const root = document.createElement('div');
+    root.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;opacity:0;transition:opacity 160ms ease;will-change:transform,opacity';
+    const glyph = document.createElement('div');
+    glyph.className = 'fa-star-bob';
+    glyph.dataset.role = 'star-marker';
+    glyph.style.cssText = `position:absolute;filter:drop-shadow(0 0 6px ${STAR_MARKER_COLOR}aa) drop-shadow(0 2px 3px rgba(0,0,0,0.45))`;
+    glyph.innerHTML = `<svg viewBox="0 0 48 48" width="100%" height="100%" style="display:block;overflow:visible"><path d="${STAR_MARKER_PATH}" fill="${STAR_MARKER_COLOR}" stroke="rgba(110,62,0,0.9)" stroke-width="3" stroke-linejoin="round"/></svg>`;
+    root.appendChild(glyph);
+    return { root, glyph, visible: false, x: NaN, y: NaN, size: NaN, view: {}, placed: {} };
+  }
+
+  /**
+   * The gold star over the Star Fairy while it is in frame (round features, RoundFeatures.js);
+   * `target` null hides it. Called every frame: the DOM is written only when what is drawn changes.
+   */
+  updateStarMarker(target, camera) {
+    const marker = this._starMarker;
+    if (!marker) return;
+    let placed = null;
+    if (target?.position && camera && this._attractMode !== true) {
+      _starAnchor.copy(target.position);
+      _starAnchor.y += STAR_MARKER_LIFT;
+      getViewState(_starAnchor, camera, marker.view);
+      placed = placeOverheadMarker(marker.view, this._viewW, this._viewH, camera.projectionMatrix.elements[5], marker.placed);
+    }
+    if (!placed) {
+      if (marker.visible) {
+        marker.visible = false;
+        marker.root.style.opacity = '0';
+      }
+      return;
+    }
+    if (!marker.visible) {
+      marker.visible = true;
+      marker.root.style.opacity = '1';
+    }
+    const x = Math.round(placed.x);
+    const y = Math.round(placed.y);
+    if (x !== marker.x || y !== marker.y) {
+      marker.x = x;
+      marker.y = y;
+      marker.root.style.transform = `translate3d(${x}px,${y}px,0)`;
+    }
+    const size = Math.round(placed.size);
+    if (size !== marker.size) {
+      marker.size = size;
+      const style = marker.glyph.style;
+      style.width = `${size}px`;
+      style.height = `${size}px`;
+      style.left = `${-size / 2}px`;
+      style.top = `${-size / 2}px`;
+    }
   }
 
   _createEdgeMarker(fill, stroke, glow, withLabel) {

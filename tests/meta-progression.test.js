@@ -290,9 +290,10 @@ describe('fairy looks', () => {
 });
 
 describe('MetaProgress', () => {
-  function create(initial = {}) {
+  // `today: null` keeps the daily gift out of the tests that are not about it.
+  function create(initial = {}, { today = null } = {}) {
     const analytics = { track: vi.fn() };
-    const meta = new MetaProgress({ storage: memoryStorage(initial), analytics });
+    const meta = new MetaProgress({ storage: memoryStorage(initial), analytics, today: () => today });
     return { meta, analytics };
   }
 

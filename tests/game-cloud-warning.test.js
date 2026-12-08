@@ -209,7 +209,8 @@ describe('Game cloud warning', () => {
       expect.any(Function),
       { overlayOptions: { tone: 'win', kicker: 'ROUND CLEAR!', showClickHint: false, allowClickSkip: false } },
     );
-    expect(game._scheduleRoundReset.mock.calls[0][1]).toContain('Speed increased');
+    // Round 2 brings the Star Fairy: its chip leads instead of the speed line.
+    expect(game._scheduleRoundReset.mock.calls[0][1]).toContain('New: Star Fairy');
   });
 
   it('records an attempt for the cleared round before advancing', () => {
@@ -235,11 +236,16 @@ describe('Game cloud warning', () => {
     const game = Object.create(Game.prototype);
 
     const roundThree = game._buildRoundAdvanceSubtitle(3);
+    const roundSix = game._buildRoundAdvanceSubtitle(6);
     const roundTen = game._buildRoundAdvanceSubtitle(10);
 
+    // Round 3 brings combo scoops: that chip leads, then the team size.
+    expect(roundThree).toContain('New: Combo Scoops');
     expect(roundThree).toContain('+1 Fairy per team');
-    expect(roundThree).toContain('Speed increased');
-    expect(roundThree).toContain('Match intensity rising');
+    expect(roundThree).not.toContain('Match intensity rising');
+    expect(roundSix).toContain('+1 Fairy per team');
+    expect(roundSix).toContain('Speed increased');
+    expect(roundSix).toContain('Fairies becoming harder to control');
     expect(roundTen).toContain('Maximum speed');
     expect(roundTen).toContain('Final chaos state');
   });

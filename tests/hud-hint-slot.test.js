@@ -119,6 +119,15 @@ describe('HUD first-round hint and commentary slot', () => {
     expect(hud._captureAlertContainer.children).toHaveLength(1);
   });
 
+  it('a reward alert goes ahead of the waiting ones', () => {
+    const hud = makeHud();
+    hud.showCaptureAlert('Petal got scooped', '#ffffff', 'capture');
+    hud.showCaptureAlert('Moth got scooped', '#ffffff', 'capture');
+    hud.showCaptureAlert('Star Fairy! +5 Fairy Dust', '#ffb8ee', 'capture', { first: true });
+    expect(hud._activeAlert.el.textContent).toBe('Petal got scooped'); // the one on screen stays
+    expect(hud._alertQueue.map((alert) => alert.message)).toEqual(['Star Fairy! +5 Fairy Dust', 'Moth got scooped']);
+  });
+
   it('a hint that arrives while commentary is up replaces it', () => {
     const hud = makeHud();
     hud.showCaptureAlert('Their squad is thinning out.', '#ffd69a', 'commentary');

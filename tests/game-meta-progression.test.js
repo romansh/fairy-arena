@@ -165,15 +165,18 @@ describe('Fairy Dust wiring', () => {
 
     game._handleFullTeamCapture(1);
 
+    // 42 for the round and 20 for the daily gift: the first round of the day.
     const subtitle = game._scheduleRoundReset.mock.calls[0][1];
-    expect(subtitle).toContain('+42 Fairy Dust');
-    expect(game._getMeta().profile.balance).toBe(42);
-    expect(game.startFlow.setMeta).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true, balance: 42 }));
-    expect(game.analytics.track).toHaveBeenCalledWith('round_reward', { round: 1, won: true, amount: 42, balance: 42 });
+    expect(subtitle).toContain('+62 Fairy Dust');
+    expect(subtitle).toContain('daily gift +20 included');
+    expect(game._getMeta().profile.balance).toBe(62);
+    expect(game.startFlow.setMeta).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true, balance: 62, daily: "Tomorrow's gift: +30" }));
+    expect(game.analytics.track).toHaveBeenCalledWith('round_reward', { round: 1, won: true, amount: 62, balance: 62 });
+    expect(game.analytics.track).toHaveBeenCalledWith('daily_gift', { streak: 1, amount: 20 });
 
     // A second settle in the same round (e.g. the player's own loss right after) pays nothing more.
     game._settleRoundMeta(false);
-    expect(game._getMeta().profile.balance).toBe(42);
+    expect(game._getMeta().profile.balance).toBe(62);
   });
 
   it('buys and selects a look from the title strip and puts it on the player', () => {

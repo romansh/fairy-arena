@@ -1,4 +1,5 @@
-// The title screen's Fairy Dust strip: balance, best round and one button per fairy look.
+// The title screen's Fairy Dust strip: balance, best round, one button per fairy look and the
+// daily gift line under them.
 // One click (or tap) selects an owned look or buys an affordable one; locked looks show their
 // price and shake. The strip is the only part of the title screen that takes the pointer
 // (index.html: `#click-prompt.visible .ts-meta`), so a click on it never starts the round.
@@ -9,6 +10,14 @@ const SPARKLE_PATH = 'M8 0C8.7 4.3 11.7 7.3 16 8C11.7 8.7 8.7 11.7 8 16C7.3 11.7
 const STATES = ['selected', 'owned', 'affordable', 'locked'];
 // Classic keeps the team colour on the ring.
 const TEAM_RING = '#5ff3ff';
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export function describeLook(item) {
   if (item.state === 'selected') return `${item.name}: selected`;
@@ -43,6 +52,11 @@ export class LookStrip {
     if (this._bestEl) {
       this._bestEl.textContent = model.bestRound > 0 ? `Best: Round ${model.bestRound}` : '';
       this._bestEl.hidden = !(model.bestRound > 0);
+    }
+    if (this._dailyEl) {
+      const daily = typeof model.daily === 'string' ? model.daily : '';
+      this._dailyEl.innerHTML = daily ? `${dustIconMarkup('0.9em')}${escapeHtml(daily)}` : '';
+      this._dailyEl.hidden = !daily;
     }
     for (const item of model.items) {
       const button = this._buttons.get(item.id);
@@ -108,7 +122,12 @@ export class LookStrip {
     best.className = 'ts-best';
     this._bestEl = best;
 
-    this._root.append(wallet, group, best);
+    const daily = doc.createElement('div');
+    daily.className = 'ts-daily';
+    daily.hidden = true;
+    this._dailyEl = daily;
+
+    this._root.append(wallet, group, best, daily);
   }
 
   _onClick(event) {

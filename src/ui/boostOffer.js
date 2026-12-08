@@ -32,6 +32,8 @@ export const BOOST_ICONS = Object.freeze({
   'extra-life': `${SVG_OPEN}><path d="M24 41C12 32 5 25 5 16.5 5 10.5 9.5 6 15 6c4 0 7 2.2 9 5.4C26 8.2 29 6 33 6c5.5 0 10 4.5 10 10.5C43 25 36 32 24 41z"/><path d="M24 17v12M18 23h12"/></svg>`,
   // a horseshoe magnet
   'cloud-magnet': `${SVG_OPEN}><path d="M12 6v18a12 12 0 0 0 24 0V6"/><path d="M12 14h8M28 14h8"/><path d="M20 6v18a4 4 0 0 0 8 0V6"/></svg>`,
+  // a five-point star: Star Power (src/meta/RoundFeatures.js), shown in the same chip
+  'star-power': `${SVG_OPEN}><path d="M24 5l5.6 12 13 1.5-9.6 8.9 2.6 12.9L24 33.8 12.4 40.3 15 27.4 5.4 18.5l13-1.5z"/></svg>`,
 });
 
 function escapeHtml(text) {
