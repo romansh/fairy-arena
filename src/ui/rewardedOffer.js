@@ -42,6 +42,16 @@ export function buildRewardedOfferNote(text = REWARDED_OFFER_UNAVAILABLE_NOTE) {
   return `<span data-role="rewarded-offer-note" class="fa-ov-note">${escapeHtml(text)}</span>`;
 }
 
+export const AD_BREAK_LINE = 'Short ad break…';
+
+/**
+ * The line on the round overlay while a midgame ad is being requested: the ad does not come as a
+ * surprise, and the card has nothing to click while the auctions run (it pulses like a spinner).
+ */
+export function buildAdBreakLine(text = AD_BREAK_LINE) {
+  return `<span data-role="ad-break" class="fa-ov-countdown" style="animation:faHintPulse 1.4s ease-in-out infinite">${escapeHtml(text)}</span>`;
+}
+
 /** The slot (with its first content) for a markup builder such as buildLossScreen. */
 export function buildRewardedOfferSlot(innerHtml = '', { marginTop = 14 } = {}) {
   return `<div data-role="${REWARDED_OFFER_SLOT_ROLE}" style="margin-top:${Math.max(0, Math.round(marginTop))}px;min-height:56px;display:flex;align-items:center;justify-content:center">${innerHtml}</div>`;

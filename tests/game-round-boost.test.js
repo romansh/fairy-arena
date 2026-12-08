@@ -222,6 +222,104 @@ describe('round boost cards on the round-clear overlay', () => {
     expect(game.analytics.track).toHaveBeenCalledWith('round_boost_picked', { round: 2, boost: 'extra-life', paid: false, auto: true });
   });
 
+  describe('after the free pick', () => {
+    // performance.now is not faked by vi.useFakeTimers: the skip delay reads this clock instead.
+    let clock = 1000;
+    beforeEach(() => {
+      clock = 1000;
+      vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    });
+
+    it('without ads: a click or Space goes on at once (not before the pick, not on a double click)', async () => {
+      const { game, slot, win } = await createWinGame({ platformOptions: { adsAvailable: false } });
+      win();
+      expect(game._completeRoundResetClickToContinue()).toBe(false); // the free pick must not be thrown away
+
+      clickOffer(game, 'boost:power-shot');
+      expect(slot.innerHTML).toContain('Power Shot: on for round 2');
+      expect(slot.innerHTML).toContain('Click or press Space to continue');
+      expect(game._roundResetClickOnly).toBe(true);
+
+      clock += 399; // the second click of a double click on the card
+      expect(game._completeRoundResetClickToContinue()).toBe(false);
+
+      clock += 1;
+      expect(game._completeRoundResetClickToContinue()).toBe(true);
+      expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+      expect(game._getRoundNumber()).toBe(2);
+      await vi.advanceTimersByTimeAsync(ROUND_BOOST_RESULT_SHOW_MS); // the overlay timer is gone with it
+      expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    });
+
+    it('says "Tap to continue" on touch', async () => {
+      const { game, slot, win } = await createWinGame({ platformOptions: { adsAvailable: false } });
+      game.input = { isTouchDevice: true };
+      win();
+      clickOffer(game, 'boost:power-shot');
+      expect(slot.innerHTML).toContain('Tap to continue');
+    });
+
+    it('with ads: a click next to the "Watch ad" cards declines them; the break ad is announced, nothing left to click', async () => {
+      const { game, platform, requests, slot, win } = await createWinGame();
+      win();
+      clickOffer(game, 'boost:power-shot');
+      expect(slot.innerHTML).toContain('No thanks? Click anywhere or press Space');
+
+      clock += 400;
+      expect(game._completeRoundResetClickToContinue()).toBe(true);
+      expect(platform.requestRewardedAd).not.toHaveBeenCalled();
+      expect(platform.requestMidgameAd).toHaveBeenCalledTimes(1);
+      expect(game._resetCombatLoop).not.toHaveBeenCalled();
+
+      const [title, subtitle] = game._showRoundOverlay.mock.calls.at(-1);
+      expect(title).toBe('ROUND 2');
+      expect(subtitle).toContain('Short ad break');
+      expect(subtitle).toContain('Power Shot: on for round 2');
+      expect(subtitle).not.toContain('data-role="rewarded-offer"');
+      expect(game._boostOffer.state).toBe('done');
+
+      requests.midgame[0]({ shown: true });
+      await flush();
+      expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+      expect(grantedIds(game)).toEqual(['power-shot']);
+    });
+
+    it('no skip while the second boost\'s ad is loading', async () => {
+      const { game, requests, win } = await createWinGame();
+      win();
+      clickOffer(game, 'boost:power-shot');
+      clickOffer(game, 'boost:extra-life');
+      clock += 5000;
+      expect(game._completeRoundResetClickToContinue()).toBe(false);
+      expect(game._resetCombatLoop).not.toHaveBeenCalled();
+
+      requests.rewarded[0]({ rewarded: true });
+      await flush();
+      expect(game._completeRoundResetClickToContinue()).toBe(true); // the note can be skipped
+    });
+  });
+
+  it('while the break ad is requested, the unanswered cards are settled and the card says an ad is coming', async () => {
+    const { game, requests, win } = await createWinGame();
+    win();
+    await vi.advanceTimersByTimeAsync(ROUND_BOOST_OFFER_SHOW_MS);
+    expect(requests.midgame).toHaveLength(1);
+
+    // Before the ad: the default boost is already given, the cards are gone.
+    expect(grantedIds(game)).toEqual(['extra-life']);
+    expect(game._boostOffer.state).toBe('done');
+    const [title, subtitle] = game._showRoundOverlay.mock.calls.at(-1);
+    expect(title).toBe('ROUND 2');
+    expect(subtitle).toContain('Extra Life: on for round 2');
+    expect(subtitle).toContain('Short ad break');
+    expect(subtitle).not.toContain('data-role="rewarded-offer"');
+
+    requests.midgame[0]({ shown: true });
+    await flush();
+    expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    expect(grantedIds(game)).toEqual(['extra-life']); // not granted twice
+  });
+
   it('ignores unknown boost ids', async () => {
     const { game, platform, win } = await createWinGame();
     win();
@@ -232,37 +330,51 @@ describe('round boost cards on the round-clear overlay', () => {
   });
 
   describe('a captured mouse', () => {
-    async function createLockedWinGame(options) {
+    async function createLockedWinGame({ locked = true, ...options } = {}) {
       const setup = await createWinGame({ gameplaySec: 0, ...options });
-      setup.game.input = { isPointerLocked: false, wantsPointerLock: true, isTouchDevice: false };
+      setup.game.input = { isPointerLocked: locked, wantsPointerLock: true, isTouchDevice: false };
+      setup.game._pointerLockHeldThisRound = true;
       vi.spyOn(setup.game, '_requestPointerLockFromUserGesture').mockReturnValue(true);
-      vi.stubGlobal('document', { pointerLockElement: {} });
       return setup;
     }
 
-    afterEach(() => {
-      vi.unstubAllGlobals();
-    });
-
-    it('is given back for the cards and waits for the relock click when the pick went unanswered', async () => {
+    it('stays captured while the cards are up: the next round starts without a PLAY click', async () => {
       const { game, requests, win } = await createLockedWinGame();
       win();
-      expect(game._releasePointerLockForOverlayClick).toHaveBeenCalledTimes(1);
+      expect(game._releasePointerLockForOverlayClick).not.toHaveBeenCalled(); // the game's own cursor picks
       await vi.advanceTimersByTimeAsync(ROUND_BOOST_OFFER_SHOW_MS);
       expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
-      expect(game._awaitingRelockClick).toBe(true);
+      expect(game._awaitingRelockClick).toBeFalsy();
       expect(requests.rewarded).toHaveLength(0);
     });
 
-    it('is taken back by the free pick when nothing else is left to click', async () => {
-      const { game, win } = await createLockedWinGame({ platformOptions: { adsAvailable: false } });
+    it('that got away while the cards were up (Esc) makes the next round wait for the PLAY click', async () => {
+      const { game, win } = await createLockedWinGame();
+      win();
+      game.input.isPointerLocked = false;
+      await vi.advanceTimersByTimeAsync(ROUND_BOOST_OFFER_SHOW_MS);
+      expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+      expect(game._awaitingRelockClick).toBe(true);
+      expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
+    });
+
+    it('that got away is taken back by the free pick when nothing else is left to click', async () => {
+      const { game, win } = await createLockedWinGame({ locked: false, platformOptions: { adsAvailable: false } });
       win();
       clickOffer(game, 'boost:power-shot');
       expect(game._requestPointerLockFromUserGesture).toHaveBeenCalledTimes(1);
     });
 
-    it('stays free while the second boost is offered for an ad', async () => {
-      const { game, win } = await createLockedWinGame();
+    it('is not asked for while the second boost is offered for an ad', async () => {
+      const { game, win } = await createLockedWinGame({ locked: false });
+      win();
+      clickOffer(game, 'boost:power-shot');
+      expect(game._requestPointerLockFromUserGesture).not.toHaveBeenCalled();
+    });
+
+    it('is not asked for by a pick of a player who never had it (cursor-follow, keyboard)', async () => {
+      const { game, win } = await createLockedWinGame({ locked: false, platformOptions: { adsAvailable: false } });
+      game._pointerLockHeldThisRound = false;
       win();
       clickOffer(game, 'boost:power-shot');
       expect(game._requestPointerLockFromUserGesture).not.toHaveBeenCalled();

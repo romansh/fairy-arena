@@ -57,6 +57,11 @@ import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/Lives
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { createAdBreaks } from '../systems/AdBreaks.js';
 import { ContinuePrompt, buildContinuePromptCopy, getControlWait } from '../ui/ContinuePrompt.js';
+import { OverlayCursor, findRectAt } from '../ui/OverlayCursor.js';
+
+// After the free boost pick a click or key ends the round-clear overlay, but not the second click
+// of a double click on the card.
+const ROUND_CLEAR_SKIP_DELAY_MS = 400;
 import { buildRoundOverlay } from '../ui/roundOverlay.js';
 import { ensureInternalUiTheme } from '../ui/InternalUiTheme.js';
 import {
@@ -68,6 +73,7 @@ import {
   ROUND_BOOST_SECOND_SHOW_MS,
 } from '../systems/AdPlacements.js';
 import {
+  buildAdBreakLine,
   buildRewardedOfferButton,
   buildRewardedOfferNote,
   buildRewardedOfferSlot,
@@ -85,6 +91,8 @@ import {
   buildBoostOffer,
   buildBoostGrantedNote,
   buildBoostChipInner,
+  buildBoostSkipHint,
+  stackOfferLines,
   formatBoostStartMessage,
   parseBoostOfferId,
 } from '../ui/boostOffer.js';
@@ -571,6 +579,16 @@ export class Game {
 
     // Losing the window (alt-tab, an ad, a click outside the embed) pauses an active round.
     window.addEventListener('blur', this._handleWindowBlur);
+
+    // The game's own cursor for the buttons of a round overlay while the mouse is captured
+    // (_syncOverlayCursor). The press is taken in the capture phase, ahead of Input's mousedown
+    // on the canvas: a press on a button must not also count as a click into the game.
+    this._overlayCursor = null;
+    this._canvasCursor = '';
+    this._handleOverlayCursorMove = this._handleOverlayCursorMove.bind(this);
+    this._handleOverlayCursorDown = this._handleOverlayCursorDown.bind(this);
+    window.addEventListener('mousemove', this._handleOverlayCursorMove);
+    window.addEventListener('mousedown', this._handleOverlayCursorDown, { capture: true });
 
     // On-screen pause button (mouse and touch). Its visibility follows the game state.
     this._pauseButton = document.getElementById('pause-button');
@@ -1212,9 +1230,10 @@ export class Game {
   }
 
   /**
-   * An ad starts: the game freezes (no menu opens) and goes silent. It ends: both are undone, unless
-   * the pause menu was open already, which then simply stays. The pointer lock is never asked for
-   * here (that needs a click): control that went away during the ad is handled below.
+   * An ad starts: the game freezes (no menu opens) and goes silent, and a captured mouse is given
+   * back, because the ad's own buttons (skip, close) need the real cursor. It ends: freeze and
+   * silence are undone, unless the pause menu was open already, which then simply stays. The
+   * pointer lock is never asked for here (that needs a click): the wait for it is handled below.
    */
   _handleAdState(active) {
     if (active === this._adActive && active === (this._adPaused === true)) return;
@@ -1223,6 +1242,7 @@ export class Game {
     this._syncAudioOutput({ resume: !active });
     if (active) {
       this._autoPausePending = false; // the ad's focus grab is not the player leaving
+      this._releasePointerLockForOverlayClick();
       this._syncPauseButton();
       return;
     }
@@ -1231,12 +1251,12 @@ export class Game {
     this.input?.resetPointerState?.({ recenter: true, clearClicks: true });
     this._pauseResumePending = false;
     this._pointerLockLostPending = false;
-    // A captured mouse may have lost its lock while the ad had the focus (and keyboard play the
-    // focus itself). Only a click can take them back, so a live round waits for one behind the
-    // big PLAY prompt (_holdForControl). An ad in a break (the midgame ad before the next round, a
-    // rewarded offer on a round overlay) has no live round to hold: the wait comes with the round
-    // start or the revive (_resetAfterAdBreak, _reviveInPlace), so the round-clear overlay is not
-    // frozen under it. Cursor-follow and touch have nothing to wait for and simply play on.
+    // The captured mouse was given back for the ad (and keyboard play may have lost the focus).
+    // Only a click can take them back, so a live round waits for one behind the big PLAY prompt
+    // (_holdForControl). An ad in a break (the midgame ad before the next round, a rewarded offer
+    // on a round overlay) has no live round to hold: the wait comes with the round start or the
+    // revive (_resetAfterAdBreak, _reviveInPlace), so the round-clear overlay is not frozen under
+    // it. Cursor-follow and touch have nothing to wait for and simply play on.
     if (this._roundResetPending !== true) this._holdForControl();
     this._syncPauseButton();
     this._refreshPauseMenuSettings();
@@ -1246,11 +1266,10 @@ export class Game {
    * A round starts or goes on after a break, an ad or a rewarded offer. When the player cannot
    * steer yet (see getControlWait: the captured mouse lost its lock, keyboard play lost the focus)
    * the game stays frozen behind the "ROUND N / PLAY" prompt until one click (or Enter / Space)
-   * gives control back; otherwise nothing happens. `captured`: the lock was given back on purpose
-   * for an offer button (the player did fly with the captured mouse). `revive`: the round goes on
-   * after the rewarded revive (the prompt says "+1 LIFE"). Returns true when the game now waits.
+   * gives control back; otherwise nothing happens. `revive`: the round goes on after the rewarded
+   * revive (the prompt says "+1 LIFE"). Returns true when the game now waits.
    */
-  _holdForControl({ captured = false, revive = false } = {}) {
+  _holdForControl({ revive = false } = {}) {
     const input = this.input;
     if (!input || this._running === false) return false;
     if (this.pauseMenu?.isPaused === true) return false; // resuming from the menu takes the lock
@@ -1258,7 +1277,7 @@ export class Game {
     const kind = getControlWait({
       touch: input.isTouchDevice === true,
       expectsLock: this._expectsPointerLock(),
-      capturedThisRound: captured === true || this._pointerLockHeldThisRound === true,
+      capturedThisRound: this._pointerLockHeldThisRound === true,
       locked: input.isPointerLocked === true,
       lockRequestPending: input.isLockRequestPending === true,
       keyboardRound: this._keyboardRound === true,
@@ -1608,6 +1627,7 @@ export class Game {
     return 'Click to continue flying';
   }
 
+  /** Gives a captured mouse back on purpose (an ad starts): no lost-lock pause follows. */
   _releasePointerLockForOverlayClick() {
     const doc = globalThis?.document;
     if (!doc?.pointerLockElement || typeof doc.exitPointerLock !== 'function') return;
@@ -3482,7 +3502,7 @@ export class Game {
         boostOffer ? ROUND_BOOST_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
         boostOffer
-          ? () => { this._settleUnansweredBoostOffer(boostOffer); enterNextRound(); this._holdForRelockAfterOffer(boostOffer); }
+          ? () => { this._settleUnansweredBoostOffer(boostOffer); enterNextRound(); }
           : enterNextRound,
         // "ROUND CLEAR!" is the headline; the title names the round that follows.
         { overlayOptions: { tone: 'win', kicker: 'ROUND CLEAR!', showClickHint: false, allowClickSkip: false } },
@@ -3535,7 +3555,7 @@ export class Game {
       subtitle,
       0,
       { rebuildBots: true, resetScore: false, autoStartRound: true },
-      offer ? () => this._holdForRelockAfterOffer(offer) : null,
+      null,
       {
         autoContinueSec: countdownSec,
         overlayOptions: { tone: 'loss', showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(26px, min(6.4vw, 7vh), 50px)' },
@@ -3560,27 +3580,15 @@ export class Game {
     if (!decision.allowed) return null;
     ads.placements.noteReviveOffered();
     this.analytics?.track?.('revive_offered', { round: this._getRoundNumber() });
-    return { id: REVIVE_OFFER_ID, label: REVIVE_OFFER_LABEL, state: 'ready', releasedLock: false };
+    return { id: REVIVE_OFFER_ID, label: REVIVE_OFFER_LABEL, state: 'ready' };
   }
 
   /**
-   * The offer is on screen. A captured mouse cannot click a button: the lock is given back while the
-   * offer is up (a click elsewhere, Space or Enter take it again; see _holdForRelockAfterOffer).
+   * The offer is on screen. A captured mouse stays captured: the game draws its own cursor for the
+   * button (_syncOverlayCursor). Only the ad itself takes the lock away (_handleAdState).
    */
   _openReviveOffer(offer) {
     this._reviveOffer = offer;
-    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
-    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
-  }
-
-  /**
-   * The round goes on (or restarts) without the player having clicked into the canvas, so a lock
-   * given back for the offer is still missing: wait for the click that takes it, like after an ad
-   * (the PLAY prompt, see _holdForControl). `revive`: the same round goes on after the revive.
-   */
-  _holdForRelockAfterOffer(offer, { revive = false } = {}) {
-    if (offer?.releasedLock !== true) return false;
-    return this._holdForControl({ captured: true, revive });
   }
 
   /** Click on a rewarded-offer button inside the round overlay (one listener for every offer). */
@@ -3594,6 +3602,99 @@ export class Game {
     const offerId = button.dataset?.offer;
     if (offerId === REVIVE_OFFER_ID) this._startReviveOffer();
     else if (parseBoostOfferId(offerId)) this._handleBoostCardClick(parseBoostOfferId(offerId));
+  }
+
+  // --- the game's cursor on a round overlay (captured mouse) -------------------------------------
+  //
+  // The offer buttons of a round overlay (boost cards, the revive pill) are DOM buttons. A player
+  // without the pointer lock clicks them with the system cursor. A player with the captured mouse
+  // keeps it captured and gets the game's own cursor, which starts in the middle of the screen
+  // (src/ui/OverlayCursor.js): a lock given back would put the system cursor wherever the lock was
+  // taken, and a stray click next to a card would hide it again.
+
+  /** The offer buttons of the round overlay on screen, enabled or not. */
+  _getOverlayOfferButtons() {
+    if (this._roundResetPending !== true) return [];
+    const found = this._roundOverlay?.querySelectorAll?.(`[data-role="${REWARDED_OFFER_BUTTON_ROLE}"]`);
+    return found ? Array.from(found) : [];
+  }
+
+  /** The cursor is drawn: the mouse is captured and something can be clicked with it. */
+  _overlayCursorWanted(buttons) {
+    return this.input?.isPointerLocked === true
+      && this.pauseMenu?.isPaused !== true
+      && this._adActive !== true
+      && buttons.some((button) => button.disabled !== true);
+  }
+
+  /** The button under the game's cursor (null for none), out of `buttons`. */
+  _overlayCursorButton(buttons) {
+    const cursor = this._overlayCursor;
+    if (!cursor?.visible) return null;
+    const index = findRectAt(cursor.x, cursor.y, buttons.map((button) => button.getBoundingClientRect()));
+    return index < 0 ? null : buttons[index];
+  }
+
+  /**
+   * Every frame, frozen or not: shows, hides and places the game's cursor, marks the button under
+   * it and sets the system cursor's shape for the moments it is the one on screen.
+   */
+  _syncOverlayCursor() {
+    const buttons = this._getOverlayOfferButtons();
+    if (this._overlayCursorWanted(buttons)) {
+      this._overlayCursor ??= new OverlayCursor();
+      this._overlayCursor.show(buttons.map((button) => button.getBoundingClientRect()));
+      const button = this._overlayCursorButton(buttons);
+      this._overlayCursor.setHover(button && button.disabled !== true ? button : null);
+      this.input?.consumeLookDelta?.(); // moving the cursor is not a look turn in the next round
+    } else if (this._overlayCursor) {
+      this._overlayCursor.hide();
+      if (this._roundResetPending !== true) this._overlayCursor.forget();
+    }
+    this._syncCanvasCursor();
+  }
+
+  /**
+   * The system cursor over the game while it is the one to click with: the hand for the PLAY
+   * prompt (a click anywhere), the arrow for a round overlay. In play it stays the stylesheet's
+   * crosshair (cursor-follow aims with it), which is too thin to find on an overlay.
+   */
+  _syncCanvasCursor() {
+    const style = this.canvas?.style;
+    if (!style) return;
+    let cursor = '';
+    if (this._continuePrompt?.visible === true) cursor = 'pointer';
+    else if (this._roundResetPending === true && this.startFlow?.isGameplayActive?.() === true) cursor = 'default';
+    if (cursor === this._canvasCursor) return;
+    this._canvasCursor = cursor;
+    style.cursor = cursor;
+  }
+
+  /** Mouse movement of the captured mouse moves the game's cursor while it is shown. */
+  _handleOverlayCursorMove(e) {
+    const cursor = this._overlayCursor;
+    if (!cursor?.visible || this.input?.isPointerLocked !== true) return;
+    cursor.moveBy(e?.movementX, e?.movementY);
+    const button = this._overlayCursorButton(this._getOverlayOfferButtons());
+    cursor.setHover(button && button.disabled !== true ? button : null);
+  }
+
+  /**
+   * A left press while the game's cursor is shown. Over a button it is that button's click and
+   * nothing else (it does not reach Input, so it is not also the loss screen's "click to retry").
+   * Next to the buttons it stays an ordinary click into the game. A cursor the player has not
+   * moved yet presses nothing: that click is left over from the round.
+   */
+  _handleOverlayCursorDown(e) {
+    if (e?.button !== 0) return;
+    const buttons = this._getOverlayOfferButtons();
+    if (!this._overlayCursorWanted(buttons)) return;
+    const button = this._overlayCursorButton(buttons);
+    if (!button) return;
+    e.preventDefault?.();
+    e.stopImmediatePropagation?.();
+    if (button.disabled === true || this._overlayCursor.moved !== true) return;
+    this._handleRoundOverlayClick({ target: button });
   }
 
   /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
@@ -3671,8 +3772,8 @@ export class Game {
     this._updateTeamObjectivesUI();
     this._respawnPlayerAfterLifeLoss(); // safe spawn, spawn shield, camera fly-in
     this._lastTime = performance.now();
-    // The ad (or the offer button) took the captured mouse: "+1 LIFE / PLAY" until a click.
-    this._holdForControl({ captured: offer.releasedLock === true, revive: true });
+    // The ad took the captured mouse: "+1 LIFE / PLAY" until a click.
+    this._holdForControl({ revive: true });
 
     // Gameplay is live again. If the game waits for a click first (see above), the pause hook
     // reports the start when that click comes.
@@ -3697,11 +3798,11 @@ export class Game {
 
   // --- round boosts: one free, a second one for an ad, picked on the round-clear overlay ----------
   //
-  // After every won round (except the final celebration) the overlay shows the three boost cards
-  // and the pointer lock is given back while they are up. A click on one grants it for the next
-  // round at once. Where the ad policy allows a rewarded offer, the two cards left are then offered
-  // for an ad (same flow as the revive: the overlay waits while the ad is requested and watched);
-  // otherwise the click also takes the mouse back and the overlay moves on shortly. Unanswered, the
+  // After every won round (except the final celebration) the overlay shows the three boost cards;
+  // a captured mouse stays captured and gets the game's own cursor for them (_syncOverlayCursor).
+  // A click on a card grants it for the next round at once. Where the ad policy allows a rewarded
+  // offer, the two cards left are then offered for an ad (same flow as the revive: the overlay
+  // waits while the ad is requested and watched); otherwise the overlay moves on shortly. Unanswered, the
   // free pick gives DEFAULT_FREE_BOOST_ID when the overlay ends. The boosts start with the next round
   // and stay for its retries (_beginRoundBoost). Boosts: src/meta/RoundBoosts.js, cards:
   // src/ui/boostOffer.js.
@@ -3711,7 +3812,7 @@ export class Game {
     const boosts = this._getRoundBoosts().boosts;
     if (!boosts?.length) return null;
     this.analytics?.track?.('round_boost_offered', { round: nextRound, paid: false });
-    return { id: 'round-boost', round: nextRound, boosts, state: 'free', picked: null, extra: null, releasedLock: false };
+    return { id: 'round-boost', round: nextRound, boosts, state: 'free', picked: null, extra: null };
   }
 
   _buildBoostOfferSlot(offer) {
@@ -3719,11 +3820,9 @@ export class Game {
     return buildRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_OFFER_SHOW_MS }), { marginTop: 10 });
   }
 
-  /** The cards are on screen: a captured mouse cannot click them, so the lock is given back (see _openReviveOffer). */
+  /** The cards are on screen (a captured mouse stays captured, see _openReviveOffer). */
   _openBoostOffer(offer) {
     this._boostOffer = offer;
-    offer.releasedLock = Boolean(globalThis.document?.pointerLockElement);
-    if (offer.releasedLock) this._releasePointerLockForOverlayClick();
   }
 
   /** A boost card was clicked: the free pick first, then (if offered) the second boost for an ad. */
@@ -3739,12 +3838,14 @@ export class Game {
     const boost = offer.boosts.find((candidate) => candidate.id === boostId);
     if (!boost) return;
     this._grantFreeBoost(offer, boost);
+    this._allowRoundClearSkip();
     if (this._openSecondBoostOffer(offer)) return;
     offer.state = 'done';
-    this._setRewardedOfferSlot(buildBoostGrantedNote(boost, offer.round));
-    // Nothing is left to click: this click takes the captured mouse back, so the next round needs
-    // no PLAY click (_holdForControl sees the lock, or the request in flight).
-    if (offer.releasedLock) this._requestPointerLockFromUserGesture();
+    this._setRewardedOfferSlot(stackOfferLines(buildBoostGrantedNote(boost, offer.round), this._buildBoostSkipHint()));
+    // Nothing is left to click. A player whose captured mouse got away while the cards were up
+    // (Esc) takes it back with this click, so the next round needs no PLAY click (_holdForControl
+    // sees the lock, or the request in flight).
+    if (this._pointerLockHeldThisRound === true) this._requestPointerLockFromUserGesture();
     this._continueRoundResetAfter(ROUND_BOOST_RESULT_SHOW_MS);
   }
 
@@ -3773,9 +3874,26 @@ export class Game {
     ads.placements.noteRoundBoostOffered();
     offer.state = 'ready';
     this.analytics?.track?.('round_boost_offered', { round: offer.round, paid: true });
-    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_SECOND_SHOW_MS, picked: offer.picked }));
+    this._setRewardedOfferSlot(stackOfferLines(
+      buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_SECOND_SHOW_MS, picked: offer.picked }),
+      this._buildBoostSkipHint({ second: true }),
+    ));
     this._continueRoundResetAfter(ROUND_BOOST_SECOND_SHOW_MS);
     return true;
+  }
+
+  /**
+   * From the free pick on, a click next to the cards (or Space / Enter) ends the round-clear
+   * overlay at once, like the loss screen; its timer still ends it by itself. Before the pick it
+   * cannot be skipped: a click left over from the round must not throw the free pick away.
+   */
+  _allowRoundClearSkip() {
+    this._roundResetClickOnly = true;
+    this._roundResetSkipAfter = performance.now() + ROUND_CLEAR_SKIP_DELAY_MS;
+  }
+
+  _buildBoostSkipHint({ second = false } = {}) {
+    return buildBoostSkipHint({ touch: this.input?.isTouchDevice === true, second });
   }
 
   /** A card offered for an ad was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
@@ -3810,8 +3928,8 @@ export class Game {
     const note = buildBoostGrantedNote(granted, offer.round);
     // No reward: say so, above the free boost the player keeps.
     this._setRewardedOfferSlot(rewarded
-      ? note
-      : `<span style="display:flex;flex-direction:column;align-items:center;gap:8px">${buildRewardedOfferNote()}${note}</span>`);
+      ? stackOfferLines(note, this._buildBoostSkipHint())
+      : stackOfferLines(`<span style="display:flex;flex-direction:column;align-items:center;gap:8px">${buildRewardedOfferNote()}${note}</span>`, this._buildBoostSkipHint()));
     if (this._roundResetTimer) return;
     this._continueRoundResetAfter(ROUND_BOOST_RESULT_SHOW_MS);
   }
@@ -4191,11 +4309,13 @@ export class Game {
       this.hud?.setCrosshairVisible?.(false);
       this.touchStick?.hide?.();
       this._updateControlWait(); // the PLAY prompt after an ad (may end the wait)
+      this._syncOverlayCursor();
       this.input.consumeLookDelta();
       this.input.endFrame();
       return;
     }
     this._updateControlWait(); // drops the prompt once the wait is over
+    this._syncOverlayCursor();
 
     if (this._frozenSince != null) {
       this._shiftWallClockTimers(performance.now() - this._frozenSince);
@@ -5522,6 +5642,7 @@ export class Game {
     }
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
+    this._roundResetSkipAfter = 0;
     if (this._cycleMessageTimer) {
       clearTimeout(this._cycleMessageTimer);
       this._cycleMessageTimer = null;
@@ -5596,8 +5717,8 @@ export class Game {
    * the round meanwhile (_resetCombatLoop drops the token if something else does).
    */
   _resetAfterAdBreak(runReset) {
-    // An ad in the break (midgame, or a rewarded offer) or an offer button may have taken the
-    // captured mouse: the new round then waits behind the PLAY prompt (_holdForControl).
+    // An ad in the break (midgame, or a rewarded offer) took the captured mouse: the new round
+    // then waits behind the PLAY prompt (_holdForControl).
     const startRound = () => {
       runReset();
       this._holdForControl();
@@ -5621,6 +5742,31 @@ export class Game {
     this._roundResetClickOnly = false;
     this._roundResetAutoContinue = null;
     this._pendingResetCallback = null;
+    this._showAdBreakNotice();
+  }
+
+  /**
+   * The midgame ad is being requested (the auctions take a moment). The overlay must not keep
+   * offers that can no longer be taken, and the ad must not come as a surprise: the boost offer is
+   * settled (an unanswered pick gets the default boost) and the card shows the next round, the
+   * boost and "Short ad break…", with nothing to click until the ad starts or the round does.
+   */
+  _showAdBreakNotice() {
+    const offer = this._boostOffer;
+    let note = '';
+    if (offer) {
+      this._settleUnansweredBoostOffer(offer);
+      note = buildBoostGrantedNote(offer.picked, offer.round);
+    }
+    const win = this._adBreaks?.placements?.breakKind === 'win';
+    const round = (this._getRoundNumber?.() ?? 1) + (win ? 1 : 0);
+    this._overlayQueue.length = 0;
+    this._showRoundOverlay(`ROUND ${round}`, stackOfferLines(note, buildAdBreakLine()), null, {
+      tone: win ? 'win' : 'neutral',
+      showClickHint: false,
+      allowClickSkip: false,
+      minShowMs: 0,
+    });
   }
 
   /** `auto`: the loss-screen countdown ran out (no minimum display time then). */
@@ -5628,9 +5774,11 @@ export class Game {
     if (!this._roundResetClickOnly || !this._pendingResetCallback) return false;
     if (this.pauseMenu?.isPaused || this._photoPauseActive) return false;
     if (this._reviveOffer?.state === 'busy') return false; // no retry while the rewarded ad is being requested
+    if (this._boostOffer?.state === 'busy') return false; // nor a skip while the boost's ad is
     // A click or key from the last moment of play must not skip the loss screen unread.
     const autoContinue = this._roundResetAutoContinue;
     if (!auto && autoContinue && autoContinue.elapsedSec < autoContinue.minShowSec) return false;
+    if (!auto && performance.now() < (this._roundResetSkipAfter ?? 0)) return false;
 
     if (this._roundResetTimer) {
       clearTimeout(this._roundResetTimer);

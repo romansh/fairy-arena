@@ -12,9 +12,12 @@
 //  - only inside a break, never while the player is in control of the fairy;
 //  - not before the player has finished a round AND has played MIN_SESSION_GAMEPLAY_SEC in this session;
 //  - not in a break where a rewarded ad was already shown, and not in the break that ends a round
-//    the player continued with a rewarded revive (no midgame + rewarded-to-continue between the
-//    same two rounds; it also keeps two ads from following each other within seconds when the
-//    revived player is caught again at once);
+//    the player continued with a rewarded revive (it also keeps two ads from following each other
+//    within seconds when the revived player is caught again at once);
+//  - not in a break whose round offered the rewarded revive, watched or not. CrazyGames: "It's not
+//    allowed to combine a midgame ad between levels with a rewarded to keep playing the current
+//    level" (docs.crazygames.com/requirements/ads/): between two rounds there is either the revive
+//    offer or a midgame ad before the retry, never both;
 //  - at most one request per break; otherwise every break is eligible.
 //
 // Rewarded revive rules (canOfferRevive)
@@ -177,6 +180,7 @@ export class AdPlacements {
     if (this._gameplaySec < this.minGameplaySec) return deny('too-little-gameplay');
     if (this._rewardedInBreak) return deny('rewarded-this-break');
     if (this._rewardedSinceRoundStart) return deny('rewarded-this-round');
+    if (this._reviveOfferedThisRound) return deny('revive-offered');
     if (this._midgameRequestedInBreak) return deny('already-requested');
     return { allowed: true, placement: this._breakKind === 'win' ? MIDGAME_PLACEMENTS.WIN : MIDGAME_PLACEMENTS.RETRY };
   }

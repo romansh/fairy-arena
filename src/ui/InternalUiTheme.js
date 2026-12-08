@@ -852,7 +852,8 @@ export const INTERNAL_UI_CSS = `
   pointer-events: none;
 }
 
-.fa-ov-gold:hover { filter: brightness(1.07); }
+/* .fa-ov-hover: the game's own cursor (OverlayCursor.js) is over the button. */
+.fa-ov-gold:hover, .fa-ov-gold.fa-ov-hover { filter: brightness(1.07); }
 .fa-ov-gold:active { transform: translateY(3px); box-shadow: 0 2px 0 #a86a10, inset 0 2px 0 rgba(255, 255, 255, 0.65); }
 
 .fa-ov-gold[disabled] {
@@ -906,14 +907,16 @@ export const INTERNAL_UI_CSS = `
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   transition: transform 140ms cubic-bezier(0.3, 1.4, 0.5, 1), box-shadow 140ms ease, filter 140ms ease;
-  animation: faPopIn 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  /* backwards, not both: a finished animation that kept its last frame would hold the transform
+     and the hover lift below would never show. */
+  animation: faPopIn 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .fa-boost-card:nth-child(1) { animation-delay: 380ms; }
 .fa-boost-card:nth-child(2) { animation-delay: 460ms; }
 .fa-boost-card:nth-child(3) { animation-delay: 540ms; }
 
-.fa-boost-card:hover {
+.fa-boost-card:hover, .fa-boost-card.fa-ov-hover {
   transform: translateY(-5px) scale(1.03);
   box-shadow: 0 14px 28px rgba(8, 2, 26, 0.55), 0 0 30px color-mix(in srgb, var(--boost) 55%, transparent);
 }

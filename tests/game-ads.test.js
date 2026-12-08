@@ -116,6 +116,16 @@ function loseTheRound(game) {
   game._onPlayerCaughtByCloud();
 }
 
+/**
+ * A loss with no revive offer on the loss screen: the team's safety-net loss (only a loss to the
+ * cloud offers the revive). Between two rounds there is either the revive offer or a midgame ad.
+ */
+function loseTheRoundWithoutOffer(game) {
+  game._lives = null;
+  game._getLives().lives = 0;
+  game._scheduleRoundLoss('team');
+}
+
 /** What the player's click on the revive button does. */
 function clickReviveButton(game) {
   const button = { disabled: false, dataset: { offer: 'revive' }, blur: vi.fn() };
@@ -177,10 +187,13 @@ describe('midgame ad at a won round', () => {
     game._pointerLockHeldThisRound = true;
     game._syncPauseButton = vi.fn();
     game._refreshPauseMenuSettings = vi.fn();
+    game._attachPlatformAudioHooks(); // the game hears the ad start and end (_handleAdState)
     await vi.advanceTimersByTimeAsync(2800);
 
+    expect(game._releasePointerLockForOverlayClick).not.toHaveBeenCalled(); // captured until the ad is on
     platform.emitAdState(true, 'midgame');
-    game.input.isPointerLocked = false; // the ad took the lock
+    expect(game._releasePointerLockForOverlayClick).toHaveBeenCalledTimes(1); // the ad's buttons need the real cursor
+    game.input.isPointerLocked = false; // the lock is gone
     platform.emitAdState(false, 'midgame');
     expect(game._awaitingRelockClick).toBeFalsy(); // still in the break: nothing to hold yet
 
@@ -252,10 +265,8 @@ describe('midgame ad at the retry of a lost round', () => {
   it('requests the ad when the countdown runs out and retries after it', async () => {
     const { game, platform, requests } = await createAdGame({ platformOptions: { adblock: false } });
     game._resetCombatLoop = vi.fn();
-    // an ad-less loss screen: switch the offer off to look at the plain retry
-    game._adBreaks.placements.noteReviveOffered();
 
-    loseTheRound(game);
+    loseTheRoundWithoutOffer(game);
     expect(game._roundResetClickOnly).toBe(true);
     expect(platform.requestMidgameAd).not.toHaveBeenCalled(); // the loss screen itself shows no ad
 
@@ -278,14 +289,18 @@ describe('midgame ad at the retry of a lost round', () => {
   it('also holds a click-to-retry for the request', async () => {
     const { game, platform, requests } = await createAdGame();
     game._resetCombatLoop = vi.fn();
-    game._adBreaks.placements.noteReviveOffered();
-    loseTheRound(game);
+    loseTheRoundWithoutOffer(game);
     game._tickRoundResetAutoContinue(1); // past the minimum display time
 
     expect(game._completeRoundResetClickToContinue()).toBe(true);
     await flush();
     expect(platform.requestMidgameAd).toHaveBeenCalledTimes(1);
     expect(game._resetCombatLoop).not.toHaveBeenCalled();
+    // The click hid the loss screen: the wait for the ad is not a blank, frozen arena.
+    const [title, subtitle, , options] = game._showRoundOverlay.mock.calls.at(-1);
+    expect(title).toBe('ROUND 1');
+    expect(subtitle).toContain('Short ad break');
+    expect(options).toMatchObject({ tone: 'neutral', showClickHint: false, allowClickSkip: false });
 
     requests.midgame[0]({ shown: false, reason: 'unfilled' });
     await flush();
@@ -295,13 +310,43 @@ describe('midgame ad at the retry of a lost round', () => {
   it('is not requested in the first break (a quick first loss), but the retry still starts at once', async () => {
     const { game, platform } = await createAdGame({ gameplaySec: 20 });
     game._resetCombatLoop = vi.fn();
-    game._adBreaks.placements.noteReviveOffered();
-    loseTheRound(game);
+    loseTheRoundWithoutOffer(game);
 
     game._tickRoundResetAutoContinue(LOSS_SCREEN_AUTO_CONTINUE_SEC + 0.1);
 
     expect(platform.requestMidgameAd).not.toHaveBeenCalled();
     expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('no midgame ad after a revive offer (CrazyGames: no midgame + rewarded-to-continue)', () => {
+  it.each([
+    ['the countdown runs out', (game) => game._tickRoundResetAutoContinue(30)],
+    ['a click retries', (game) => { game._tickRoundResetAutoContinue(1); game._completeRoundResetClickToContinue(); }],
+  ])('a declined revive retries at once when %s', async (_label, retry) => {
+    const { game, platform } = await createAdGame();
+    game._resetCombatLoop = vi.fn();
+    loseTheRound(game);
+    expect(game._reviveOffer?.state).toBe('ready'); // the offer was on the loss screen
+
+    retry(game);
+    await flush();
+
+    expect(platform.requestMidgameAd).not.toHaveBeenCalled();
+    expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    expect(game._showRoundOverlay.mock.calls.some(([, subtitle]) => String(subtitle).includes('Short ad break'))).toBe(false);
+  });
+
+  it('the next won round has its break ad again', async () => {
+    const { game, platform } = await createAdGame();
+    game._resetCombatLoop = vi.fn(() => game._adBreaks.placements.noteRoundStarted());
+    loseTheRound(game);
+    game._tickRoundResetAutoContinue(30);
+    await flush();
+    expect(platform.requestMidgameAd).not.toHaveBeenCalled();
+
+    game._adBreaks.placements.noteRoundEnded('win');
+    expect(game._adBreaks.placements.canRequestMidgame({ adsAvailable: true }).allowed).toBe(true);
   });
 });
 
@@ -581,45 +626,47 @@ describe('rewarded revive', () => {
     expect(game.analytics.track).not.toHaveBeenCalledWith('revive_used', expect.anything());
   });
 
-  it('gives the lock back for the button and waits for a click when the retry comes by itself', async () => {
+  it('keeps the captured mouse for the button: a retry that comes by itself starts at once', async () => {
     const { game } = await createAdGame({ gameplaySec: 0 });
     game._resetCombatLoop = vi.fn();
-    game.input = { isPointerLocked: false, wantsPointerLock: true, isTouchDevice: false };
-    vi.stubGlobal('document', { pointerLockElement: {} });
-    try {
-      loseTheRound(game);
-      expect(game._releasePointerLockForOverlayClick).toHaveBeenCalledTimes(1);
-      expect(game._reviveOffer.releasedLock).toBe(true);
+    game.input = { isPointerLocked: true, wantsPointerLock: true, isTouchDevice: false };
+    game._pointerLockHeldThisRound = true;
 
-      game._tickRoundResetAutoContinue(10); // no click: the lock is still missing at the retry
-      await flush();
+    loseTheRound(game);
+    expect(game._reviveOffer.state).toBe('ready');
+    expect(game._releasePointerLockForOverlayClick).not.toHaveBeenCalled(); // the game's own cursor clicks it
 
-      expect(game._awaitingRelockClick).toBe(true);
-      expect(game._controlWait).toEqual({ kind: 'lock', revive: false });
-      expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    game._tickRoundResetAutoContinue(10); // no click
+    await flush();
+
+    expect(game._resetCombatLoop).toHaveBeenCalledTimes(1);
+    expect(game._awaitingRelockClick).toBeFalsy(); // the mouse is still captured: nothing to wait for
   });
 
-  it('a watched revive ad that took the captured mouse waits behind "+1 LIFE / PLAY"', async () => {
-    const { game, requests } = await createAdGame();
+  it('a watched revive ad takes the captured mouse and the round waits behind "+1 LIFE / PLAY"', async () => {
+    const { game, platform, requests } = await createAdGame();
     game._resetCombatLoop = vi.fn();
-    game.input = { isPointerLocked: false, wantsPointerLock: true, isTouchDevice: false };
-    vi.stubGlobal('document', { pointerLockElement: {} });
-    try {
-      loseTheRound(game);
-      clickReviveButton(game);
-      requests.rewarded[0]({ rewarded: true });
-      await flush();
+    game.input = { isPointerLocked: true, wantsPointerLock: true, isTouchDevice: false, resetPointerState: vi.fn() };
+    game._pointerLockHeldThisRound = true;
+    game._syncPauseButton = vi.fn();
+    game._refreshPauseMenuSettings = vi.fn();
+    game._attachPlatformAudioHooks(); // the game hears the ad start and end (_handleAdState)
 
-      expect(game._doRespawn).toHaveBeenCalled();
-      expect(game._awaitingRelockClick).toBe(true);
-      expect(game._controlWait).toEqual({ kind: 'lock', revive: true });
-      expect(game._platformLive).toBe(false); // the click reports the start
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    loseTheRound(game);
+    clickReviveButton(game);
+    expect(game._releasePointerLockForOverlayClick).not.toHaveBeenCalled(); // not before the ad is on screen
+
+    platform.emitAdState(true, 'rewarded');
+    expect(game._releasePointerLockForOverlayClick).toHaveBeenCalledTimes(1);
+    game.input.isPointerLocked = false; // the lock is gone
+    platform.emitAdState(false, 'rewarded');
+    requests.rewarded[0]({ rewarded: true });
+    await flush();
+
+    expect(game._doRespawn).toHaveBeenCalled();
+    expect(game._awaitingRelockClick).toBe(true);
+    expect(game._controlWait).toEqual({ kind: 'lock', revive: true });
+    expect(game._platformLive).toBe(false); // the click reports the start
   });
 
   it('does not touch the pointer lock for touch or cursor-follow players (nothing was captured)', async () => {

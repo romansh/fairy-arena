@@ -143,6 +143,23 @@ export function buildBoostGrantedNote(boosts, roundNumber = 2) {
   return `<span data-role="boost-granted" class="fa-boost-granted" style="--boost:${boostColor(list[0])}">${icons}<span>${escapeHtml(boostTitles(list))}: on for round ${round}</span></span>`;
 }
 
+/**
+ * The line under the cards once the free boost is picked: a click anywhere else (or Space /
+ * Enter) goes on at once. `second`: the two other cards are still offered for an ad.
+ */
+export function buildBoostSkipHint({ touch = false, second = false } = {}) {
+  let text;
+  if (second) text = touch ? 'No thanks? Tap anywhere' : 'No thanks? Click anywhere or press Space';
+  else text = touch ? 'Tap to continue' : 'Click or press Space to continue';
+  return `<span data-role="boost-skip-hint" class="fa-ov-countdown">${escapeHtml(text)}</span>`;
+}
+
+/** Puts pieces of the offer slot under one another (the slot itself lays out in a row). */
+export function stackOfferLines(...parts) {
+  const inner = parts.filter(Boolean).join('');
+  return inner ? `<span style="display:flex;flex-direction:column;align-items:center;max-width:100%">${inner}</span>` : '';
+}
+
 /** Inner markup of the HUD chip while boosts are active ('' without any). */
 export function buildBoostChipInner(boosts) {
   return boostList(boosts)

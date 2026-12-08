@@ -231,6 +231,23 @@ describe('rewarded revive policy', () => {
   });
 });
 
+describe('midgame after a revive offer', () => {
+  it('is denied in the break of a round that offered the revive, watched or not, and allowed again after the retry', () => {
+    const placements = new AdPlacements({ minGameplaySec: 0 });
+    placements.setAdblock(false);
+    placements.noteRoundEnded('win'); // one finished round
+    placements.noteRoundStarted();
+
+    placements.noteRoundEnded('loss');
+    placements.noteReviveOffered(); // shown on the loss screen, declined
+    expect(placements.canRequestMidgame(ads)).toEqual({ allowed: false, reason: 'revive-offered' });
+
+    placements.noteRoundStarted(); // the retry
+    placements.noteRoundEnded('loss'); // lost again: this time no offer (adblock answer, say)
+    expect(placements.canRequestMidgame(ads)).toEqual({ allowed: true, placement: MIDGAME_PLACEMENTS.RETRY });
+  });
+});
+
 describe('constants', () => {
   it('keeps the loss countdown with an offer longer than the plain one (2.5 s) but short', () => {
     expect(REVIVE_OFFER_COUNTDOWN_SEC).toBeGreaterThan(2.5);

@@ -2,9 +2,10 @@
 // offer: the next round (or the revived one) is set up, but the player cannot steer yet.
 //
 // Two reasons to wait (getControlWait):
-//  - 'lock':  the player flies with the captured mouse and the ad (or the offer button) took the
-//             pointer lock away. Only a click (or a key press) can take it back; flying on without
-//             it would send the fairy into a wall.
+//  - 'lock':  the player flies with the captured mouse and the pointer lock is gone: it was given
+//             back for the ad's own buttons, or the player let go of it (Esc) on a round overlay.
+//             Only a click (or a key press) can take it back; flying on without it would send
+//             the fairy into a wall.
 //  - 'focus': keyboard play, and the page no longer has the keyboard focus (the portal's ad was on
 //             top of the game frame): key presses would not arrive until the player clicks in.
 // Touch and cursor-follow play need neither and go on by themselves.
