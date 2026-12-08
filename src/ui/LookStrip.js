@@ -1,8 +1,9 @@
 // The title screen's Fairy Dust strip: balance, best round, one button per fairy look and the
 // daily gift line under them.
 // One click (or tap) selects an owned look or buys an affordable one; locked looks show their
-// price and shake. The strip is the only part of the title screen that takes the pointer
-// (index.html: `#click-prompt.visible .ts-meta`), so a click on it never starts the round.
+// price and shake. The look buttons are the only part of the title screen that takes the pointer
+// (index.html: `#click-prompt.visible .ts-meta.shown .ts-looks`), so a click on them never starts the
+// round; a click on the rest of the strip does, like one anywhere else on the title screen.
 
 import { dustIconMarkup } from './roundReward.js';
 

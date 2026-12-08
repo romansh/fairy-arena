@@ -573,9 +573,10 @@
       letter-spacing: 0.04em;
     }
     #click-prompt .ts-alt:empty { display: none; }
-    /* Fairy Dust strip (LookStrip.js): balance, the fairy looks, best round. Shown once the player has
-       finished a round; the only part of the title screen that takes the pointer, and only while the
-       screen is visible. */
+    /* Fairy Dust strip (LookStrip.js): balance, the fairy looks, best round, the daily gift. Shown once
+       the player has finished a round. Its look buttons are the only part of the title screen that takes
+       the pointer, and only while the screen is visible: a click on the rest of the strip starts the
+       round like a click anywhere else (on a 16:9 screen the middle of the screen is on the strip). */
     #click-prompt .ts-meta {
       display: none; align-items: center; justify-content: center; flex-wrap: wrap;
       column-gap: clamp(8px, 1.4vw, 16px); row-gap: 4px;
@@ -592,7 +593,7 @@
       letter-spacing: 0.3px;
     }
     #click-prompt .ts-meta.shown { display: flex; }
-    #click-prompt.visible .ts-meta.shown { pointer-events: auto; }
+    #click-prompt.visible .ts-meta.shown .ts-looks { pointer-events: auto; }
     #click-prompt .ts-wallet { color: #ffb8ee; font-weight: 700; font-size: clamp(16px, 2.8vh, 21px); white-space: nowrap; font-variant-numeric: tabular-nums; }
     #click-prompt .ts-best { color: #fff0d1; white-space: nowrap; }
     #click-prompt .ts-best[hidden] { display: none; }

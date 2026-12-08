@@ -4,7 +4,8 @@
  * here. The whole screen ignores the pointer, so a click on PLAY or anywhere else reaches the
  * canvas, where Input turns it into the one start gesture (round start, pointer lock request,
  * audio unlock). The mouse is tracked only to light up PLAY under the cursor. The one exception
- * is the Fairy Dust strip (LookStrip, `data-role="meta"`), which takes clicks to pick a look.
+ * is the look buttons of the Fairy Dust strip (LookStrip, `data-role="meta"`), which take clicks to
+ * pick a look.
  */
 
 import { LookStrip } from './LookStrip.js';
