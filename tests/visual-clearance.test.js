@@ -342,7 +342,7 @@ describe('VisualClearance', () => {
     expect(worst).toBeLessThanOrEqual(0.02);
   }, 60000);
 
-  it('lets the cloud catch a fairy by what is drawn of it, measured from its centre', () => {
+  it('lets the cloud catch a fairy when its drawn body touches the drawn cloud', () => {
     const cloud = new CloudMonster({ add() {}, remove() {} });
     cloud.position.set(0, 10, 0);
     cloud._previousPosition.copy(cloud.position);
@@ -359,21 +359,22 @@ describe('VisualClearance', () => {
     };
     const centre = new THREE.Vector3();
 
-    // The pass from the video: under the cloud's belly, head and wings in it, the collision point
-    // (at the skirt) 1.27 below the cloud's centre. Measured from that point it was a miss.
+    // The pass from the video: under the cloud's belly with the head in the right puff. The
+    // drawn centre is what the pull and the warnings measure from.
     at(2.36, 8.73, 0);
     expect(fairy.getCloudCapturePoint(centre).y).toBeCloseTo(8.73 + 0.28 + FAIRY_VISUAL_BOUNDS.y, 5);
-    expect(cloud._touchesDanger(fairy.position, 0.68, 1)).toBe(false);
     expect(cloud.touchesEntity(fairy)).toBe(true);
-    // Clearly under it: still free.
+    // Clearly under it: free. The round zone used to take a fairy here, 0.8 m below the cloud.
     at(2.36, 7, 0);
     expect(cloud.touchesEntity(fairy)).toBe(false);
-    // Above it: the old point at the skirt reached into the zone while the whole drawn fairy was
-    // still above it; now the fairy is caught when its drawn body gets there.
-    at(0, 12.7, 0);
-    expect(cloud._touchesDanger(fairy.position, 0.68, 1)).toBe(true);
+    // Beside the head: the side puff reaches 3.38 m out, the skirt is half in it. The round zone
+    // (2.56 m from the centre) let this one through.
+    at(3.6, 9.8, 0);
+    expect(cloud.touchesEntity(fairy)).toBe(true);
+    // Above it: caught once the skirt reaches the top puff (12.45 m), not before.
+    at(0, 13.1, 0);
     expect(cloud.touchesEntity(fairy)).toBe(false);
-    at(0, 12.3, 0);
+    at(0, 12.7, 0);
     expect(cloud.touchesEntity(fairy)).toBe(true);
   });
 });

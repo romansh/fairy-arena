@@ -247,7 +247,8 @@ describe('CloudMonster targeting', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
-    const target = new THREE.Vector3(2.3, 10, 0);
+    // Half a metre clear of the head's right puff (it reaches 3.38 m out) with its 0.42 radius.
+    const target = new THREE.Vector3(4.3, 10, 0);
 
     cloud.setRuntimeTuning({ cloudCaptureDiameter: 0.8, cloudAggression: 0.1, cloudSpeedPercent: 3 });
     const catchesWithSmallDiameter = cloud._touchesDanger(target, 0.42, 1);
@@ -259,24 +260,31 @@ describe('CloudMonster targeting', () => {
     expect(catchesWithLargeDiameter).toBe(true);
   });
 
-  it('treats fairy wing span as part of the cloud capture radius', () => {
+  it('catches a fairy by its body, not by the tips of its wings', () => {
     const scene = { add() {}, remove() {} };
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
+    cloud._previousPosition.copy(cloud.position);
     cloud.velocity.set(0, 0, 0);
     cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
-    fairy.position.set(2.15, 10, 0);
     fairy.isDead = false;
     fairy.isInvulnerable = false;
     fairy.gameState = 'active';
+    fairy.facingYaw = 0; // facing +z: the left wing (fairy-space -x) points at the cloud
+    const at = (x) => {
+      fairy.position.set(x, 10, 0);
+      fairy.previousPosition = fairy.position.clone();
+    };
 
-    const touchesBodyOnly = cloud._touchesDanger(fairy.position, fairy.radius, 1);
-    const touchesWithWingSpan = cloud._touchesDanger(fairy.position, fairy.getCloudCaptureRadius(), 1);
-
-    expect(touchesBodyOnly).toBe(false);
-    expect(touchesWithWingSpan).toBe(true);
+    // The near wing (0.39 + 0.5 to the side of the body) already overlaps the right puff
+    // (3.38 m out), the body (the skirt, 0.72 across) does not: free.
+    at(4.25);
+    expect(cloud.touchesEntity(fairy)).toBe(false);
+    // The skirt reaches into the puff: caught.
+    at(3.95);
+    expect(cloud.touchesEntity(fairy)).toBe(true);
   });
 
   it('is less forgiving on close passes above or below the cloud', () => {
@@ -300,15 +308,18 @@ describe('CloudMonster targeting', () => {
     cloud.setRuntimeTuning({ cloudCaptureDiameter: 3.2, cloudAggression: 0.68, cloudSpeedPercent: 37 });
 
     const fairy = new Fairy();
-    fairy.position.set(2.9, 10.05, 0);
+    fairy.position.set(4.6, 10.05, 0);
     fairy.velocity.set(3.2, 0, 0);
     fairy.isDead = false;
     fairy.gameState = 'active';
+    const gap = cloud.getCatchGap(fairy);
+    expect(gap).toBeGreaterThan(0);
+    expect(gap).toBeLessThan(1.38);
 
     cloud._pullEntityTowardDanger(fairy, 0.2, 1);
 
     expect(fairy.velocity.x).toBeLessThan(3.2);
-    expect(fairy.position.x).toBeLessThan(2.9);
+    expect(fairy.position.x).toBeLessThan(4.6);
   });
 
   it('captures very fast fly-bys that cross the cloud between frames', () => {

@@ -153,33 +153,42 @@ function buildFairyPalette(color) {
   };
 }
 
-function buildCloudPuffDefinitions(isHead) {
-  if (isHead) {
-    return [
-      { name: 'cloudPuffCoreA', position: [0, 0.04, 0], scale: [1.34, 0.96, 1.18] },
-      { name: 'cloudPuffCoreB', position: [-0.46, -0.08, 0.3], scale: [0.92, 0.82, 0.88] },
-      { name: 'cloudPuffCoreC', position: [0.52, -0.02, -0.28], scale: [0.98, 0.8, 0.92] },
-      { name: 'cloudPuffFront', position: [0, 0.16, 0.92], scale: [0.88, 0.72, 0.8] },
-      { name: 'cloudPuffBack', position: [0.02, 0.12, -0.96], scale: [0.9, 0.76, 0.84] },
-      { name: 'cloudPuffLeft', position: [-1.02, 0.05, 0.04], scale: [0.84, 0.68, 0.8] },
-      { name: 'cloudPuffRight', position: [1.02, 0.08, -0.02], scale: [0.86, 0.7, 0.82] },
-      { name: 'cloudPuffUpperLeft', position: [-0.62, 0.56, 0.2], scale: [0.72, 0.64, 0.68] },
-      { name: 'cloudPuffUpperRight', position: [0.58, 0.62, -0.18], scale: [0.76, 0.66, 0.7] },
-      { name: 'cloudPuffLowerFront', position: [0.18, -0.34, 0.54], scale: [0.8, 0.58, 0.68] },
-      { name: 'cloudPuffSeamTop', position: [0.05, 0.94, 0.06], scale: [0.62, 0.42, 0.56] },
-      { name: 'cloudPuffSeamBottom', position: [-0.02, -0.66, -0.04], scale: [0.68, 0.36, 0.58] },
-    ];
-  }
+// The puffs the cloud is drawn with, in the mesh's own space (the head mesh is scaled by the
+// cloud's radius, a tail segment by its own scale): unit spheres at `position` stretched by
+// `scale`. The cloud catches by the same puffs (CloudCatchShape.js).
+const freezePuffs = (puffs) => Object.freeze(puffs.map((puff) => Object.freeze({
+  name: puff.name,
+  position: Object.freeze(puff.position),
+  scale: Object.freeze(puff.scale),
+})));
 
-  return [
-    { name: 'cloudPuffSegmentCore', position: [0, 0.02, 0], scale: [1.08, 0.84, 0.98] },
-    { name: 'cloudPuffSegmentFront', position: [0.52, 0.08, 0.24], scale: [0.72, 0.58, 0.66] },
-    { name: 'cloudPuffSegmentBack', position: [-0.5, -0.02, -0.22], scale: [0.7, 0.56, 0.64] },
-    { name: 'cloudPuffSegmentTop', position: [0.08, 0.44, -0.08], scale: [0.68, 0.56, 0.62] },
-    { name: 'cloudPuffSegmentBottom', position: [-0.04, -0.28, 0.1], scale: [0.74, 0.48, 0.62] },
-    { name: 'cloudPuffSegmentSeamTop', position: [0, 0.64, 0.04], scale: [0.54, 0.32, 0.48] },
-    { name: 'cloudPuffSegmentSeamBottom', position: [0, -0.54, -0.02], scale: [0.56, 0.3, 0.5] },
-  ];
+export const CLOUD_HEAD_PUFFS = freezePuffs([
+  { name: 'cloudPuffCoreA', position: [0, 0.04, 0], scale: [1.34, 0.96, 1.18] },
+  { name: 'cloudPuffCoreB', position: [-0.46, -0.08, 0.3], scale: [0.92, 0.82, 0.88] },
+  { name: 'cloudPuffCoreC', position: [0.52, -0.02, -0.28], scale: [0.98, 0.8, 0.92] },
+  { name: 'cloudPuffFront', position: [0, 0.16, 0.92], scale: [0.88, 0.72, 0.8] },
+  { name: 'cloudPuffBack', position: [0.02, 0.12, -0.96], scale: [0.9, 0.76, 0.84] },
+  { name: 'cloudPuffLeft', position: [-1.02, 0.05, 0.04], scale: [0.84, 0.68, 0.8] },
+  { name: 'cloudPuffRight', position: [1.02, 0.08, -0.02], scale: [0.86, 0.7, 0.82] },
+  { name: 'cloudPuffUpperLeft', position: [-0.62, 0.56, 0.2], scale: [0.72, 0.64, 0.68] },
+  { name: 'cloudPuffUpperRight', position: [0.58, 0.62, -0.18], scale: [0.76, 0.66, 0.7] },
+  { name: 'cloudPuffLowerFront', position: [0.18, -0.34, 0.54], scale: [0.8, 0.58, 0.68] },
+  { name: 'cloudPuffSeamTop', position: [0.05, 0.94, 0.06], scale: [0.62, 0.42, 0.56] },
+  { name: 'cloudPuffSeamBottom', position: [-0.02, -0.66, -0.04], scale: [0.68, 0.36, 0.58] },
+]);
+
+export const CLOUD_SEGMENT_PUFFS = freezePuffs([
+  { name: 'cloudPuffSegmentCore', position: [0, 0.02, 0], scale: [1.08, 0.84, 0.98] },
+  { name: 'cloudPuffSegmentFront', position: [0.52, 0.08, 0.24], scale: [0.72, 0.58, 0.66] },
+  { name: 'cloudPuffSegmentBack', position: [-0.5, -0.02, -0.22], scale: [0.7, 0.56, 0.64] },
+  { name: 'cloudPuffSegmentTop', position: [0.08, 0.44, -0.08], scale: [0.68, 0.56, 0.62] },
+  { name: 'cloudPuffSegmentBottom', position: [-0.04, -0.28, 0.1], scale: [0.74, 0.48, 0.62] },
+  { name: 'cloudPuffSegmentSeamTop', position: [0, 0.64, 0.04], scale: [0.54, 0.32, 0.48] },
+  { name: 'cloudPuffSegmentSeamBottom', position: [0, -0.54, -0.02], scale: [0.56, 0.3, 0.5] },
+]);
+
+function buildCloudPuffDefinitions(isHead) {
+  return isHead ? CLOUD_HEAD_PUFFS : CLOUD_SEGMENT_PUFFS;
 }
 
 function applyCloudRuntimeProfile(group, radius, isHead) {

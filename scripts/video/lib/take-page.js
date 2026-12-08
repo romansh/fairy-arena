@@ -45,6 +45,11 @@
     let best = Infinity;
     let at = game.cloud.position;
     if (game.cloud.isActive?.() === false) return { gap: Infinity, at };
+    // The drawn puffs, as a player sees the cloud (and as it catches), where the game has them.
+    if (typeof game.cloud.getNearestSurface === 'function') {
+      const surface = game.cloud.getNearestSurface(position, -1, 40);
+      return { gap: surface.gap, at: surface.node?.position ?? at };
+    }
     for (const node of game.cloud.getDangerNodes()) {
       const gap = node.position.distanceTo(position) - (node.radius ?? 0);
       if (gap < best) {

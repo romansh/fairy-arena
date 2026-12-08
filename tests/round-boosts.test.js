@@ -117,7 +117,9 @@ describe('Cloud Magnet', () => {
     const cloud = new CloudMonster(scene);
     cloud.position.set(0, 10, 0);
     const reach = (shellScale, pullScale) => {
-      const enemy = makeFairy('bot', 1, new THREE.Vector3(cloud._headCaptureRadius + 0.42 + 2.5, 10, 0));
+      // 2.5 m beyond the catch beside the head's side puff: past the normal pull shell (1.38).
+      const enemy = makeFairy('bot', 1, new THREE.Vector3(6.6, 10, 0));
+      expect(cloud.getCatchGap(enemy)).toBeGreaterThan(1.38 + 0.5);
       cloud._pullEntityTowardDanger(enemy, 1 / 60, 1, pullScale, shellScale);
       return enemy.velocity.x;
     };

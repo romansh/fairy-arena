@@ -63,8 +63,9 @@ describe('Cloud pull on the player', () => {
     cloud.setRuntimeTuning({ cloudAggression: 0.68, cloudSpeedPercent: 37, cloudCaptureDiameter: 3.2 });
     cloud.position.set(0, 10, 0);
     cloud.velocity.set(0, 0, 0);
-    const player = makeFairy('player', new THREE.Vector3(2.9, 10, 0));
-    const bot = makeFairy('bot', new THREE.Vector3(-2.9, 10, 0));
+    // Beside the head's side puffs (they reach 3.4 m out): just outside the catch, inside the pull.
+    const player = makeFairy('player', new THREE.Vector3(4.6, 10, 0));
+    const bot = makeFairy('bot', new THREE.Vector3(-4.6, 10, 0));
 
     const result = cloud.update(0.002, player, [bot]);
 

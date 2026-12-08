@@ -2616,13 +2616,17 @@ export class Game {
     if (!this.cloud?.isActive() || !this.player) return Infinity;
 
     let bestWarning = null;
-    const nodes = this.cloud.getDangerNodes(this._cloudFrame);
+    // Measured like the catch itself: how far the fairy's body is from being caught by the drawn
+    // head and by the nearest tail segment (CloudMonster.getCatchGapsByPart).
+    const partGaps = this.cloud.getCatchGapsByPart?.(this.player);
+    const nodes = partGaps ? null : this.cloud.getDangerNodes(this._cloudFrame);
     const playerCaptureRadius = this.player.getCloudCaptureRadius?.() ?? this.player.cloudCaptureRadius ?? this.player.radius;
-    // Measured like the catch itself: from the centre of the drawn fairy (Fairy.getCloudCapturePoint).
     const playerPoint = this.player.getCloudCapturePoint?.(_playerCapturePoint) ?? this.player.position;
-    for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index];
-      const gap = node.position.distanceTo(playerPoint) - (node.radius + playerCaptureRadius);
+    const count = partGaps ? 2 : nodes.length;
+    for (let index = 0; index < count; index++) {
+      const gap = partGaps
+        ? (index === 0 ? partGaps.head : partGaps.tail)
+        : nodes[index].position.distanceTo(playerPoint) - (nodes[index].radius + playerCaptureRadius);
       const warningDistance = index === 0 ? 8.0 : 2.35;
       if (gap > warningDistance) continue;
 

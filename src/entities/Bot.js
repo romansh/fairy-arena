@@ -58,6 +58,11 @@ function getCloudDangerNodes(cloud, frame = -1) {
 }
 
 function getNearestCloudThreat(position, cloud, frame = -1) {
+  // The cloud as drawn (and as it catches): the distance to its puffs, not to a round zone.
+  if (typeof cloud?.getNearestSurface === 'function') {
+    const surface = cloud.getNearestSurface(position, frame);
+    return surface.node ? { gap: surface.gap, node: surface.node } : null;
+  }
   let bestGap = Infinity;
   let bestNode = null;
   for (const node of getCloudDangerNodes(cloud, frame)) {

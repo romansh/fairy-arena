@@ -4,30 +4,51 @@ import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.
 import { getArenaHalfExtentsAtHeight } from '../core/Physics.js';
 import { createCloudMesh, recolorFairyMesh } from '../utils/ProceduralModels.js';
 import { CLOUD_MAGNET } from '../meta/RoundBoosts.js';
+import { getFairyVisualSpheres } from '../core/VisualClearance.js';
+import {
+  CLOUD_HEAD_SHAPE,
+  CLOUD_SEGMENT_SHAPE,
+  FAIRY_BODY_SPHERE_INDICES,
+  getPuffClusterDistance,
+} from './CloudCatchShape.js';
+
+// The catch (CloudCatchShape.js): the cloud catches a fairy when its body comes within this reach
+// of the drawn puffs (negative: may sink that far into them first). It follows the tuned catch
+// diameter like the round zones' radius did (half of it): with game-tuning.json 2.4 in round one
+// (reach -0.5: the body may sink half a metre into the cloud), 3.2 in round three (-0.1: it touches
+// the cloud), 4.0 in the last round (caught 0.3 m short of it, where the cloud's pull takes it
+// anyway). The -0.1 at 3.2 lets a graze go (the body has to dip 10 cm into a puff, too little to
+// see) and keeps the game as hard as with the round zones: over the same 16 scouted flights of the
+// video pilot (scripts/video, round three) the heroine was caught 1.59 times a minute either way
+// and the bots 14.3 vs 14.4 times. Reach 0 was within the noise too (1.32 and 13.8; 8 flights
+// vary by a third), -0.3 clearly easier (0.79 and 12.0).
+const CATCH_REACH_AT_REFERENCE_DIAMETER = -0.1;
+const CATCH_REFERENCE_DIAMETER = 3.2;
+// Drawn scale of a tail segment when it has no mesh (captureBot sets the mesh to this).
+const SEGMENT_DRAW_SCALE = 1.06;
+// Points along a fairy's last step (relative to the moving part) the catch is also tested at,
+// so a fast pass cannot step through a thin puff between two frames.
+const SWEEP_SAMPLES = Object.freeze([0, 0.25, 0.5, 0.75]);
+const PROJECTED_SAMPLES = Object.freeze([0.5, 1]);
+
+/** Catch reach (m) for a tuned catch diameter: see CATCH_REACH_AT_REFERENCE_DIAMETER. */
+export function getCloudCatchReach(captureDiameter) {
+  return CATCH_REACH_AT_REFERENCE_DIAMETER + (captureDiameter - CATCH_REFERENCE_DIAMETER) * 0.5;
+}
 
 const _toTarget = new THREE.Vector3();
 const _segmentDrift = new THREE.Vector3();
 const _swirl = new THREE.Vector3();
 const _waypointDir = new THREE.Vector3();
-const _segmentStart = new THREE.Vector3();
-const _segmentEnd = new THREE.Vector3();
-const _pointToSegment = new THREE.Vector3();
 const _waveOffset = new THREE.Vector3();
 const _obstaclePush = new THREE.Vector3();
-const _weightedPoint = new THREE.Vector3();
-const _weightedStart = new THREE.Vector3();
-const _weightedEnd = new THREE.Vector3();
 const _dangerPull = new THREE.Vector3();
 const _capturePoint = new THREE.Vector3();
 const _capturePrevious = new THREE.Vector3();
+const _bodyCenter = new THREE.Vector3();
+const _bodyPrevious = new THREE.Vector3();
+const _bodyProjected = new THREE.Vector3();
 const _dangerVelocity = new THREE.Vector3();
-const _segmentAStart = new THREE.Vector3();
-const _segmentAEnd = new THREE.Vector3();
-const _segmentBStart = new THREE.Vector3();
-const _segmentBEnd = new THREE.Vector3();
-const _segmentDirA = new THREE.Vector3();
-const _segmentDirB = new THREE.Vector3();
-const _segmentBetween = new THREE.Vector3();
 const _projectedDangerPosition = new THREE.Vector3();
 const _faceLookTarget = new THREE.Vector3();
 const _faceCluster = new THREE.Vector3();
@@ -194,8 +215,11 @@ export class CloudMonster {
 
   _applyCaptureDiameter(captureDiameter) {
     this._captureDiameter = captureDiameter;
+    // Round zones: only the nearest-part lookup (getNearestBodyPoint) still uses them. The catch,
+    // the pull, the bots and the warnings go by the drawn puffs (CloudCatchShape.js).
     this._headCaptureRadius = Math.max(captureDiameter * 0.5, this.radius * 0.62);
     this._tailCaptureRadius = Math.max(this._headCaptureRadius * 0.72, this.segmentRadius * 0.75);
+    this._catchReach = getCloudCatchReach(captureDiameter);
   }
 
   setRuntimeTuning(tuning = {}) {
@@ -311,10 +335,10 @@ export class CloudMonster {
   _pullEntityTowardDanger(entity, dt, captureScale = 1, pullScale = 1, shellScale = 1) {
     if (!entity?.velocity || entity.isDead || entity.gameState !== 'active') return;
 
-    const radius = this._getEntityCaptureRadius(entity);
     const point = this._getEntityCapturePoint(entity);
-    const nearest = this._getNearestDangerInfo(point, radius, captureScale);
-    if (!nearest) return;
+    // How far the fairy's body is from the catch, measured to the drawn puffs like the catch
+    // itself (the pull starts a shell outside it); the pull goes towards that part's centre.
+    const nearest = this._getNearestCatchPart(entity, captureScale, 2.2 * shellScale);
 
     const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, point).normalize());
     const speedShellBonus = THREE.MathUtils.clamp(speedTowardDanger * dt * 0.22, 0, 0.7);
@@ -814,27 +838,102 @@ export class CloudMonster {
     this.mesh.rotation.set(0, 0, 0);
   }
 
+  /**
+   * Whether a sphere (`position`, `radius`) is caught: it comes within the catch reach of the drawn
+   * cloud this frame, on its way here from `previousPosition` or on its way on to `projectedPosition`.
+   */
   _touchesDanger(position, radius, captureScale = 1, previousPosition = null, projectedPosition = null) {
+    const reach = this._getCatchReach(captureScale, position, previousPosition, projectedPosition);
+    return this._catchGapForSphere(position, radius, previousPosition, projectedPosition, reach, reach) <= reach;
+  }
+
+  /**
+   * The catch reach for this frame (see CATCH_REACH_AT_REFERENCE_DIAMETER). A young cloud
+   * (captureScale < 1, its first seconds) reaches less, by as much as its round zones shrank; a
+   * fast flier is taken a little farther out, so a quick skim of the edge still counts.
+   */
+  _getCatchReach(captureScale, position, previousPosition = null, projectedPosition = null) {
     const previousTravel = previousPosition ? previousPosition.distanceTo(position) : 0;
     const projectedTravel = projectedPosition ? projectedPosition.distanceTo(position) : 0;
     const speedPad = Math.min(1.4, Math.max(previousTravel, projectedTravel) * 0.55);
+    const diameter = this._captureDiameter ?? CATCH_REFERENCE_DIAMETER;
+    const reach = this._catchReach ?? getCloudCatchReach(diameter);
+    return reach - (1 - captureScale) * diameter * 0.5 + speedPad;
+  }
 
-    const headRadius = this._headCaptureRadius * captureScale + radius + speedPad;
-    const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);
-    if (headDist <= headRadius) return true;
-    if (this._distanceToSegmentWeighted(position, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
-    if (previousPosition && this._distanceBetweenSegmentsWeighted(previousPosition, position, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
-    if (projectedPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, this._previousPosition, this.position, this._headVerticalWeight) <= headRadius) return true;
-
+  /**
+   * Smallest gap (m) between a sphere and the drawn cloud, head and every tail segment: at the
+   * sphere's position now, along its last step (relative to each part, as both move) and along
+   * the projected next one. Negative: the sphere sinks that deep into a puff. Returns as soon as a
+   * gap at or below `stopAt` is found; a part whose whole sweep stays farther than `rejectBeyond`
+   * is not measured (its gap is then only a lower bound, above `rejectBeyond`).
+   */
+  _catchGapForSphere(center, radius, previousCenter = null, projectedCenter = null, stopAt = -Infinity, rejectBeyond = Infinity) {
+    let best = this._catchGapToPart(this._getPartShape(null), center, radius, previousCenter, projectedCenter, rejectBeyond);
+    if (best <= stopAt) return best;
     for (const node of this.tail) {
-      const tailRadius = Math.max(this._tailCaptureRadius * captureScale, this.segmentRadius * 0.72) + radius + speedPad * 0.78;
-      const tailDist = this._getWeightedDistance(node.segmentPosition, position, this._tailVerticalWeight);
-      if (tailDist <= tailRadius) return true;
-      if (node.previousSegmentPosition && this._distanceToSegmentWeighted(position, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
-      if (previousPosition && node.previousSegmentPosition && this._distanceBetweenSegmentsWeighted(previousPosition, position, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
-      if (projectedPosition && node.previousSegmentPosition && this._distanceBetweenSegmentsWeighted(position, projectedPosition, node.previousSegmentPosition, node.segmentPosition, this._tailVerticalWeight) <= tailRadius) return true;
+      const gap = this._catchGapToPart(this._getPartShape(node), center, radius, previousCenter, projectedCenter, rejectBeyond);
+      if (gap < best) best = gap;
+      if (best <= stopAt) return best;
     }
-    return false;
+    return best;
+  }
+
+  /**
+   * The drawn shape of the head (`node` null) or of a tail segment: its puffs (compilePuffCluster),
+   * where the part is now and a frame ago, its yaw and scale. Returns a reused object.
+   */
+  _getPartShape(node) {
+    const shape = this._partShape ??= { puffs: null, position: null, previous: null, yaw: 0, scale: 1 };
+    const mesh = node ? node.segmentMesh : this.mesh;
+    shape.puffs = node ? CLOUD_SEGMENT_SHAPE : CLOUD_HEAD_SHAPE;
+    shape.position = node ? node.segmentPosition : this.position;
+    shape.previous = (node ? node.previousSegmentPosition : this._previousPosition) ?? null;
+    shape.yaw = mesh?.rotation?.y ?? 0;
+    shape.scale = mesh?.scale?.x ?? (node ? SEGMENT_DRAW_SCALE : this.radius);
+    return shape;
+  }
+
+  /**
+   * Gap from a sphere to one part (see _getPartShape): where both are now, and unless `stillOnly`,
+   * also along the last step (the sphere's from `previousCenter`, relative to the part, which
+   * moved too) and along the sphere's next one (to `projectedCenter`).
+   */
+  _catchGapToPart(shape, center, radius, previousCenter, projectedCenter, rejectBeyond, stillOnly = false) {
+    const { puffs, position, yaw, scale } = shape;
+    const partPrevious = stillOnly ? null : shape.previous;
+    // Quick reject: every puff lies within bound * scale of the part's centre, so this is a lower
+    // bound of the gap; if even the whole sweep cannot bring it to `rejectBeyond`, no puff needs a look.
+    const centerGap = center.distanceTo(position) - (puffs.bound * scale + radius);
+    const step = (previousCenter ? previousCenter.distanceTo(center) : 0) + (partPrevious ? partPrevious.distanceTo(position) : 0);
+    const ahead = projectedCenter ? projectedCenter.distanceTo(center) : 0;
+    if (centerGap - Math.max(step, ahead) > rejectBeyond) return centerGap;
+
+    let best = getPuffClusterDistance(puffs, position, yaw, scale, center.x, center.y, center.z);
+    if (previousCenter || partPrevious) {
+      const from = previousCenter ?? center;
+      const partFrom = partPrevious ?? position;
+      for (const t of SWEEP_SAMPLES) {
+        // Where the sphere was against the part at `t` of the last step, put on the part as it is now.
+        const x = position.x + (from.x + (center.x - from.x) * t) - (partFrom.x + (position.x - partFrom.x) * t);
+        const y = position.y + (from.y + (center.y - from.y) * t) - (partFrom.y + (position.y - partFrom.y) * t);
+        const z = position.z + (from.z + (center.z - from.z) * t) - (partFrom.z + (position.z - partFrom.z) * t);
+        const d = getPuffClusterDistance(puffs, position, yaw, scale, x, y, z);
+        if (d < best) best = d;
+      }
+    }
+    if (projectedCenter) {
+      for (const t of PROJECTED_SAMPLES) {
+        const d = getPuffClusterDistance(
+          puffs, position, yaw, scale,
+          center.x + (projectedCenter.x - center.x) * t,
+          center.y + (projectedCenter.y - center.y) * t,
+          center.z + (projectedCenter.z - center.z) * t,
+        );
+        if (d < best) best = d;
+      }
+    }
+    return best - radius;
   }
 
   touchesEntity(entity, captureScale = 1, dt = 1 / 60) {
@@ -842,12 +941,144 @@ export class CloudMonster {
     return this._touchesEntityNow(entity, captureScale, dt);
   }
 
-  /** Whether the entity, measured from its capture point (this frame, last frame, next frame), is in the catch zone. */
+  /**
+   * Whether the entity is caught this frame (or between the last frame and the next). A fairy is
+   * measured by its body, the skirt and head spheres of its drawn shape (CloudCatchShape.js);
+   * anything else by its capture point and radius.
+   */
   _touchesEntityNow(entity, captureScale, dt) {
-    const point = this._getEntityCapturePoint(entity);
-    const previous = this._getEntityPreviousCapturePoint(entity, point);
-    const projected = this._getProjectedDangerPosition(entity, dt, point);
-    return this._touchesDanger(point, this._getEntityCaptureRadius(entity), captureScale, previous, projected);
+    if (typeof entity.getCloudCapturePoint !== 'function') {
+      const point = this._getEntityCapturePoint(entity);
+      const previous = this._getEntityPreviousCapturePoint(entity, point);
+      const projected = this._getProjectedDangerPosition(entity, dt, point);
+      return this._touchesDanger(point, this._getEntityCaptureRadius(entity), captureScale, previous, projected);
+    }
+
+    const { spheres, first, count } = this._getCatchBody(entity);
+    const position = entity.position;
+    const previous = entity.previousPosition ?? null;
+    const projected = this._getProjectedDangerPosition(entity, dt, position);
+    const reach = this._getCatchReach(captureScale, position, previous, projected);
+    for (let i = first; i < first + count; i++) {
+      const sphere = spheres[i];
+      _bodyCenter.set(sphere.x, sphere.y, sphere.z);
+      // The same body sphere where the fairy was a frame ago and where it is heading (same pose).
+      const previousCenter = previous ? _bodyPrevious.copy(previous).sub(position).add(_bodyCenter) : null;
+      const projectedCenter = projected ? _bodyProjected.copy(projected).sub(position).add(_bodyCenter) : null;
+      if (this._catchGapForSphere(_bodyCenter, sphere.r, previousCenter, projectedCenter, reach, reach) <= reach) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The spheres the catch measures an entity by: a fairy's body (spheres[first .. first + count - 1]
+   * of its drawn shape: skirt and head), anything else its capture point and radius. Returns a
+   * reused object.
+   */
+  _getCatchBody(entity) {
+    const body = this._catchBody ??= { spheres: null, first: 0, count: 0 };
+    if (typeof entity.getCloudCapturePoint === 'function') {
+      body.spheres = getFairyVisualSpheres(entity, this._bodySpheres ??= []);
+      body.first = FAIRY_BODY_SPHERE_INDICES[0];
+      body.count = FAIRY_BODY_SPHERE_INDICES.length;
+    } else {
+      const point = this._getEntityCapturePoint(entity);
+      body.spheres = this._pointSphere ??= [{ x: 0, y: 0, z: 0, r: 0 }];
+      const sphere = body.spheres[0];
+      sphere.x = point.x;
+      sphere.y = point.y;
+      sphere.z = point.z;
+      sphere.r = this._getEntityCaptureRadius(entity);
+      body.first = 0;
+      body.count = 1;
+    }
+    return body;
+  }
+
+  /**
+   * How far (m) the entity is from being caught: its body's gap to the drawn cloud minus the
+   * catch reach (no speed allowance). Zero or less: the cloud has it.
+   */
+  getCatchGap(entity) {
+    if (!entity?.position || !this.isActive()) return Infinity;
+    return this._getNearestCatchPart(entity, 1).gap;
+  }
+
+  /**
+   * The part of the cloud (head or a tail segment) closest to catching the entity, and how far
+   * the entity's body is from its catch reach (no speed allowance; zero or less: caught). Parts
+   * whose gap is surely above `rejectBeyond` are not measured exactly. Returns a reused object.
+   */
+  _getNearestCatchPart(entity, captureScale = 1, rejectBeyond = Infinity) {
+    const result = this._nearestCatchPart ??= { gap: Infinity, position: this.position, isHead: true };
+    const reach = this._getCatchReach(captureScale, entity.position);
+    const body = this._getCatchBody(entity);
+    result.gap = this._bodyGapToPart(body, null, rejectBeyond + reach);
+    result.position = this.position;
+    result.isHead = true;
+    for (const node of this.tail) {
+      const gap = this._bodyGapToPart(body, node, rejectBeyond + reach);
+      if (gap < result.gap) {
+        result.gap = gap;
+        result.position = node.segmentPosition;
+        result.isHead = false;
+      }
+    }
+    result.gap -= reach;
+    return result;
+  }
+
+  /**
+   * The entity's catch gap (see getCatchGap) to the head and to the nearest tail segment
+   * (Infinity without a tail), for the danger warning. Returns a reused object.
+   */
+  getCatchGapsByPart(entity) {
+    const result = this._catchGapsByPart ??= { head: Infinity, tail: Infinity };
+    result.head = Infinity;
+    result.tail = Infinity;
+    if (!entity?.position || !this.isActive()) return result;
+    const reach = this._getCatchReach(1, entity.position);
+    const body = this._getCatchBody(entity);
+    result.head = this._bodyGapToPart(body, null, Infinity) - reach;
+    for (const node of this.tail) {
+      // Tail warnings only matter close up (Game: 2.35 m): farther parts are counted roughly.
+      const gap = this._bodyGapToPart(body, node, 4) - reach;
+      if (gap < result.tail) result.tail = gap;
+    }
+    return result;
+  }
+
+  /** Smallest gap from the body (see _getCatchBody) to the head (`node` null) or a tail segment, where they are now. */
+  _bodyGapToPart(body, node, rejectBeyond) {
+    const shape = this._getPartShape(node);
+    let best = Infinity;
+    for (let i = body.first; i < body.first + body.count; i++) {
+      const sphere = body.spheres[i];
+      _bodyCenter.set(sphere.x, sphere.y, sphere.z);
+      const gap = this._catchGapToPart(shape, _bodyCenter, sphere.r, null, null, rejectBeyond, true);
+      if (gap < best) best = gap;
+    }
+    return best;
+  }
+
+  /**
+   * The cloud as the bots see it: the distance from `position` to the drawn surface (negative
+   * inside a puff) and the danger node (getDangerNodes) of the part it belongs to. Parts farther
+   * than `within` count by their outermost puff only. Returns a reused object.
+   */
+  getNearestSurface(position, frame = -1, within = 14) {
+    const nodes = this.getDangerNodes(frame);
+    const result = this._nearestSurface ??= { gap: Infinity, node: null };
+    result.gap = this._catchGapToPart(this._getPartShape(null), position, 0, null, null, within, true);
+    result.node = nodes[0];
+    for (let i = 0; i < this.tail.length; i++) {
+      const gap = this._catchGapToPart(this._getPartShape(this.tail[i]), position, 0, null, null, within, true);
+      if (gap < result.gap) {
+        result.gap = gap;
+        result.node = nodes[i + 1];
+      }
+    }
+    return result;
   }
 
   _getWeightedDistance(a, b, verticalWeight = 1) {
@@ -855,75 +1086,6 @@ export class CloudMonster {
     const dy = (a.y - b.y) * verticalWeight;
     const dz = a.z - b.z;
     return Math.hypot(dx, dy, dz);
-  }
-
-  _distanceToSegment(point, start, end) {
-    _segmentStart.copy(start);
-    _segmentEnd.copy(end).sub(_segmentStart);
-    const lengthSq = _segmentEnd.lengthSq();
-    if (lengthSq < 0.000001) return point.distanceTo(start);
-    _pointToSegment.subVectors(point, _segmentStart);
-    const t = THREE.MathUtils.clamp(_pointToSegment.dot(_segmentEnd) / lengthSq, 0, 1);
-    return point.distanceTo(_segmentStart.addScaledVector(_segmentEnd, t));
-  }
-
-  _distanceToSegmentWeighted(point, start, end, verticalWeight = 1) {
-    _weightedPoint.copy(point);
-    _weightedStart.copy(start);
-    _weightedEnd.copy(end);
-    _weightedPoint.y *= verticalWeight;
-    _weightedStart.y *= verticalWeight;
-    _weightedEnd.y *= verticalWeight;
-    return this._distanceToSegment(_weightedPoint, _weightedStart, _weightedEnd);
-  }
-
-  _distanceBetweenSegmentsWeighted(aStart, aEnd, bStart, bEnd, verticalWeight = 1) {
-    _segmentAStart.copy(aStart); _segmentAStart.y *= verticalWeight;
-    _segmentAEnd.copy(aEnd); _segmentAEnd.y *= verticalWeight;
-    _segmentBStart.copy(bStart); _segmentBStart.y *= verticalWeight;
-    _segmentBEnd.copy(bEnd); _segmentBEnd.y *= verticalWeight;
-    return this._distanceBetweenSegments(_segmentAStart, _segmentAEnd, _segmentBStart, _segmentBEnd);
-  }
-
-  _distanceBetweenSegments(aStart, aEnd, bStart, bEnd) {
-    _segmentDirA.subVectors(aEnd, aStart);
-    _segmentDirB.subVectors(bEnd, bStart);
-    _segmentBetween.subVectors(aStart, bStart);
-
-    const a = _segmentDirA.dot(_segmentDirA);
-    const e = _segmentDirB.dot(_segmentDirB);
-    const f = _segmentDirB.dot(_segmentBetween);
-
-    let s = 0;
-    let t = 0;
-
-    if (a <= 1e-6 && e <= 1e-6) return aStart.distanceTo(bStart);
-    if (a <= 1e-6) {
-      t = THREE.MathUtils.clamp(f / e, 0, 1);
-    } else {
-      const c = _segmentDirA.dot(_segmentBetween);
-      if (e <= 1e-6) {
-        s = THREE.MathUtils.clamp(-c / a, 0, 1);
-      } else {
-        const b = _segmentDirA.dot(_segmentDirB);
-        const denom = a * e - b * b;
-        if (denom !== 0) {
-          s = THREE.MathUtils.clamp((b * f - c * e) / denom, 0, 1);
-        }
-        t = (b * s + f) / e;
-        if (t < 0) {
-          t = 0;
-          s = THREE.MathUtils.clamp(-c / a, 0, 1);
-        } else if (t > 1) {
-          t = 1;
-          s = THREE.MathUtils.clamp((b - c) / a, 0, 1);
-        }
-      }
-    }
-
-    _weightedPoint.copy(_segmentDirA).multiplyScalar(s).add(aStart);
-    _weightedStart.copy(_segmentDirB).multiplyScalar(t).add(bStart);
-    return _weightedPoint.distanceTo(_weightedStart);
   }
 
   _updateTail(dt) {
