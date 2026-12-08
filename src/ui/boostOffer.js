@@ -1,5 +1,6 @@
 // Markup for the round boosts (src/meta/RoundBoosts.js): the cards on the round-clear overlay
-// ("pick one, watch an ad, have it next round") and the chip the HUD shows while one is active.
+// ("pick one for free, add a second one for an ad, have them next round") and the chip the HUD
+// shows while boosts are active.
 // The cards' look is in InternalUiTheme.js (.fa-boost-*).
 // Pure builders; Game puts the cards into the overlay's rewarded-offer slot and handles the click
 // through the same listener as the other rewarded offers (data-role="rewarded-offer").
@@ -62,14 +63,37 @@ function boostColor(boost) {
 // (InternalUiTheme.js: .fa-boost-*). They take the pointer although the overlay does not: that
 // stays inline, the game depends on it.
 const CARD_STYLE = 'pointer-events:auto';
+// Cards that replace cards already on screen (the second offer, a loading ad) do not pop in again.
+const STILL_CARD_STYLE = 'animation:none';
 
-/** One card: a button of the rewarded-offer family. `busy`: its ad is loading; `disabled`: another one was picked. */
-export function buildBoostCard(boost, { busy = false, disabled = false } = {}) {
-  const off = disabled && !busy ? ' fa-boost-card--off' : '';
-  const action = busy ? REWARDED_OFFER_BUSY_LABEL : '▶ Watch ad';
+function boostList(boosts) {
+  return (Array.isArray(boosts) ? boosts : [boosts]).filter(Boolean);
+}
+
+/** "Power Shot" or "Power Shot + Extra Life". */
+function boostTitles(boosts) {
+  return boostList(boosts).map((boost) => boost.title).join(' + ');
+}
+
+export const BOOST_FREE_LABEL = 'Free';
+export const BOOST_AD_LABEL = '▶ Watch ad';
+export const BOOST_PICKED_LABEL = '✓ Yours';
+
+/**
+ * One card: a button of the rewarded-offer family. `free`: taken without an ad; `picked`: the free
+ * pick, shown (not clickable) while the others are offered for an ad; `busy`: its ad is loading;
+ * `disabled`: another one is loading.
+ */
+export function buildBoostCard(boost, { busy = false, disabled = false, free = false, picked = false, still = false } = {}) {
+  const off = disabled && !busy && !picked ? ' fa-boost-card--off' : '';
+  const inactive = busy || disabled || picked;
+  let action = BOOST_AD_LABEL;
+  if (picked) action = BOOST_PICKED_LABEL;
+  else if (busy) action = REWARDED_OFFER_BUSY_LABEL;
+  else if (free) action = BOOST_FREE_LABEL;
   return [
     `<button type="button" tabindex="-1" data-role="${REWARDED_OFFER_BUTTON_ROLE}" data-offer="${escapeHtml(boostOfferId(boost.id))}"`,
-    `${busy || disabled ? ' disabled' : ''}${busy ? ' aria-busy="true"' : ''} class="fa-boost-card${off}" style="--boost:${boostColor(boost)};${CARD_STYLE}">`,
+    `${inactive ? ' disabled' : ''}${busy ? ' aria-busy="true"' : ''} class="fa-boost-card${off}" style="--boost:${boostColor(boost)};${CARD_STYLE}${still ? `;${STILL_CARD_STYLE}` : ''}">`,
     cardIconMarkup(boost),
     `<span class="fa-boost-title">${escapeHtml(boost.title)}</span>`,
     `<span class="fa-boost-text">${escapeHtml(boost.text)}</span>`,
@@ -79,37 +103,56 @@ export function buildBoostCard(boost, { busy = false, disabled = false } = {}) {
 }
 
 /**
- * The offer: a heading, one card per boost and (while it can still be picked) a bar that runs
- * out with the overlay (`showMs`). `busyId`: the card whose ad is loading (the others are off).
+ * The offer: a heading, one card per boost and (while one can still be picked) a bar that runs
+ * out with the overlay (`showMs`).
+ *  - no `picked`: every card is a free pick ("Pick a boost for round 3");
+ *  - `picked` (the free boost): it stays as "✓ Yours", the others cost an ad. `busyId`: the card
+ *    whose ad is loading (the others are off then).
  */
-export function buildBoostOffer(boosts, { roundNumber = 2, showMs = 0, busyId = null } = {}) {
+export function buildBoostOffer(boosts, { roundNumber = 2, showMs = 0, busyId = null, picked = null } = {}) {
   const round = Math.max(1, Math.round(Number(roundNumber) || 1));
-  const cards = boosts.map((boost) => buildBoostCard(boost, { busy: boost.id === busyId, disabled: busyId != null && boost.id !== busyId })).join('');
+  const free = !picked;
+  const cards = boosts.map((boost) => buildBoostCard(boost, {
+    free,
+    still: !free || busyId != null,
+    picked: boost === picked || boost.id === picked?.id,
+    busy: boost.id === busyId,
+    disabled: busyId != null && boost.id !== busyId,
+  })).join('');
   const bar = showMs > 0 && busyId == null
     ? `<span class="fa-boost-bar"><span style="animation:boostOfferCountdown ${Math.round(showMs)}ms linear forwards"></span></span>`
     : '';
+  const title = free ? `Pick a boost for round ${round}` : 'Add a second boost?';
   return [
     '<span style="display:flex;flex-direction:column;align-items:center;max-width:100%">',
-    `<span class="fa-ov-offer-title">Pick a boost for round ${round}</span>`,
+    `<span class="fa-ov-offer-title">${title}</span>`,
     `<span class="fa-boost-row">${cards}</span>`,
     bar,
     '</span>',
   ].join('');
 }
 
-/** What replaces the cards once the boost is granted: "Power Shot: on for round 3". */
-export function buildBoostGrantedNote(boost, roundNumber = 2) {
+/** What replaces the cards once the boosts are granted: "Power Shot + Extra Life: on for round 3". */
+export function buildBoostGrantedNote(boosts, roundNumber = 2) {
+  const list = boostList(boosts);
+  if (list.length === 0) return '';
   const round = Math.max(1, Math.round(Number(roundNumber) || 1));
-  return `<span data-role="boost-granted" class="fa-boost-granted" style="--boost:${boostColor(boost)}">${cardIconMarkup(boost)}<span>${escapeHtml(boost.title)}: on for round ${round}</span></span>`;
+  const icons = list.map(cardIconMarkup).join('');
+  return `<span data-role="boost-granted" class="fa-boost-granted" style="--boost:${boostColor(list[0])}">${icons}<span>${escapeHtml(boostTitles(list))}: on for round ${round}</span></span>`;
 }
 
-/** Inner markup of the HUD chip while a boost is active. */
-export function buildBoostChipInner(boost) {
-  if (!boost) return '';
-  return `${iconMarkup(boost, '1.25em')}<span style="color:${boost.color}">${escapeHtml(boost.title)}</span>`;
+/** Inner markup of the HUD chip while boosts are active ('' without any). */
+export function buildBoostChipInner(boosts) {
+  return boostList(boosts)
+    .map((boost) => `${iconMarkup(boost, '1.25em')}<span style="color:${boost.color}">${escapeHtml(boost.title)}</span>`)
+    .join('');
 }
 
-/** The round-start line ("Power Shot: shots push 1.5x harder"). */
-export function formatBoostStartMessage(boost) {
-  return boost ? `${boost.title}: ${boost.text.charAt(0).toLowerCase()}${boost.text.slice(1)}` : '';
+/** The round-start line: "Power Shot: shots push 1.5x harder", or "Boosts on: Power Shot + Extra Life". */
+export function formatBoostStartMessage(boosts) {
+  const list = boostList(boosts);
+  if (list.length === 0) return '';
+  if (list.length > 1) return `Boosts on: ${boostTitles(list)}`;
+  const [boost] = list;
+  return `${boost.title}: ${boost.text.charAt(0).toLowerCase()}${boost.text.slice(1)}`;
 }

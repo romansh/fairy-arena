@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
-import { ROUND_BOOSTS, CLOUD_MAGNET, RoundBoostState, getRoundBoost, getRoundBoostEffects } from '../src/meta/RoundBoosts.js';
+import { ROUND_BOOSTS, CLOUD_MAGNET, DEFAULT_FREE_BOOST_ID, RoundBoostState, getRoundBoost, getRoundBoostEffects } from '../src/meta/RoundBoosts.js';
 import {
   buildBoostOffer,
   buildBoostGrantedNote,
@@ -22,19 +22,40 @@ describe('round boosts', () => {
     expect(getRoundBoostEffects(getRoundBoost('cloud-magnet'))).toEqual({ pushScale: 1, extraLives: 0, cloudMagnet: true });
     expect(getRoundBoostEffects(null)).toEqual({ pushScale: 1, extraLives: 0, cloudMagnet: false });
     expect(getRoundBoost('nope')).toBe(null);
+    expect(getRoundBoostEffects([getRoundBoost('power-shot'), getRoundBoost('extra-life')])).toEqual({ pushScale: 1.5, extraLives: 1, cloudMagnet: false });
+    expect(getRoundBoostEffects([])).toEqual({ pushScale: 1, extraLives: 0, cloudMagnet: false });
+    expect(getRoundBoost(DEFAULT_FREE_BOOST_ID)?.id).toBe('extra-life');
   });
 
-  it('a granted boost is active for one round', () => {
+  it('boosts granted for a round are active in every attempt at it and end with another round', () => {
     const state = new RoundBoostState();
-    expect(state.grant('nope')).toBe(null);
-    expect(state.grant('extra-life')?.id).toBe('extra-life');
-    expect(state.active).toBe(null);
-    expect(state.beginRound()?.id).toBe('extra-life');
-    expect(state.pending).toBe(null);
-    expect(state.beginRound()).toBe(null);
+    const ids = (boosts) => boosts.map((boost) => boost.id);
+    expect(state.grant('nope', 2)).toBe(null);
+    expect(state.grant('extra-life', 2)?.id).toBe('extra-life');
+    expect(state.grant('power-shot', 2)?.id).toBe('power-shot');
+    expect(state.grant('power-shot', 2)?.id).toBe('power-shot'); // once only
+    expect(state.active).toEqual([]);
+    expect(ids(state.beginRound(2))).toEqual(['extra-life', 'power-shot']);
+    expect(ids(state.beginRound(2))).toEqual(['extra-life', 'power-shot']); // a retry
+    state.clearActive(); // title screen
+    expect(state.active).toEqual([]);
+    expect(ids(state.beginRound(2))).toEqual(['extra-life', 'power-shot']);
+    expect(state.beginRound(3)).toEqual([]);
+    expect(state.granted).toEqual([]);
+
+    state.grant('extra-life', 3);
+    state.grant('cloud-magnet', 4); // a pick for another round replaces the earlier one
+    expect(ids(state.granted)).toEqual(['cloud-magnet']);
   });
 
-  it('builds the cards, the busy state, the granted note and the HUD chip', () => {
+  it('a boost granted without a round is active once, in the next round', () => {
+    const state = new RoundBoostState();
+    state.grant('extra-life');
+    expect(state.beginRound(5).map((boost) => boost.id)).toEqual(['extra-life']);
+    expect(state.beginRound(5)).toEqual([]);
+  });
+
+  it('builds the free cards, the second offer, the busy state, the granted note and the HUD chip', () => {
     expect(parseBoostOfferId(boostOfferId('power-shot'))).toBe('power-shot');
     expect(parseBoostOfferId('revive')).toBe(null);
     expect(parseBoostOfferId('boost:')).toBe(null);
@@ -42,18 +63,37 @@ describe('round boosts', () => {
     const cards = buildBoostOffer(ROUND_BOOSTS, { roundNumber: 3, showMs: 6000 });
     expect(cards).toContain('Pick a boost for round 3');
     expect(cards.match(/data-role="rewarded-offer"/g)).toHaveLength(3);
-    expect(cards).toContain('▶ Watch ad');
+    expect(cards.match(/>Free</g)).toHaveLength(3);
+    expect(cards).not.toContain('Watch ad');
+    expect(cards).not.toContain(' disabled');
     expect(cards).toContain('boostOfferCountdown 6000ms');
 
-    const busy = buildBoostOffer(ROUND_BOOSTS, { roundNumber: 3, busyId: 'extra-life' });
+    const second = buildBoostOffer(ROUND_BOOSTS, { roundNumber: 3, showMs: 4500, picked: getRoundBoost('extra-life') });
+    expect(second).toContain('Add a second boost?');
+    expect(second.match(/▶ Watch ad/g)).toHaveLength(2);
+    expect(second).toMatch(/data-offer="boost:extra-life" disabled class="fa-boost-card"/); // shown, not dimmed
+    expect(second).toContain('✓ Yours');
+    expect(second).toContain('boostOfferCountdown 4500ms');
+
+    const busy = buildBoostOffer(ROUND_BOOSTS, { roundNumber: 3, busyId: 'power-shot', picked: getRoundBoost('extra-life') });
     expect(busy).toContain('Loading ad');
+    expect(busy).toContain('✓ Yours');
     expect(busy).not.toContain('boostOfferCountdown');
     expect(busy.match(/ disabled/g)).toHaveLength(3);
 
     expect(buildBoostGrantedNote(getRoundBoost('extra-life'), 3)).toContain('Extra Life: on for round 3');
+    expect(buildBoostGrantedNote([getRoundBoost('extra-life'), getRoundBoost('power-shot')], 3)).toContain('Extra Life + Power Shot: on for round 3');
+    expect(buildBoostGrantedNote([], 3)).toBe('');
     expect(buildBoostChipInner(getRoundBoost('cloud-magnet'))).toContain('Cloud Magnet');
+    const chip = buildBoostChipInner([getRoundBoost('cloud-magnet'), getRoundBoost('extra-life')]);
+    expect(chip).toContain('Cloud Magnet');
+    expect(chip).toContain('Extra Life');
     expect(buildBoostChipInner(null)).toBe('');
+    expect(buildBoostChipInner([])).toBe('');
     expect(formatBoostStartMessage(getRoundBoost('extra-life'))).toBe('Extra Life: start with +1 life');
+    expect(formatBoostStartMessage([getRoundBoost('extra-life')])).toBe('Extra Life: start with +1 life');
+    expect(formatBoostStartMessage([getRoundBoost('power-shot'), getRoundBoost('extra-life')])).toBe('Boosts on: Power Shot + Extra Life');
+    expect(formatBoostStartMessage([])).toBe('');
   });
 });
 

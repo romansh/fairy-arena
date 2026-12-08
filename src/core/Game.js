@@ -65,6 +65,7 @@ import {
   REVIVE_DECLINED_MIN_COUNTDOWN_SEC,
   ROUND_BOOST_OFFER_SHOW_MS,
   ROUND_BOOST_RESULT_SHOW_MS,
+  ROUND_BOOST_SECOND_SHOW_MS,
 } from '../systems/AdPlacements.js';
 import {
   buildRewardedOfferButton,
@@ -79,7 +80,7 @@ import { getSafeLocalStorage } from '../utils/safeStorage.js';
 import { createSettings, DEFAULT_SETTINGS } from './Settings.js';
 import { QualityManager, QUALITY_TIERS, getQualityTierSettings } from './QualityManager.js';
 import { MetaProgress } from '../meta/MetaProgress.js';
-import { RoundBoostState, getRoundBoostEffects } from '../meta/RoundBoosts.js';
+import { DEFAULT_FREE_BOOST_ID, RoundBoostState, getRoundBoostEffects } from '../meta/RoundBoosts.js';
 import {
   buildBoostOffer,
   buildBoostGrantedNote,
@@ -3272,11 +3273,11 @@ export class Game {
     if (!this.startFlow?.isGameplayActive?.()) return;
     if (!this.player || this.player.isDead || this._roundResetPending || this._freeSpectatorState.active) return;
 
-    // The round's boost, first thing once the player flies.
-    const boost = this._boostAnnouncement;
-    if (boost) {
+    // The round's boosts, first thing once the player flies.
+    const boosts = this._boostAnnouncement;
+    if (boosts?.length) {
       this._boostAnnouncement = null;
-      this.hud?.showCaptureAlert?.(formatBoostStartMessage(boost), boost.color, 'commentary');
+      this.hud?.showCaptureAlert?.(formatBoostStartMessage(boosts), boosts[0].color, 'commentary');
       return;
     }
 
@@ -3436,14 +3437,17 @@ export class Game {
         }, FINAL_CYCLE_MESSAGE_SWAP_MS);
         return;
       }
-      // Rewarded round-boost cards under the reward line, when the ad policy allows an offer.
+      // The free round-boost cards under the reward line (and, where ads are allowed, a second
+      // boost for an ad once the free one is picked). Unanswered, the pick gives the default boost.
       const boostOffer = this._createBoostOffer(nextRound);
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
         this._buildRoundAdvanceSubtitle(nextRound, rewardLine) + this._buildBoostOfferSlot(boostOffer),
         boostOffer ? ROUND_BOOST_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
-        boostOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(boostOffer); } : enterNextRound,
+        boostOffer
+          ? () => { this._settleUnansweredBoostOffer(boostOffer); enterNextRound(); this._holdForRelockAfterOffer(boostOffer); }
+          : enterNextRound,
         // "ROUND CLEAR!" is the headline; the title names the round that follows.
         { overlayOptions: { tone: 'win', kicker: 'ROUND CLEAR!', showClickHint: false, allowClickSkip: false } },
       );
@@ -3553,7 +3557,7 @@ export class Game {
     if (button.disabled) return;
     const offerId = button.dataset?.offer;
     if (offerId === REVIVE_OFFER_ID) this._startReviveOffer();
-    else if (parseBoostOfferId(offerId)) this._startBoostOffer(parseBoostOfferId(offerId));
+    else if (parseBoostOfferId(offerId)) this._handleBoostCardClick(parseBoostOfferId(offerId));
   }
 
   /** Replaces the content of the offer slot in the round overlay (button -> loading button -> note). */
@@ -3655,23 +3659,23 @@ export class Game {
     }
   }
 
-  // --- rewarded ads: a boost for the next round, picked on the round-clear overlay ---------------
+  // --- round boosts: one free, a second one for an ad, picked on the round-clear overlay ----------
   //
-  // Same flow as the revive: the cards sit in the overlay's offer slot and the pointer lock is
-  // given back while they are up. The overlay still ends on its own timer (the bar under the cards
-  // shows it); only while the picked card's ad is being requested (and watched) it waits, then
-  // stays a moment so the result can be read. The boost itself starts with the next round
-  // (_beginRoundBoost). Boosts: src/meta/RoundBoosts.js, cards: src/ui/boostOffer.js.
+  // After every won round (except the final celebration) the overlay shows the three boost cards
+  // and the pointer lock is given back while they are up. A click on one grants it for the next
+  // round at once. Where the ad policy allows a rewarded offer, the two cards left are then offered
+  // for an ad (same flow as the revive: the overlay waits while the ad is requested and watched);
+  // otherwise the click also takes the mouse back and the overlay moves on shortly. Unanswered, the
+  // free pick gives DEFAULT_FREE_BOOST_ID when the overlay ends. The boosts start with the next round
+  // and stay for its retries (_beginRoundBoost). Boosts: src/meta/RoundBoosts.js, cards:
+  // src/ui/boostOffer.js.
 
-  /** The offer for this round clear, or null when none is allowed (no ads, adblock, offered already). */
+  /** The free pick for this round clear (null only when there are no boosts at all). */
   _createBoostOffer(nextRound) {
-    const ads = this._getAdBreaks();
-    if (!ads) return null;
-    const decision = ads.placements.canOfferRoundBoost({ adsAvailable: this.platform?.adsAvailable?.() === true });
-    if (!decision.allowed) return null;
-    ads.placements.noteRoundBoostOffered();
-    this.analytics?.track?.('round_boost_offered', { round: nextRound });
-    return { id: 'round-boost', round: nextRound, boosts: this._getRoundBoosts().boosts, state: 'ready', picked: null, releasedLock: false };
+    const boosts = this._getRoundBoosts().boosts;
+    if (!boosts?.length) return null;
+    this.analytics?.track?.('round_boost_offered', { round: nextRound, paid: false });
+    return { id: 'round-boost', round: nextRound, boosts, state: 'free', picked: null, extra: null, releasedLock: false };
   }
 
   _buildBoostOfferSlot(offer) {
@@ -3686,18 +3690,70 @@ export class Game {
     if (offer.releasedLock) this._releasePointerLockForOverlayClick();
   }
 
-  /** A card was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
+  /** A boost card was clicked: the free pick first, then (if offered) the second boost for an ad. */
+  _handleBoostCardClick(boostId) {
+    if (this._boostOffer?.state === 'free') this._pickFreeBoost(boostId);
+    else this._startBoostOffer(boostId);
+  }
+
+  /** A free card: its boost is granted at once, then the second boost for an ad or the note. */
+  _pickFreeBoost(boostId) {
+    const offer = this._boostOffer;
+    if (!offer || offer.state !== 'free' || this._roundResetPending !== true || !this._roundResetTimer) return;
+    const boost = offer.boosts.find((candidate) => candidate.id === boostId);
+    if (!boost) return;
+    this._grantFreeBoost(offer, boost);
+    if (this._openSecondBoostOffer(offer)) return;
+    offer.state = 'done';
+    this._setRewardedOfferSlot(buildBoostGrantedNote(boost, offer.round));
+    // Nothing is left to click: this click takes the captured mouse back, so the next round needs
+    // no PLAY click (_holdForControl sees the lock, or the request in flight).
+    if (offer.releasedLock) this._requestPointerLockFromUserGesture();
+    this._continueRoundResetAfter(ROUND_BOOST_RESULT_SHOW_MS);
+  }
+
+  _grantFreeBoost(offer, boost, { auto = false } = {}) {
+    offer.picked = boost;
+    this._getRoundBoosts().grant(boost.id, offer.round);
+    this.analytics?.track?.('round_boost_picked', { round: offer.round, boost: boost.id, paid: false, ...(auto ? { auto: true } : {}) });
+  }
+
+  /** The overlay ended before the free pick: the default boost (announced at round start like any other). */
+  _settleUnansweredBoostOffer(offer) {
+    if (!offer) return;
+    if (!offer.picked) {
+      const boost = offer.boosts.find((candidate) => candidate.id === DEFAULT_FREE_BOOST_ID) ?? offer.boosts[0];
+      if (boost) this._grantFreeBoost(offer, boost, { auto: true });
+    }
+    if (offer.state === 'free' || offer.state === 'ready') offer.state = 'done';
+  }
+
+  /** Where the ad policy allows it, the two cards left are offered for an ad. Returns whether they are. */
+  _openSecondBoostOffer(offer) {
+    const ads = this._getAdBreaks();
+    if (!ads) return false;
+    const decision = ads.placements.canOfferRoundBoost({ adsAvailable: this.platform?.adsAvailable?.() === true });
+    if (!decision.allowed) return false;
+    ads.placements.noteRoundBoostOffered();
+    offer.state = 'ready';
+    this.analytics?.track?.('round_boost_offered', { round: offer.round, paid: true });
+    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, showMs: ROUND_BOOST_SECOND_SHOW_MS, picked: offer.picked }));
+    this._continueRoundResetAfter(ROUND_BOOST_SECOND_SHOW_MS);
+    return true;
+  }
+
+  /** A card offered for an ad was clicked: the overlay timer stops until the request settled, then the ad is asked for. */
   _startBoostOffer(boostId) {
     const offer = this._boostOffer;
     if (!offer || offer.state !== 'ready' || this._roundResetPending !== true || !this._roundResetTimer) return;
     const boost = offer.boosts.find((candidate) => candidate.id === boostId);
-    if (!boost) return;
+    if (!boost || boost === offer.picked) return;
     offer.state = 'busy';
-    offer.picked = boost;
+    offer.extra = boost;
     clearTimeout(this._roundResetTimer);
     this._roundResetTimer = null;
-    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, busyId: boost.id }));
-    this.analytics?.track?.('round_boost_picked', { round: offer.round, boost: boost.id });
+    this._setRewardedOfferSlot(buildBoostOffer(offer.boosts, { roundNumber: offer.round, busyId: boost.id, picked: offer.picked }));
+    this.analytics?.track?.('round_boost_picked', { round: offer.round, boost: boost.id, paid: true });
     this._requestRewardedOffer(
       REWARDED_PLACEMENTS.ROUND_BOOST,
       () => this._finishBoostOffer(offer, true),
@@ -3705,22 +3761,34 @@ export class Game {
     );
   }
 
-  /** Grants the boost on a watched ad only; the cards go either way and the overlay moves on by itself. */
+  /** Grants the second boost on a watched ad only; the cards go either way and the overlay moves on by itself. */
   _finishBoostOffer(offer, rewarded) {
     // Granted also if the round moved on meanwhile: the ad was watched.
-    if (rewarded && offer.picked) {
-      this._getRoundBoosts().grant(offer.picked.id);
-      this.analytics?.track?.('round_boost_granted', { round: offer.round, boost: offer.picked.id });
+    if (rewarded && offer.extra) {
+      this._getRoundBoosts().grant(offer.extra.id, offer.round);
+      this.analytics?.track?.('round_boost_granted', { round: offer.round, boost: offer.extra.id, paid: true });
     }
     if (this._boostOffer !== offer) return;
     offer.state = 'done';
-    this._setRewardedOfferSlot(rewarded && offer.picked ? buildBoostGrantedNote(offer.picked, offer.round) : buildRewardedOfferNote());
+    const granted = [offer.picked, rewarded ? offer.extra : null].filter(Boolean);
+    const note = buildBoostGrantedNote(granted, offer.round);
+    // No reward: say so, above the free boost the player keeps.
+    this._setRewardedOfferSlot(rewarded
+      ? note
+      : `<span style="display:flex;flex-direction:column;align-items:center;gap:8px">${buildRewardedOfferNote()}${note}</span>`);
+    if (this._roundResetTimer) return;
+    this._continueRoundResetAfter(ROUND_BOOST_RESULT_SHOW_MS);
+  }
+
+  /** The round-clear overlay goes on by itself after `ms` (a boost card stopped or replaced its timer). */
+  _continueRoundResetAfter(ms) {
     const proceed = this._pendingResetCallback;
-    if (this._roundResetPending !== true || this._roundResetTimer || !proceed) return;
+    if (this._roundResetPending !== true || !proceed) return;
+    clearTimeout(this._roundResetTimer);
     this._roundResetTimer = setTimeout(() => {
       this._roundResetTimer = null;
       if (this._pendingResetCallback === proceed) proceed();
-    }, ROUND_BOOST_RESULT_SHOW_MS);
+    }, ms);
   }
 
   _getRoundBoosts() {
@@ -3729,22 +3797,22 @@ export class Game {
   }
 
   /**
-   * A round starts (or a retry): the boost granted in the break becomes active for it, the last
-   * one ends. `playing` false (title screen, spectating): nothing is active and a granted boost
-   * keeps waiting for the next real round. Applies the effects and the HUD chip; returns the boost.
+   * A round starts (or a retry): the boosts granted for this round are active in it, any others
+   * end. `playing` false (title screen, spectating): nothing is active and granted boosts keep
+   * waiting for their round. Applies the effects and the HUD chip; returns the active boosts.
    */
   _beginRoundBoost({ playing = true } = {}) {
-    const boosts = this._getRoundBoosts();
-    if (playing) boosts.beginRound();
-    else boosts.clearActive();
-    const boost = boosts.active;
-    const effects = getRoundBoostEffects(boost);
+    const state = this._getRoundBoosts();
+    if (playing) state.beginRound(this._getRoundNumber());
+    else state.clearActive();
+    const boosts = state.active;
+    const effects = getRoundBoostEffects(boosts);
     this.combat?.setPlayerPushScale?.(effects.pushScale);
     this.cloud?.setEnemyMagnet?.(effects.cloudMagnet);
-    this.hud?.setBoostChip?.(buildBoostChipInner(boost));
+    this.hud?.setBoostChip?.(buildBoostChipInner(boosts));
     // Said once the player is flying (after the fly-in and any PLAY prompt): _maybeShowRoundCommentary.
-    this._boostAnnouncement = boost;
-    return boost;
+    this._boostAnnouncement = boosts.length ? boosts : null;
+    return boosts;
   }
 
   /** Ad policy and runner (src/systems/AdBreaks.js). null without a platform. Created on first use. */
@@ -5194,10 +5262,10 @@ export class Game {
     this._boostOffer = null;
     this._adBreakToken = null; // a midgame request still open must not start a second reset
     this._adBreaks?.placements.noteRoundStarted(); // whatever comes next (retry, next round, title screen), the break is over
-    // Every round start and retry: the boost picked in the break (if any), full lives (one more
+    // Every round start and retry: the boosts picked for this round (if any), full lives (one more
     // with Extra Life), fresh stats for the loss screen, a new reward.
-    const boost = this._beginRoundBoost({ playing: !toSpectator });
-    this._getLives().reset({ bonusLives: getRoundBoostEffects(boost).extraLives });
+    const boosts = this._beginRoundBoost({ playing: !toSpectator });
+    this._getLives().reset({ bonusLives: getRoundBoostEffects(boosts).extraLives });
     this._meta?.beginRound();
     this._syncLivesHud();
     this._getRoundStats().reset();

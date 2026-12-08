@@ -21,7 +21,8 @@
 //  - ads must be available and not blocked (the adblock check is resolved once, early, and cached);
 //  - at most one offer per round.
 //
-// Rewarded round-boost rules (canOfferRoundBoost: pick a boost for the next round)
+// Rewarded round-boost rules (canOfferRoundBoost: a second boost for the next round, for an ad,
+// offered after the player took the free one)
 //  - ads available and not blocked, as above;
 //  - only in the break after a won round, at most one offer per break.
 
@@ -38,10 +39,13 @@ export const REVIVE_OFFER_COUNTDOWN_SEC = 4.5;
 export const REVIVE_DECLINED_MIN_COUNTDOWN_SEC = 1.5;
 
 /**
- * How long the round-clear overlay stays up while the round-boost cards are on it (it is
+ * How long the round-clear overlay stays up while the free round-boost cards are on it (it is
  * ROUND_RESET_DELAY_MS, 2.8 s, without them): time to read three short cards and pick one.
  */
 export const ROUND_BOOST_OFFER_SHOW_MS = 6000;
+
+/** After the free pick, how long the two cards left stay offered for an ad. */
+export const ROUND_BOOST_SECOND_SHOW_MS = 4500;
 
 /** After the boost ad settled, the overlay stays this long so the result can be read. */
 export const ROUND_BOOST_RESULT_SHOW_MS = 1600;

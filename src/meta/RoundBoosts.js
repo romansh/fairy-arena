@@ -1,11 +1,16 @@
-// Boosts for the next round, picked on the round-clear overlay for a rewarded ad. Each one helps
-// in that round only and in a way the player notices at once: harder pushes, a fourth life, a
-// cloud that sucks enemies in from farther away. They replace the old "double the round's Fairy
-// Dust" offer, whose use was not clear to players (play-test, 2026-12-04).
+// Boosts for the next round, picked on the round-clear overlay after every won round. Each one
+// helps in that round only and in a way the player notices at once: harder pushes, a fourth life,
+// a cloud that sucks enemies in from farther away.
 //
-// Pure: Game owns one RoundBoostState, grants the picked boost when the ad was watched and moves
-// it to `active` at the next round start (see Game._resetCombatLoop). A revive keeps the round,
-// and with it the boost; the round after that starts without one unless a new one was picked.
+// One boost is free: the player picks it from the three cards (or gets DEFAULT_FREE_BOOST_ID when
+// the overlay's timer runs out first). Where rewarded ads are allowed, a second one of the two left
+// can be added for an ad. The free pick exists because the rounds after the first differed only by
+// "+1 fairy per team" and speed, and the paid-only offer was never seen during the portal's Basic
+// Launch, where ads are off (2026-12-08).
+//
+// Pure: Game owns one RoundBoostState, grants the picked boosts for the round that follows, and
+// they are active in every attempt at that round (a retry after a loss keeps them, so does a
+// revive). Another round starts without them unless new ones were picked for it.
 
 /** Cloud Magnet: how much farther (pull shell) and harder (pull) the cloud reaches for enemies. */
 export const CLOUD_MAGNET = Object.freeze({ shellScale: 3, pullScale: 1.8 });
@@ -20,43 +25,77 @@ export function getRoundBoost(id, boosts = ROUND_BOOSTS) {
   return boosts.find((boost) => boost.id === id) ?? null;
 }
 
-/** What `boost` (or none) changes in a round: { pushScale, extraLives, cloudMagnet }. */
-export function getRoundBoostEffects(boost) {
-  return {
-    pushScale: Number.isFinite(boost?.pushScale) && boost.pushScale > 0 ? boost.pushScale : 1,
-    extraLives: Math.max(0, Math.round(Number(boost?.extraLives) || 0)),
-    cloudMagnet: boost?.cloudMagnet === true,
-  };
+/** The free boost of a pick the player left unanswered: the one that helps every player. */
+export const DEFAULT_FREE_BOOST_ID = 'extra-life';
+
+/**
+ * What a boost, a list of boosts or none changes in a round: { pushScale, extraLives, cloudMagnet }.
+ * Two boosts are always two different ones, so their effects simply add up.
+ */
+export function getRoundBoostEffects(boosts) {
+  const list = Array.isArray(boosts) ? boosts : [boosts];
+  let pushScale = 1;
+  let extraLives = 0;
+  let cloudMagnet = false;
+  for (const boost of list) {
+    if (!boost) continue;
+    if (Number.isFinite(boost.pushScale) && boost.pushScale > 0) pushScale *= boost.pushScale;
+    extraLives += Math.max(0, Math.round(Number(boost.extraLives) || 0));
+    if (boost.cloudMagnet === true) cloudMagnet = true;
+  }
+  return { pushScale, extraLives, cloudMagnet };
 }
 
 export class RoundBoostState {
   constructor(boosts = ROUND_BOOSTS) {
     this.boosts = boosts;
-    this.pending = null; // granted, waits for the next round start
-    this.active = null; // the round in play has it
+    this.granted = []; // picked in the last break, for `grantedRound`
+    this.grantedRound = null; // null: for whatever round starts next, once
+    this.active = []; // the round in play has these
   }
 
-  /** The ad was watched: `id` is the boost of the next round. Returns its definition (null if unknown). */
-  grant(id) {
+  /**
+   * `id` is a boost of round `round` (picked in the break before it). Boosts granted earlier for
+   * another round are dropped. Returns its definition (null if unknown).
+   */
+  grant(id, round = null) {
     const boost = getRoundBoost(id, this.boosts);
-    if (boost) this.pending = boost;
+    if (!boost) return null;
+    const forRound = Number.isFinite(round) ? Math.round(round) : null;
+    if (forRound !== this.grantedRound) {
+      this.granted = [];
+      this.grantedRound = forRound;
+    }
+    if (!this.granted.includes(boost)) this.granted.push(boost);
     return boost;
   }
 
-  /** A round starts: the granted boost (if any) becomes active, the last one ends. */
-  beginRound() {
-    this.active = this.pending;
-    this.pending = null;
+  /**
+   * Round `round` starts (or is retried): the boosts granted for it are active, any others end.
+   * Boosts granted without a round are active once, in whatever round starts next.
+   */
+  beginRound(round = null) {
+    if (this.grantedRound === null) {
+      this.active = this.granted;
+      this.granted = [];
+    } else if (Number.isFinite(round) && Math.round(round) === this.grantedRound) {
+      this.active = [...this.granted];
+    } else {
+      this.active = [];
+      this.granted = [];
+      this.grantedRound = null;
+    }
     return this.active;
   }
 
-  /** No round in play (title screen, spectating): nothing active, a granted boost keeps waiting. */
+  /** No round in play (title screen, spectating): nothing active, granted boosts keep waiting. */
   clearActive() {
-    this.active = null;
+    this.active = [];
   }
 
   reset() {
-    this.pending = null;
-    this.active = null;
+    this.granted = [];
+    this.grantedRound = null;
+    this.active = [];
   }
 }
