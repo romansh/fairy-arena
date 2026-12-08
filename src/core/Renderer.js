@@ -52,6 +52,23 @@ const SPECTATOR_KEEPOUT_REFRESH_SEC = 0.5;
 // fairy covers clearly less of the screen centre.
 export const FOLLOW_CAMERA_OFFSET = Object.freeze({ x: 1.04, y: 2.22, z: 3.78 });
 
+// Fly-in (round start, respawn): the camera flies in looking at the fairy herself, this high above
+// her position. Normal follow play looks 12 m down her aim line instead (buildFollowCameraPose).
+const FLY_IN_LOOK_HEIGHT = 1.3;
+// From this share of the fly-in on, the look point turns from the fairy to the aim line, so the
+// fly-in ends already looking where follow play looks. Switching only at the very end swung the
+// view 24-45° in a single frame at every round start and respawn.
+const FLY_IN_AIM_BLEND_START = 0.5;
+// How tightly the look point follows: the fly-in's loose value at first, follow play's at the end.
+const FLY_IN_LOOK_FOLLOW = 6;
+const FOLLOW_LOOK_FOLLOW = 18;
+
+/** 0 until FLY_IN_AIM_BLEND_START of the fly-in, then an ease-in-out up to 1 at its end. */
+export function getFlyInAimBlend(progress) {
+  const x = THREE.MathUtils.clamp((progress - FLY_IN_AIM_BLEND_START) / (1 - FLY_IN_AIM_BLEND_START), 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
 export function buildFollowCameraPose(target, cameraOffset, reusable = {}) {
   const forward = reusable.forward ?? new THREE.Vector3();
   const side = reusable.side ?? new THREE.Vector3();
@@ -360,6 +377,7 @@ export class Renderer {
     this._tmpSide = new THREE.Vector3();
     this._tmpDesired = new THREE.Vector3();
     this._tmpLookAt = new THREE.Vector3();
+    this._tmpFlyInLook = new THREE.Vector3();
     this._tmpCenter = new THREE.Vector3();
     this._tmpThreatLightPos = new THREE.Vector3();
     this._tmpThreatHaloPos = new THREE.Vector3();
@@ -1173,6 +1191,17 @@ export class Renderer {
     this._deathBeat.side.normalize();
   }
 
+  /**
+   * Where the camera looks at `progress` (0..1) of the fly-in: the fairy herself, turning over the
+   * last part of the flight to the follow pose's look point (`followLookAt`). Returns a reused vector.
+   */
+  _getFlyInLookTarget(target, followLookAt, progress) {
+    this._tmpFlyInLook ??= new THREE.Vector3();
+    this._tmpFlyInLook.copy(target.position);
+    this._tmpFlyInLook.y += FLY_IN_LOOK_HEIGHT;
+    return this._tmpFlyInLook.lerp(followLookAt, getFlyInAimBlend(progress));
+  }
+
   _getFollowPose(target) {
     return buildFollowCameraPose(target, this._cameraOffset, {
       forward: this._tmpForward,
@@ -1288,10 +1317,7 @@ export class Renderer {
         const nextProgress = Math.min(1, this._flyIn.progress + (dt / duration));
         const t = 1 - ((1 - nextProgress) ** 3);
         this._aimCamera.position.lerpVectors(this._flyIn.startPosition, pose.desiredPos, t);
-        this._tmpLookAt ??= new THREE.Vector3();
-        this._tmpLookAt.copy(target.position);
-        this._tmpLookAt.y += 1.3;
-        this._aimCamera.lookAt(this._tmpLookAt);
+        this._aimCamera.lookAt(this._getFlyInLookTarget(target, pose.lookAt, nextProgress));
       } else {
         this._aimCamera.position.copy(pose.desiredPos);
         this._aimCamera.lookAt(pose.lookAt);
@@ -1424,16 +1450,14 @@ export class Renderer {
         this._flyIn.progress = Math.min(1, this._flyIn.progress + dt / this._flyIn.duration);
         const t = 1 - ((1 - this._flyIn.progress) ** 3);
         this.camera.position.lerpVectors(this._flyIn.startPosition, pose.desiredPos, t);
-        this._tmpLookAt ??= new THREE.Vector3();
-        this._tmpLookAt.copy(target.position);
-        this._tmpLookAt.y += 1.3;
-        this._cameraTarget.lerp(this._tmpLookAt, dt * 6);
+        const lookFollow = THREE.MathUtils.lerp(FLY_IN_LOOK_FOLLOW, FOLLOW_LOOK_FOLLOW, getFlyInAimBlend(this._flyIn.progress));
+        this._cameraTarget.lerp(this._getFlyInLookTarget(target, pose.lookAt, this._flyIn.progress), dt * lookFollow);
         if (this._flyIn.progress >= 1) {
           this._flyIn.active = false;
         }
       } else {
         this.camera.position.lerp(pose.desiredPos, dt * 7.5);
-        this._cameraTarget.lerp(pose.lookAt, dt * 18);
+        this._cameraTarget.lerp(pose.lookAt, dt * FOLLOW_LOOK_FOLLOW);
       }
       this.camera.lookAt(this._cameraTarget);
     }

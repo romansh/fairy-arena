@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { FOLLOW_CAMERA_OFFSET, Renderer, buildFollowCameraPose, computeRenderPixelRatio, getArenaCenterPoint, getSpectatorFocusPoint } from '../src/core/Renderer.js';
+import { FOLLOW_CAMERA_OFFSET, Renderer, buildFollowCameraPose, computeRenderPixelRatio, getArenaCenterPoint, getFlyInAimBlend, getSpectatorFocusPoint } from '../src/core/Renderer.js';
 import { QUALITY_TIERS } from '../src/core/QualityManager.js';
 
 describe('Renderer follow camera', () => {
@@ -163,5 +163,109 @@ describe('Renderer follow camera', () => {
     expect(1920 * 1080 * low * low).toBeLessThanOrEqual(QUALITY_TIERS.low.pixelBudget + 1);
     expect(computeRenderPixelRatio({ ...base, width: 854, height: 480, quality: QUALITY_TIERS.low })).toBe(1);
     expect(computeRenderPixelRatio({ ...base, width: 8000, height: 8000, quality: QUALITY_TIERS.low })).toBe(0.5);
+  });
+});
+
+// A follow-mode renderer without WebGL: the real follow pose and fly-in code, no arena clamp.
+function makeFollowCameraRenderer() {
+  const renderer = Object.create(Renderer.prototype);
+  renderer.camera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 200);
+  renderer._aimCamera = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 200);
+  renderer._cameraMode = 'follow';
+  renderer._deathBeat = { active: false };
+  renderer._flyIn = { active: false, progress: 0, duration: 1.4, startPosition: new THREE.Vector3(), startTarget: new THREE.Vector3() };
+  renderer._cameraTarget = new THREE.Vector3(0, 5, 0);
+  renderer._shakeOffset = new THREE.Vector3();
+  renderer._cameraOffset = new THREE.Vector3(FOLLOW_CAMERA_OFFSET.x, FOLLOW_CAMERA_OFFSET.y, FOLLOW_CAMERA_OFFSET.z);
+  for (const key of ['_tmpForward', '_tmpSide', '_tmpDesired', '_tmpLookAt', '_tmpCenter']) renderer[key] = new THREE.Vector3();
+  renderer._tmpUp = new THREE.Vector3(0, 1, 0);
+  renderer._constrainCameraToArena = () => {};
+  renderer._avoidCloudCameraClipping = () => {};
+  return renderer;
+}
+
+// A fairy flying at `velocity` and aiming along `look` (it does not have to be level).
+function makeFlyingFairy(look, velocity) {
+  const lookDir = look.clone().normalize();
+  return {
+    position: new THREE.Vector3(0, 6, 0),
+    velocity: velocity.clone(),
+    getLookDirection: (out) => out.copy(lookDir),
+  };
+}
+
+function viewDirection(camera) {
+  camera.updateMatrixWorld(true);
+  return camera.getWorldDirection(new THREE.Vector3());
+}
+
+describe('Renderer fly-in camera', () => {
+  it('turns the look point from the fairy to the aim line over the second half of the fly-in', () => {
+    expect(getFlyInAimBlend(0)).toBe(0);
+    expect(getFlyInAimBlend(0.5)).toBe(0);
+    expect(getFlyInAimBlend(0.75)).toBeCloseTo(0.5, 6);
+    expect(getFlyInAimBlend(1)).toBe(1);
+    expect(getFlyInAimBlend(1.3)).toBe(1);
+    for (let p = 0.5; p < 1; p += 0.05) expect(getFlyInAimBlend(p + 0.05)).toBeGreaterThanOrEqual(getFlyInAimBlend(p));
+  });
+
+  // Before: the fly-in looked at the fairy to its last frame and the follow camera then snapped to
+  // a point 12 m down the aim line, a 9-25° turn in one frame here (24-45° measured in play).
+  it.each([
+    ['flying forward, aiming up', new THREE.Vector3(0, 0.4, 1), new THREE.Vector3(0, 0, 8)],
+    ['flying forward, aiming down', new THREE.Vector3(0, -0.4, 1), new THREE.Vector3(0, 0, 8)],
+    ['drifting sideways', new THREE.Vector3(0, 0, 1), new THREE.Vector3(6, 0, 0)],
+  ])('hands over to the follow camera without a jump (%s)', (_name, look, velocity) => {
+    const renderer = makeFollowCameraRenderer();
+    const fairy = makeFlyingFairy(look, velocity);
+    renderer.camera.position.set(25, 18, -25);
+    renderer.camera.lookAt(renderer._cameraTarget);
+    renderer.startFlyIn(1.4);
+
+    const dt = 1 / 60;
+    let previous = viewDirection(renderer.camera);
+    const turns = [];
+    let handoffFrame = -1;
+    for (let frame = 0; frame < 84 + 30; frame += 1) {
+      fairy.position.addScaledVector(fairy.velocity, dt);
+      const wasFlyingIn = renderer._flyIn.active;
+      renderer.updateCamera(dt, fairy, []);
+      const current = viewDirection(renderer.camera);
+      turns.push(THREE.MathUtils.radToDeg(current.angleTo(previous)));
+      previous = current;
+      if (wasFlyingIn && !renderer._flyIn.active) {
+        handoffFrame = frame;
+        // The last fly-in frame already looks where follow play looks.
+        const pose = renderer._getFollowPose(fairy);
+        const toLook = pose.lookAt.clone().sub(renderer.camera.position).normalize();
+        expect(THREE.MathUtils.radToDeg(current.angleTo(toLook))).toBeLessThan(1.5);
+      }
+    }
+
+    expect(handoffFrame).toBeGreaterThan(0);
+    // From the second half of the fly-in until well after the hand-over: no frame turns the view
+    // more than ordinary flying does.
+    expect(Math.max(...turns.slice(42))).toBeLessThan(3);
+    expect(Math.max(...turns.slice(handoffFrame, handoffFrame + 4))).toBeLessThan(0.5);
+  });
+
+  it('aims shots where the camera looks during the fly-in', () => {
+    const renderer = makeFollowCameraRenderer();
+    const fairy = makeFlyingFairy(new THREE.Vector3(0, 0.3, 1), new THREE.Vector3(0, 0, 0));
+    renderer.startFlyIn(1);
+    const pose = renderer._getFollowPose(fairy);
+    const followLookAt = pose.lookAt.clone();
+    const desiredPos = pose.desiredPos.clone();
+
+    renderer._flyIn.progress = 0;
+    const early = viewDirection(renderer.getShotCamera(fairy, 0));
+    const toFairy = fairy.position.clone().add(new THREE.Vector3(0, 1.3, 0)).sub(renderer._aimCamera.position).normalize();
+    expect(THREE.MathUtils.radToDeg(early.angleTo(toFairy))).toBeLessThan(0.1);
+
+    renderer._flyIn.progress = 1;
+    const late = viewDirection(renderer.getShotCamera(fairy, 0));
+    const toAim = followLookAt.sub(desiredPos).normalize();
+    expect(renderer._aimCamera.position.distanceTo(desiredPos)).toBeLessThan(1e-6);
+    expect(THREE.MathUtils.radToDeg(late.angleTo(toAim))).toBeLessThan(0.1);
   });
 });
