@@ -19,9 +19,13 @@ export const MAX_ACTIVE_POPUPS = 5;
 // Small deterministic sideways offsets so a streak of popups does not draw on one spot.
 const JITTER_X = [0, 26, -26, 13, -13];
 
+// The sign of a loss is an en dash (U+2013): the HUD's bundled display font has it, and it has no
+// minus sign (U+2212), which would fall back to a thin system glyph next to the bold digits.
+export const POPUP_MINUS = '\u2013';
+
 export function formatPopupPoints(points) {
   const rounded = Math.round(points);
-  return rounded > 0 ? `+${rounded}` : `${rounded}`.replace('-', '−');
+  return rounded > 0 ? `+${rounded}` : `${rounded}`.replace('-', POPUP_MINUS);
 }
 
 export function formatComboLabel(combo) {

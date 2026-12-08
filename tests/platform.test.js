@@ -591,6 +591,70 @@ describe('rewarded ads', () => {
   });
 });
 
+// The portal shows no ads in some sessions (Basic Launch, Kids mode) and only says so in the
+// answer to a request. It also rejects a game with "rewarded ad buttons without effect".
+describe('ads switched off for the session', () => {
+  for (const [name, request] of [['midgame', 'requestMidgameAd'], ['rewarded', 'requestRewardedAd']]) {
+    it(`after adsDisabled on a ${name} request no ad is available and none is requested again`, async () => {
+      const { sdk } = createFakeSdk();
+      const platform = await readyPlatform(sdk);
+      expect(platform.adsAvailable()).toBe(true);
+
+      const first = platform[request]();
+      sdk.ad.lastRequest.adError({ code: 'adsDisabled', message: 'Ads are disabled during Basic Launch' });
+      await first;
+
+      expect(platform.adsAvailable()).toBe(false);
+      await expect(platform.requestMidgameAd()).resolves.toEqual({ shown: false, reason: 'adsDisabled' });
+      await expect(platform.requestRewardedAd()).resolves.toEqual({ rewarded: false, reason: 'adsDisabled' });
+      await expect(platform.hasAdblock()).resolves.toBe(false);
+      expect(sdk.ad.requestAd).toHaveBeenCalledTimes(1);
+      expect(platform.isAdActive()).toBe(false);
+    });
+  }
+
+  for (const code of ['unfilled', 'adblock', 'adCooldown', 'other']) {
+    it(`adError ${code} leaves ads available: the next request goes to the SDK`, async () => {
+      const { sdk } = createFakeSdk();
+      const platform = await readyPlatform(sdk);
+
+      const first = platform.requestRewardedAd();
+      sdk.ad.lastRequest.adError({ code, message: 'm' });
+      await first;
+
+      expect(platform.adsAvailable()).toBe(true);
+      const second = platform.requestRewardedAd();
+      expect(sdk.ad.requestAd).toHaveBeenCalledTimes(2);
+      sdk.ad.lastRequest.adFinished();
+      await expect(second).resolves.toEqual({ rewarded: true });
+    });
+  }
+
+  it('a timeout does not switch ads off', async () => {
+    const { sdk } = createFakeSdk();
+    const platform = await readyPlatform(sdk, { adStartTimeoutMs: 100 });
+
+    const promise = platform.requestMidgameAd();
+    await vi.advanceTimersByTimeAsync(100);
+    await promise;
+
+    expect(platform.adsAvailable()).toBe(true);
+  });
+
+  it('the rest of the SDK keeps working after adsDisabled', async () => {
+    const { sdk } = createFakeSdk();
+    const platform = await readyPlatform(sdk);
+    const request = platform.requestMidgameAd();
+    sdk.ad.lastRequest.adError({ code: 'adsDisabled', message: 'm' });
+    await request;
+
+    platform.gameplayStart();
+    platform.happyTime();
+
+    expect(gameCalls(sdk)).toEqual(['gameplayStart', 'happytime']);
+  });
+});
+
 describe('ad state listeners', () => {
   it('supports several listeners and unsubscribing', async () => {
     const { sdk } = createFakeSdk();

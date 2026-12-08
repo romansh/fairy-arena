@@ -43,8 +43,11 @@ export function buildContinuePromptCopy({ roundNumber = 1, revive = false, kind 
   };
 }
 
-// Same look as the round overlay's title (Game._doShowRoundOverlay) and the title screen's PLAY
-// pill and "or press Enter" line (index.html, #click-prompt .ts-play / .ts-alt).
+// The round overlays' lettering and the title screen's PLAY pill on a soft dark spot (the game is
+// frozen behind it, so the spot only has to make the two readable). Inline, like the rest of this
+// view: it must look right before any stylesheet of the game's UI is in.
+const FONT = "var(--fa-font-display,'Fredoka','Segoe UI',system-ui,sans-serif)";
+
 const ROOT_STYLE = [
   'position:fixed',
   'inset:0',
@@ -52,46 +55,50 @@ const ROOT_STYLE = [
   'flex-direction:column',
   'align-items:center',
   'justify-content:center',
-  'gap:clamp(10px,2.2vh,18px)',
+  'gap:clamp(12px,2.6vh,22px)',
   'z-index:9998',
   'pointer-events:none',
   'user-select:none',
   '-webkit-user-select:none',
   'text-align:center',
+  'background:radial-gradient(closest-side at 50% 50%,rgba(34,14,76,0.82) 0%,rgba(30,12,66,0.62) 46%,rgba(20,8,48,0.34) 100%)',
   'opacity:0',
   'visibility:hidden',
   'transition:opacity 180ms ease',
 ].join(';');
 
 const TITLE_STYLE = [
-  'color:#fff0d1',
-  'font-family:system-ui,sans-serif',
-  'font-size:clamp(34px,6.4vw,56px)',
-  'font-weight:950',
-  'letter-spacing:2px',
-  'line-height:1.1',
-  'text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)',
+  'color:#fff3d6',
+  `font:700 clamp(36px,8vh,64px)/1.04 ${FONT}`,
+  'letter-spacing:0.035em',
+  'background:linear-gradient(180deg,#ffffff 0%,#fff3d6 34%,#ffd0f2 72%,#f5a3e6 100%)',
+  '-webkit-background-clip:text',
+  'background-clip:text',
+  '-webkit-text-fill-color:transparent',
+  'filter:drop-shadow(0 2px 0 #7d4bd8) drop-shadow(0 4px 0 #4f2a9c) drop-shadow(0 10px 16px rgba(14,4,40,0.55))',
 ].join(';');
 
 const PLAY_STYLE = [
   'display:inline-block',
   'border-radius:999px',
-  'padding:0.46em 1.9em 0.5em',
-  'background:linear-gradient(90deg,#8e4be4 0%,#b690ff 100%)',
-  'color:#fff9d5',
-  "font:900 clamp(22px,4.8vh,40px)/1 'Rajdhani','Segoe UI',sans-serif",
-  'letter-spacing:1.6px',
+  'padding:0.4em 1.9em 0.46em',
+  'background:linear-gradient(180deg,#c9a6ff 0%,#a56cf5 48%,#8444e0 100%)',
+  'color:#fffbe8',
+  `font:700 clamp(24px,5.4vh,46px)/1 ${FONT}`,
+  'letter-spacing:0.12em',
   'text-transform:uppercase',
-  'text-shadow:0 1px 2px rgba(46,29,70,0.55)',
-  'box-shadow:0 8px 22px rgba(92,31,177,0.32),0 0 26px rgba(182,144,255,0.5)',
-  'animation:clickPromptPulse 2.4s ease-in-out infinite',
+  'text-shadow:0 2px 0 rgba(70,28,150,0.65)',
+  'box-shadow:0 6px 0 #5a2bb4,0 16px 30px rgba(72,24,160,0.45),0 0 0 5px rgba(255,255,255,0.22),0 0 44px rgba(182,144,255,0.75),inset 0 2px 0 rgba(255,255,255,0.5)',
+  'animation:clickPromptPulse 2.2s ease-in-out infinite',
 ].join(';');
 
 const ALT_STYLE = [
-  'color:rgba(240,222,192,0.96)',
-  "font:840 clamp(13px,2.5vh,19px)/1.2 'Rajdhani','Segoe UI',sans-serif",
-  'letter-spacing:0.4px',
-  'text-shadow:0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84)',
+  'padding:4px 14px 5px',
+  'border-radius:999px',
+  'background:rgba(30,14,66,0.55)',
+  'color:#f3ebff',
+  `font:600 clamp(12px,2.3vh,17px)/1.2 ${FONT}`,
+  'letter-spacing:0.04em',
 ].join(';');
 
 export class ContinuePrompt {

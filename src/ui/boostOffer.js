@@ -1,5 +1,6 @@
 // Markup for the round boosts (src/meta/RoundBoosts.js): the cards on the round-clear overlay
 // ("pick one, watch an ad, have it next round") and the chip the HUD shows while one is active.
+// The cards' look is in InternalUiTheme.js (.fa-boost-*).
 // Pure builders; Game puts the cards into the overlay's rewarded-offer slot and handles the click
 // through the same listener as the other rewarded offers (data-role="rewarded-offer").
 
@@ -40,63 +41,39 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+/** The icon with its own inline look: for the HUD chip, which lives outside the overlay stylesheet. */
 function iconMarkup(boost, size) {
   const svg = BOOST_ICONS[boost?.id] ?? '';
   return `<span style="display:inline-flex;width:${size};height:${size};color:${boost?.color ?? '#fff0d1'};filter:drop-shadow(0 0 6px ${boost?.color ?? '#fff0d1'}88)">${svg.replace('<svg ', '<svg style="width:100%;height:100%" ')}</span>`;
 }
 
-// Same family as the other overlay buttons (rewardedOffer.js): heavy system font, cream text,
-// the gold "watch an ad" pill; the card body is the HUD chips' dark glass.
-const CARD_STYLE = [
-  'display:flex',
-  'flex-direction:column',
-  'align-items:center',
-  'gap:6px',
-  'box-sizing:border-box',
-  'width:clamp(118px,25vw,184px)',
-  'padding:12px 10px 10px',
-  'border-radius:16px',
-  'background:rgba(8,14,28,0.78)',
-  'color:#fff0d1',
-  'font-family:inherit',
-  'text-align:center',
-  'line-height:1.15',
-  'box-shadow:0 8px 24px rgba(0,0,0,0.5)',
-  'cursor:pointer',
-  'pointer-events:auto',
-  'touch-action:manipulation',
-  '-webkit-tap-highlight-color:transparent',
-  'user-select:none',
-].join(';');
+/** The icon inside a card or the granted note (look: InternalUiTheme.js, .fa-boost-icon). */
+function cardIconMarkup(boost) {
+  return `<span class="fa-boost-icon">${BOOST_ICONS[boost?.id] ?? ''}</span>`;
+}
 
-const CARD_TITLE_STYLE = 'display:block;font-size:clamp(15px,2.2vw,20px);font-weight:950;letter-spacing:0.6px;color:#fff6e0';
-const CARD_TEXT_STYLE = 'display:block;min-height:2.3em;font-size:clamp(11px,1.6vw,14px);font-weight:800;color:rgba(232,240,255,0.9)';
-const CARD_ACTION_STYLE = [
-  'display:block',
-  'margin-top:2px',
-  'padding:6px 12px',
-  'border-radius:999px',
-  'background:linear-gradient(180deg,#ffe49a 0%,#f2b544 100%)',
-  'color:#3a2306',
-  'font-size:clamp(12px,1.7vw,15px)',
-  'font-weight:950',
-  'letter-spacing:0.5px',
-  'white-space:nowrap',
-  'box-shadow:0 3px 0 rgba(120,70,10,0.75)',
-].join(';');
+/** Only a safe CSS colour reaches the inline custom property. */
+function boostColor(boost) {
+  const color = String(boost?.color ?? '');
+  return /^#[0-9a-f]{3,8}$/i.test(color) ? color : '#fff0d1';
+}
+
+// The cards are dark glass in the boost's colour with the gold "watch an ad" pill
+// (InternalUiTheme.js: .fa-boost-*). They take the pointer although the overlay does not: that
+// stays inline, the game depends on it.
+const CARD_STYLE = 'pointer-events:auto';
 
 /** One card: a button of the rewarded-offer family. `busy`: its ad is loading; `disabled`: another one was picked. */
 export function buildBoostCard(boost, { busy = false, disabled = false } = {}) {
-  const border = `border:2px solid ${boost.color}`;
-  const dim = disabled && !busy ? ';opacity:0.45;filter:saturate(0.5);cursor:default' : busy ? ';cursor:default' : '';
+  const off = disabled && !busy ? ' fa-boost-card--off' : '';
   const action = busy ? REWARDED_OFFER_BUSY_LABEL : '▶ Watch ad';
   return [
     `<button type="button" tabindex="-1" data-role="${REWARDED_OFFER_BUTTON_ROLE}" data-offer="${escapeHtml(boostOfferId(boost.id))}"`,
-    `${busy || disabled ? ' disabled' : ''}${busy ? ' aria-busy="true"' : ''} style="${CARD_STYLE};${border}${dim}">`,
-    iconMarkup(boost, 'clamp(26px,4.4vw,38px)'),
-    `<span style="${CARD_TITLE_STYLE}">${escapeHtml(boost.title)}</span>`,
-    `<span style="${CARD_TEXT_STYLE}">${escapeHtml(boost.text)}</span>`,
-    `<span style="${CARD_ACTION_STYLE}">${escapeHtml(action)}</span>`,
+    `${busy || disabled ? ' disabled' : ''}${busy ? ' aria-busy="true"' : ''} class="fa-boost-card${off}" style="--boost:${boostColor(boost)};${CARD_STYLE}">`,
+    cardIconMarkup(boost),
+    `<span class="fa-boost-title">${escapeHtml(boost.title)}</span>`,
+    `<span class="fa-boost-text">${escapeHtml(boost.text)}</span>`,
+    `<span class="fa-boost-action">${escapeHtml(action)}</span>`,
     '</button>',
   ].join('');
 }
@@ -109,12 +86,12 @@ export function buildBoostOffer(boosts, { roundNumber = 2, showMs = 0, busyId = 
   const round = Math.max(1, Math.round(Number(roundNumber) || 1));
   const cards = boosts.map((boost) => buildBoostCard(boost, { busy: boost.id === busyId, disabled: busyId != null && boost.id !== busyId })).join('');
   const bar = showMs > 0 && busyId == null
-    ? `<span style="display:block;width:min(560px,84vw);height:4px;margin:12px auto 0;border-radius:2px;background:rgba(255,240,209,0.22);overflow:hidden"><span style="display:block;height:100%;background:#ffe49a;transform-origin:left center;animation:boostOfferCountdown ${Math.round(showMs)}ms linear forwards"></span></span>`
+    ? `<span class="fa-boost-bar"><span style="animation:boostOfferCountdown ${Math.round(showMs)}ms linear forwards"></span></span>`
     : '';
   return [
-    '<span style="display:flex;flex-direction:column;align-items:center">',
-    `<span style="display:block;margin-bottom:8px;color:#fff0d1;font-size:clamp(14px,2.1vw,19px);font-weight:900;letter-spacing:0.8px">Pick a boost for round ${round}</span>`,
-    `<span style="display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(8px,1.6vw,14px)">${cards}</span>`,
+    '<span style="display:flex;flex-direction:column;align-items:center;max-width:100%">',
+    `<span class="fa-ov-offer-title">Pick a boost for round ${round}</span>`,
+    `<span class="fa-boost-row">${cards}</span>`,
     bar,
     '</span>',
   ].join('');
@@ -123,7 +100,7 @@ export function buildBoostOffer(boosts, { roundNumber = 2, showMs = 0, busyId = 
 /** What replaces the cards once the boost is granted: "Power Shot: on for round 3". */
 export function buildBoostGrantedNote(boost, roundNumber = 2) {
   const round = Math.max(1, Math.round(Number(roundNumber) || 1));
-  return `<span data-role="boost-granted" style="display:inline-flex;align-items:center;gap:10px;color:${boost.color};font-size:clamp(17px,2.6vw,24px);font-weight:950;letter-spacing:0.8px;text-shadow:0 2px 6px rgba(0,0,0,0.9)">${iconMarkup(boost, '1.5em')}<span>${escapeHtml(boost.title)}: on for round ${round}</span></span>`;
+  return `<span data-role="boost-granted" class="fa-boost-granted" style="--boost:${boostColor(boost)}">${cardIconMarkup(boost)}<span>${escapeHtml(boost.title)}: on for round ${round}</span></span>`;
 }
 
 /** Inner markup of the HUD chip while a boost is active. */

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ensureInternalUiTheme } from './InternalUiTheme.js';
+import { ensureDevUiTheme } from './DevUiTheme.js';
 
 const _raycaster = new THREE.Raycaster();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -24,6 +25,7 @@ export class ArenaPreview {
     this._selectedObjectId = null;
 
     ensureInternalUiTheme();
+    ensureDevUiTheme();
     this._root = document.createElement('div');
     this._root.tabIndex = 0;
     this._root.className = 'fa-ui-preview-panel';

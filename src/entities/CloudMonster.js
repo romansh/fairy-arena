@@ -18,6 +18,8 @@ const _weightedPoint = new THREE.Vector3();
 const _weightedStart = new THREE.Vector3();
 const _weightedEnd = new THREE.Vector3();
 const _dangerPull = new THREE.Vector3();
+const _capturePoint = new THREE.Vector3();
+const _capturePrevious = new THREE.Vector3();
 const _dangerVelocity = new THREE.Vector3();
 const _segmentAStart = new THREE.Vector3();
 const _segmentAEnd = new THREE.Vector3();
@@ -259,6 +261,17 @@ export class CloudMonster {
     return entity?.getCloudCaptureRadius?.() ?? entity?.cloudCaptureRadius ?? entity?.radius ?? 0;
   }
 
+  /** Where the cloud measures the entity from: a fairy's drawn centre (Fairy.getCloudCapturePoint), else its position. */
+  _getEntityCapturePoint(entity) {
+    return entity?.getCloudCapturePoint?.(_capturePoint) ?? entity.position;
+  }
+
+  /** The capture point one frame ago: the previous position, offset like the current point. */
+  _getEntityPreviousCapturePoint(entity, point) {
+    if (!entity?.previousPosition) return null;
+    return _capturePrevious.copy(entity.previousPosition).add(point).sub(entity.position);
+  }
+
   _getNearestDangerInfo(position, radius, captureScale = 1) {
     const headRadius = this._headCaptureRadius * captureScale + radius;
     const headDist = this._getWeightedDistance(this.position, position, this._headVerticalWeight);
@@ -283,11 +296,11 @@ export class CloudMonster {
     return this._nearestInfoResult;
   }
 
-  _getProjectedDangerPosition(entity, dt) {
+  _getProjectedDangerPosition(entity, dt, from = entity?.position) {
     if (!entity?.velocity) return null;
     const projectedDistanceSq = entity.velocity.lengthSq() * dt * dt;
     if (projectedDistanceSq < 0.0036) return null;
-    return _projectedDangerPosition.copy(entity.position).addScaledVector(entity.velocity, dt);
+    return _projectedDangerPosition.copy(from).addScaledVector(entity.velocity, dt);
   }
 
   /** Cloud Magnet boost: the cloud reaches for the player's enemies from farther and harder. */
@@ -299,10 +312,11 @@ export class CloudMonster {
     if (!entity?.velocity || entity.isDead || entity.gameState !== 'active') return;
 
     const radius = this._getEntityCaptureRadius(entity);
-    const nearest = this._getNearestDangerInfo(entity.position, radius, captureScale);
+    const point = this._getEntityCapturePoint(entity);
+    const nearest = this._getNearestDangerInfo(point, radius, captureScale);
     if (!nearest) return;
 
-    const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, entity.position).normalize());
+    const speedTowardDanger = entity.velocity.dot(_dangerPull.subVectors(nearest.position, point).normalize());
     const speedShellBonus = THREE.MathUtils.clamp(speedTowardDanger * dt * 0.22, 0, 0.7);
     const pullShell = ((nearest.isHead ? 1.38 : 0.88) + speedShellBonus) * shellScale;
     if (nearest.gap > pullShell) return;
@@ -322,7 +336,7 @@ export class CloudMonster {
 
     const urgency = THREE.MathUtils.clamp(1 - nearest.gap / pullShell, 0, 1);
     const speedUrgency = THREE.MathUtils.clamp(speedTowardDanger / 10, 0, 1);
-    const verticalUrgency = THREE.MathUtils.clamp(Math.abs(nearest.position.y - entity.position.y) / 4.5, 0, 1);
+    const verticalUrgency = THREE.MathUtils.clamp(Math.abs(nearest.position.y - point.y) / 4.5, 0, 1);
     const pullStrength = (nearest.isHead ? 6.4 : 4.9) + urgency * 6.4 + verticalUrgency * 2.2 + speedUrgency * 2.2;
     entity.velocity.addScaledVector(_dangerPull, pullStrength * pullScale * dt);
     entity.position.addScaledVector(_dangerPull, dt * (0.2 + urgency * 0.28 + verticalUrgency * 0.08) * pullScale);
@@ -531,14 +545,12 @@ export class CloudMonster {
     const capturedBotNames = [];
     const capturedBotIds = [];
     for (const entity of candidates) {
-      const projectedPosition = this._getProjectedDangerPosition(entity, dt);
+      const touches = this._touchesEntityNow(entity, captureScale, dt);
       if (entity === player) {
-        if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition, projectedPosition)) {
-          consumedPlayer = true;
-        }
+        if (touches) consumedPlayer = true;
         continue;
       }
-      if (this._touchesDanger(entity.position, this._getEntityCaptureRadius(entity), captureScale, entity.previousPosition, projectedPosition)) {
+      if (touches) {
         capturedBotNames.push(entity.name || `Bot ${entity.id}`);
         capturedBotIds.push(entity.id);
         this.captureBot(entity);
@@ -827,9 +839,15 @@ export class CloudMonster {
 
   touchesEntity(entity, captureScale = 1, dt = 1 / 60) {
     if (!this.isActive() || !entity || entity.isDead || entity.gameState !== 'active') return false;
-    const radius = this._getEntityCaptureRadius(entity);
-    const projectedPosition = this._getProjectedDangerPosition(entity, dt);
-    return this._touchesDanger(entity.position, radius, captureScale, entity.previousPosition ?? null, projectedPosition);
+    return this._touchesEntityNow(entity, captureScale, dt);
+  }
+
+  /** Whether the entity, measured from its capture point (this frame, last frame, next frame), is in the catch zone. */
+  _touchesEntityNow(entity, captureScale, dt) {
+    const point = this._getEntityCapturePoint(entity);
+    const previous = this._getEntityPreviousCapturePoint(entity, point);
+    const projected = this._getProjectedDangerPosition(entity, dt, point);
+    return this._touchesDanger(point, this._getEntityCaptureRadius(entity), captureScale, previous, projected);
   }
 
   _getWeightedDistance(a, b, verticalWeight = 1) {

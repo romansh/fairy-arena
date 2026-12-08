@@ -9,6 +9,7 @@ import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
 import { getArenaHalfExtentsAtHeight } from './Physics.js';
 import { buildKeepOutCapsules, isInsideCapsule, pushOutOfCapsule, resolveSpectatorClearance } from './spectatorCamera.js';
 import { installBloomPrefilter } from './bloomPrefilter.js';
+import { DEV_TOOLS } from '../buildFlags.js';
 
 export function getArenaCenterPoint(arenaConfig = DEFAULT_ARENA_CONFIG, target = new THREE.Vector3()) {
   const normalized = normalizeArenaConfig(arenaConfig);
@@ -1031,6 +1032,7 @@ export class Renderer {
   }
 
   _syncFreeSpectatorFromCamera() {
+    if (!DEV_TOOLS) return; // the free-fly camera is a developer tool
     this._freeSpectator.position.copy(this.camera.position);
     this.camera.getWorldDirection(this._tmpForward);
     this._freeSpectator.yaw = Math.atan2(this._tmpForward.x, this._tmpForward.z);
@@ -1038,6 +1040,7 @@ export class Renderer {
   }
 
   prepareFreeSpectatorStart() {
+    if (!DEV_TOOLS) return; // the free-fly camera is a developer tool
     getArenaCenterPoint(this._arenaConfig, this._tmpCenter);
     const halfWidth = Math.max(2, this._arenaConfig.width * 0.5);
     const halfDepth = Math.max(2, this._arenaConfig.depth * 0.5);
@@ -1061,6 +1064,7 @@ export class Renderer {
   }
 
   updateFreeSpectator(dt, controls = {}) {
+    if (!DEV_TOOLS) return; // the free-fly camera is a developer tool
     if (this._cameraMode !== 'spectator-free') return;
 
     const {
@@ -1096,6 +1100,7 @@ export class Renderer {
   }
 
   _applyFreeSpectatorPose() {
+    if (!DEV_TOOLS) return; // the free-fly camera is a developer tool
     const cosPitch = Math.cos(this._freeSpectator.pitch);
     this._tmpForward.set(
       Math.sin(this._freeSpectator.yaw) * cosPitch,

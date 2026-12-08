@@ -3,9 +3,8 @@ import { ensureInternalUiTheme } from './InternalUiTheme.js';
 // The legacy "You Were Pushed" prompt rejoins by itself after this long (a click or
 // Enter / Space rejoins at once).
 const PROMPT_AUTO_REJOIN_SEC = 3;
-// Death-beat messages sit on top of the bright cloud: same dark outline as the round overlay text.
-const MESSAGE_TITLE_SHADOW = '0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)';
-const MESSAGE_SUB_SHADOW = '0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)';
+// The banner's look (coral lettering on a soft dark spot, so it reads over the bright cloud) is in
+// InternalUiTheme.js: .fa-ui-respawn-*.
 
 export class RespawnController {
   constructor() {
@@ -21,6 +20,7 @@ export class RespawnController {
       '</div>',
     ].join('');
     document.body.appendChild(this._overlay);
+    this._shell = this._overlay.querySelector('.fa-ui-respawn-shell');
     this._titleEl = this._overlay.querySelector('[data-role="title"]');
     this._subEl = this._overlay.querySelector('[data-role="sub"]');
     this._pendingRejoin = false;
@@ -51,10 +51,9 @@ export class RespawnController {
     this._messageShown = Boolean(message?.title || message?.sub);
     this._titleEl.textContent = this._messageShown ? (message.title ?? '') : '';
     this._subEl.textContent = this._messageShown ? (message.sub ?? '') : '';
-    if (this._titleEl.style) this._titleEl.style.textShadow = this._messageShown ? MESSAGE_TITLE_SHADOW : '';
-    if (this._subEl.style) this._subEl.style.textShadow = this._messageShown ? MESSAGE_SUB_SHADOW : '';
     this._promptTitle = title;
     this._overlay.style.opacity = this._messageShown ? '1' : '0';
+    if (this._messageShown) this._popIn();
   }
 
   update(dt, input) {
@@ -71,11 +70,10 @@ export class RespawnController {
         this._promptTimer = PROMPT_AUTO_REJOIN_SEC;
         this._rejoinRequested = false;
         this._messageShown = false;
-        if (this._titleEl.style) this._titleEl.style.textShadow = '';
-        if (this._subEl.style) this._subEl.style.textShadow = '';
         this._titleEl.textContent = this._promptTitle || 'You Were Pushed';
         this._subEl.textContent = this._promptTitle === 'The Cloud Got You' ? '' : 'Click or press Enter to rejoin';
         this._overlay.style.opacity = '1';
+        this._popIn();
       }
       return;
     }
@@ -88,6 +86,15 @@ export class RespawnController {
         this.state = 'inactive';
       }
     }
+  }
+
+  /** Replays the banner's pop-in (a CSS animation restarts only when its class is re-applied). */
+  _popIn() {
+    const classes = this._shell?.classList;
+    if (!classes) return;
+    classes.remove('is-shown');
+    void this._shell.offsetWidth; // flush, so the animation starts over
+    classes.add('is-shown');
   }
 
   /** True while the "Click to rejoin" prompt waits for the player. */

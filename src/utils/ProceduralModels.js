@@ -87,6 +87,55 @@ function applyFairyAnimeProfile(group) {
   group.userData.fairyAnimeProfileApplied = true;
 }
 
+// The profile above enlarges the head but leaves the face where it was modelled, and that is now
+// under the head's surface: the eyes and the blush were inside the head and only showed when the
+// camera clipped into it. (The model file was exported with the profile applied and gets it once
+// more when it is loaded, so there the head has grown twice.) Every face part moves out along the
+// line from the head's centre until it is as far above (or below) the surface as it was modelled.
+// The head as modelled, before any profile (createFairyMesh below builds it with these numbers):
+const FAIRY_MODELLED_HEAD_CENTRE = new THREE.Vector3(0, FAIRY_RADIUS * 1.62, FAIRY_RADIUS * 0.03);
+const FAIRY_MODELLED_HEAD_HALF = new THREE.Vector3(FAIRY_RADIUS * 0.68, FAIRY_RADIUS * 0.68 * 1.04, FAIRY_RADIUS * 0.68 * 0.96);
+const FAIRY_FACE_PART_NAMES = [
+  'fairyEyeL', 'fairyEyeR', 'fairyEyeSparkleL', 'fairyEyeSparkleR',
+  'fairyBlushL', 'fairyBlushR', 'fairyCheekGlowL', 'fairyCheekGlowR',
+];
+const _faceHalf = new THREE.Vector3();
+const _faceDir = new THREE.Vector3();
+
+/** Distance from the centre of an axis-aligned ellipsoid to its surface along a unit direction. */
+function ellipsoidRadiusAlong(direction, half) {
+  return 1 / Math.hypot(direction.x / half.x, direction.y / half.y, direction.z / half.z);
+}
+
+function seatFairyFaceOnHead(group) {
+  if (group.userData?.fairyFaceSeated) return;
+  group.userData.fairyFaceSeated = true;
+  const head = group.getObjectByName('fairyHead');
+  if (!head?.geometry) return;
+  if (!head.geometry.boundingBox) head.geometry.computeBoundingBox();
+  head.geometry.boundingBox.getSize(_faceHalf).multiplyScalar(0.5).multiply(head.scale);
+  if (!(_faceHalf.x > 0 && _faceHalf.y > 0 && _faceHalf.z > 0)) return;
+  for (const name of FAIRY_FACE_PART_NAMES) {
+    const part = group.getObjectByName(name);
+    if (!part || part.parent !== head.parent) continue;
+    _faceDir.copy(part.position).sub(FAIRY_MODELLED_HEAD_CENTRE);
+    const distance = _faceDir.length();
+    if (distance < 1e-6) continue;
+    _faceDir.divideScalar(distance);
+    const offset = distance - ellipsoidRadiusAlong(_faceDir, FAIRY_MODELLED_HEAD_HALF);
+    part.position.copy(head.position).addScaledVector(_faceDir, ellipsoidRadiusAlong(_faceDir, _faceHalf) + offset);
+  }
+}
+
+// How much of its own light each part of a fairy gives off, and how far the skin and the hair
+// move away from the plain team colour. With the old values (the body at 0.94 and more, and the
+// larger of this and the model file's own value) the glow outshone the scene lights several times
+// over, so a fairy was one flat patch of its team colour: no head, no hair, no dress to tell apart.
+// These keep it luminous and unmistakably of its team, and let the sun shape it.
+const FAIRY_EMISSIVE = Object.freeze({ dress: 0.54, body: 0.66, hair: 0.44, wing: 0.52, accent: 0.5, accentWarm: 0.6, boot: 0.24 });
+const FAIRY_SKIN_PEARL = 0.5; // share of pearl white in the skin (head, arms, legs)
+const FAIRY_HAIR_LIGHTNESS_SHIFT = -0.08; // hair is a deeper shade of the team colour
+
 function buildFairyPalette(color) {
   const accent = new THREE.Color(color);
   const sakura = new THREE.Color(0xffbfd8);
@@ -96,8 +145,8 @@ function buildFairyPalette(color) {
   return {
     accent,
     dress: accent.clone().lerp(sakura, 0.24).lerp(pearl, 0.16),
-    body: accent.clone().lerp(pearl, 0.32).lerp(butter, 0.06),
-    hair: accent.clone().lerp(butter, 0.18).lerp(pearl, 0.08),
+    body: accent.clone().lerp(pearl, FAIRY_SKIN_PEARL).lerp(butter, 0.06),
+    hair: accent.clone().lerp(butter, 0.18).lerp(pearl, 0.08).offsetHSL(0, -0.04, FAIRY_HAIR_LIGHTNESS_SHIFT),
     wing: accent.clone().lerp(pearl, 0.64).lerp(aqua, 0.08),
     glow: accent.clone().lerp(butter, 0.18).lerp(pearl, 0.12),
     boot: accent.clone().offsetHSL(0.01, -0.08, -0.16),
@@ -1452,6 +1501,7 @@ export function createUnmergedLoadedFairyMesh(color) {
   if (!loaded) return null;
   applyFairyWingProfile(loaded);
   applyFairyAnimeProfile(loaded);
+  seatFairyFaceOnHead(loaded);
   recolorFairyMesh(loaded, color);
   loaded.traverse((node) => {
     if (!node?.isMesh) return;
@@ -1941,6 +1991,7 @@ export function createFairyMesh(color = COLOR_PLAYER) {
   });
 
   applyFairyAnimeProfile(group);
+  seatFairyFaceOnHead(group);
   return group;
 }
 
@@ -2641,6 +2692,7 @@ export function recolorFairyMesh(group, color) {
   const nextMergedStaticSet = mergedRuntime ? resolveMergedFairyRecolor(mergedRuntime, color) : null;
   applyFairyWingProfile(group);
   applyFairyAnimeProfile(group);
+  seatFairyFaceOnHead(group);
   const fallbackDressColor = new THREE.Color(1.0, 0.141263291, 0.456411034);
   const palette = buildFairyPalette(color);
   const torso = group.getObjectByName('fairyTorso');
@@ -2708,7 +2760,7 @@ export function recolorFairyMesh(group, color) {
     applyAnimeMaterialTuning(material, {
       color: palette.dress,
       emissive: palette.accent,
-      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.44),
+      emissiveIntensity: FAIRY_EMISSIVE.dress,
       roughness: 0.48,
       metalness: 0.04,
       flatShading: true,
@@ -2720,7 +2772,7 @@ export function recolorFairyMesh(group, color) {
     applyAnimeMaterialTuning(material, {
       color: palette.body,
       emissive: palette.glow,
-      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.94),
+      emissiveIntensity: FAIRY_EMISSIVE.body,
       roughness: 0.34,
       metalness: 0.02,
       flatShading: true,
@@ -2732,7 +2784,7 @@ export function recolorFairyMesh(group, color) {
     applyAnimeMaterialTuning(material, {
       color: palette.hair,
       emissive: palette.glow,
-      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.58),
+      emissiveIntensity: FAIRY_EMISSIVE.hair,
       roughness: 0.46,
       metalness: 0.03,
       flatShading: true,
@@ -2763,7 +2815,7 @@ export function recolorFairyMesh(group, color) {
     applyAnimeMaterialTuning(material, {
       color: accentColor,
       emissive: palette.glow,
-      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, warm ? 0.76 : 0.58),
+      emissiveIntensity: warm ? FAIRY_EMISSIVE.accentWarm : FAIRY_EMISSIVE.accent,
       roughness: 0.3,
       metalness: 0.08,
       flatShading: true,
@@ -2775,7 +2827,7 @@ export function recolorFairyMesh(group, color) {
     applyAnimeMaterialTuning(material, {
       color: palette.boot,
       emissive: palette.accent.clone().multiplyScalar(0.45),
-      emissiveIntensity: Math.max(material.emissiveIntensity ?? 0, 0.24),
+      emissiveIntensity: FAIRY_EMISSIVE.boot,
       roughness: 0.36,
       metalness: 0.06,
       flatShading: true,

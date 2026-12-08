@@ -11,11 +11,14 @@ import { randRange, pointInCircle } from '../utils/math.js';
 import { getArenaHalfExtentsAtHeight, getArenaMaxRadiusAtHeight, isArenaPointInsideBounds, sampleArenaPointAtHeight } from '../core/Physics.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from '../core/ArenaConfig.js';
 import { buildArenaShell, createStaticObjectMesh } from './ArenaShell.js';
+import { describeCrown } from '../core/VisualClearance.js';
 
 const GLASS_TREE_GLOW_PALETTE = [0x67f2ff, 0xff8ccf, 0xffc96b, 0x8aff7a, 0xb48dff];
 const GLASS_TREE_CROWN_EMISSIVE = 0.71;
 const GLASS_TREE_CROWN_INITIAL_EMISSIVE = 0.8;
 const GLASS_TREE_CROWN_SCALE_MARGIN = 0.25;
+// The crown orbs breathe by this share of their size around their centres.
+const GLASS_TREE_CROWN_BREATH = 0.04;
 const GLASS_TREE_CROWNS_NAME = 'glass-tree-crowns';
 
 // Per-instance opacity for the trunk bubbles: the material opacity stays at 1 and every
@@ -446,6 +449,7 @@ export class Greenhouse {
     for (const tree of this._glassTrees) {
       // Trees are static from here on; the world matrix also feeds the bubble depth ordering.
       tree.group.updateWorldMatrix(true, false);
+      const orbs = [];
       for (const piece of tree.crownPieces) {
         piece.instanceIndex = instanceIndex;
         translation.makeTranslation(piece.position.x, piece.position.y, piece.position.z);
@@ -453,7 +457,19 @@ export class Greenhouse {
         crowns.setColorAt(instanceIndex, piece.tint);
         this._writeCrownInstanceMatrix(crowns.instanceMatrix.array, piece, 1);
         instanceIndex++;
+        // The orb as drawn (the tree's height scale stretches it upright), at its largest breath:
+        // what Physics keeps the fairies' wings out of (see VisualClearance.js).
+        const e = piece.baseMatrix.elements;
+        const size = piece.size * (1 + GLASS_TREE_CROWN_BREATH);
+        orbs.push({
+          x: e[12],
+          y: e[13],
+          z: e[14],
+          rh: size * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[8], e[9], e[10])),
+          rv: size * Math.hypot(e[4], e[5], e[6]),
+        });
       }
+      tree.group.userData.crown = describeCrown(orbs, tree.group.position.x, tree.group.position.z);
     }
     crowns.instanceMatrix.needsUpdate = true;
     crowns.instanceColor.needsUpdate = true;
@@ -1029,7 +1045,7 @@ export class Greenhouse {
         if (piece.instanceIndex < 0) continue;
         const pulse = 0.9 + Math.sin(this._time * piece.pulse + piece.phase) * 0.1;
         crownEmissive.array[piece.instanceIndex] = GLASS_TREE_CROWN_EMISSIVE * pulse;
-        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * 0.04;
+        const scale = 1 + Math.sin(this._time * (piece.pulse * 0.7) + piece.phase) * GLASS_TREE_CROWN_BREATH;
         this._writeCrownInstanceMatrix(crownMatrices, piece, scale);
       }
     }

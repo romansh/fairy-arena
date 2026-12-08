@@ -50,6 +50,10 @@ describe('HUD kill feed entries', () => {
     expect(hud._killFeed.children.length).toBe(5);
     expect(hud._killFeed.children[4].innerHTML).toContain('kill-killer');
     expect(hud._killFeed.children[4].innerHTML).toContain('kill-victim');
+    // the arrow between the names is drawn by CSS: an empty span, hidden from screen readers, no "->" text
+    expect(hud._killFeed.children[4].innerHTML).toContain('<span class="kill-arrow" aria-hidden="true"></span>');
+    expect(hud._killFeed.children[4].innerHTML).not.toContain('->');
+    expect(hud._killFeed.children[4].innerHTML).not.toContain('-&gt;');
 
     globalThis.requestAnimationFrame = previousRAF;
     globalThis.document = previousDocument;

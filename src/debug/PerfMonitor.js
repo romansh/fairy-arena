@@ -1,3 +1,26 @@
+// Frame-time monitor: the F3 overlay (`?perf=1`), window.__fairyArenaPerf and the slow-frame log.
+// It is part of the statistics (buildFlags.js: STATS): Game takes its monitor from
+// createPerfMonitor(), which gives a no-op object in builds without statistics, so the class
+// below is left out of them.
+
+import { STATS } from '../buildFlags.js';
+
+const NULL_PERF_MONITOR = Object.freeze({
+  beginFrame() {},
+  section() {},
+  event() {},
+  setMetric() {},
+  endFrame() {},
+  getSnapshot: () => null,
+  wantsDetailedMetrics: () => false,
+  destroy() {},
+});
+
+/** The monitor Game reports to: the real one, or a no-op object when statistics are off. */
+export function createPerfMonitor() {
+  return STATS ? new PerfMonitor() : NULL_PERF_MONITOR;
+}
+
 export class PerfMonitor {
   constructor() {
     this._frameStart = 0;

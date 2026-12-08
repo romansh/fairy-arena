@@ -11,6 +11,8 @@
  * the last step is over, or when the round ends (`finish`).
  */
 
+import { DEV_TOOLS } from '../buildFlags.js';
+
 export const ONBOARDING_STORAGE_KEY = 'fairy-arena-onboarded';
 
 export const ONBOARDING_STEPS = Object.freeze(['steer', 'aim', 'cloud']);
@@ -28,6 +30,7 @@ export const ONBOARDING_DEFAULTS = Object.freeze({
 
 /** `?onboarding=1` forces the hints, `?onboarding=0` turns them off, anything else: no override. */
 export function parseOnboardingOverride(search) {
+  if (!DEV_TOOLS) return null; // a test switch: not in the portal build
   if (typeof search !== 'string' || search === '') return null;
   let value = null;
   try {

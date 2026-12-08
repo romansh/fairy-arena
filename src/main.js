@@ -6,6 +6,7 @@ import { loadArenaConfig } from './core/ArenaConfig.js';
 import { runBootSequence, waitForFirstPaint, waitForNextFrame } from './core/BootSequence.js';
 import { BootScreen, BOOT_MESSAGES } from './ui/BootScreen.js';
 import { getPlatform, getAnalytics } from './platform/index.js';
+import { DEV_TOOLS, STATS } from './buildFlags.js';
 
 const canvas = document.getElementById('game-canvas');
 const bootScreen = new BootScreen(document.getElementById('boot-screen'));
@@ -155,11 +156,11 @@ async function bootstrap() {
   const [runtimeTuning, arenaConfig] = await Promise.all([
     loadRuntimeTuning({
       preferFile: false,
-      allowStoredOverrides: Boolean(import.meta.env?.DEV),
+      allowStoredOverrides: DEV_TOOLS && Boolean(import.meta.env?.DEV),
     }),
     loadArenaConfig({
       preferFile: false,
-      allowStoredOverrides: Boolean(import.meta.env?.DEV),
+      allowStoredOverrides: DEV_TOOLS && Boolean(import.meta.env?.DEV),
     }),
   ]);
 
@@ -186,8 +187,9 @@ async function bootstrap() {
   getAnalytics().track('boot_loaded', { ms: Math.round(performance.now()) });
 }
 
-// User-timing marks for load profiling (visible in DevTools > Performance).
+// User-timing marks for load profiling (visible in DevTools > Performance); part of the statistics.
 function mark(name) {
+  if (!STATS) return;
   try {
     performance.mark(name);
   } catch {

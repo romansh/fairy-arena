@@ -118,4 +118,56 @@ describe('Game shot feedback', () => {
     expect(game.screenEffects.triggerDamage).toHaveBeenCalled();
     expect(game.renderer.triggerChromaticPulse).toHaveBeenCalledWith(expect.any(Number));
   });
+  describe('hit sounds', () => {
+    function createImpactGame(hitEntity) {
+      const game = Object.create(Game.prototype);
+      game.player = { position: new THREE.Vector3(0, 0, 0), type: 'player' };
+      game.allFairies = [];
+      game.cloud = null;
+      game.combat = {
+        processLaserHit: vi.fn(() => ({ hitCloud: false, cloudDamage: 0, hits: [{ entity: hitEntity ?? game.player, damage: 0 }], kills: [] })),
+      };
+      game.particles = { emit: vi.fn() };
+      game.audio = { play: vi.fn(), playAtDistance: vi.fn() };
+      game.juice = { addScreenShake: vi.fn(), onPlayerHit: vi.fn() };
+      game.hud = {};
+      game.renderer = { camera: new THREE.PerspectiveCamera(75, 1, 0.1, 200), triggerChromaticPulse: vi.fn() };
+      game.screenEffects = { triggerDamage: vi.fn() };
+      game._applyPlayerHitScore = vi.fn();
+      game._awardObjectiveHitBonus = vi.fn();
+      game._playLowHealthPain = vi.fn();
+      return game;
+    }
+
+    function shotFrom(owner, hitEntity) {
+      return {
+        owner,
+        direction: new THREE.Vector3(1, 0, 0),
+        endPoint: hitEntity.position.clone(),
+        hitEntity,
+        hitCloud: false,
+        power: 1,
+      };
+    }
+
+    it('plays a different, lower sound when the player is the one who gets hit', () => {
+      const game = createImpactGame();
+      const bot = { type: 'bot', position: new THREE.Vector3(-3, 0, 0) };
+
+      game._onPlasmaImpact(shotFrom(bot, game.player));
+
+      expect(game.audio.play).toHaveBeenCalledWith('damage', expect.any(Number));
+      expect(game.audio.playAtDistance).not.toHaveBeenCalled();
+    });
+
+    it('keeps the ping for the player landing a hit on an enemy', () => {
+      const bot = { type: 'bot', position: new THREE.Vector3(10, 0, 0) };
+      const game = createImpactGame(bot);
+
+      game._onPlasmaImpact(shotFrom(game.player, bot));
+
+      expect(game.audio.playAtDistance).toHaveBeenCalledWith('hit', expect.any(Number), expect.any(Number), 55);
+      expect(game.audio.play).not.toHaveBeenCalledWith('damage', expect.anything());
+    });
+  });
 });

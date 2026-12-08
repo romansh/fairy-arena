@@ -104,7 +104,7 @@ describe('WallProximityGrid', () => {
     const material = new THREE.MeshStandardMaterial({ transparent: true });
     grid.patchMaterial(material);
     grid.patchMaterial(material); // once only
-    expect(material.customProgramCacheKey()).toBe('wall-proximity-grid-v1');
+    expect(material.customProgramCacheKey()).toBe('wall-proximity-grid-v2');
 
     const compile = () => {
       const shader = {

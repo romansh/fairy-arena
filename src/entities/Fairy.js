@@ -5,6 +5,13 @@ import {
   STALL_SPEED, FAIRY_RADIUS, FAIRY_CLOUD_CAPTURE_RADIUS, FAIRY_AIM_COLLISION_RADIUS, COLOR_PLAYER
 } from '../constants.js';
 import { createFairyMesh } from '../utils/ProceduralModels.js';
+import { FAIRY_VISUAL_BOUNDS, getFairyVisualCenter } from '../core/VisualClearance.js';
+
+// The glow shell is an additive ball around the head. At its old strength it painted the head one
+// flat colour (the dark eyes behind it turned the colour of the skin); at this share of it the
+// head still has its halo of light and the face and the hair show through. The respawn shield
+// keeps the full glow: it has to be seen at once.
+const HEAD_GLOW_OPACITY_SCALE = 0.42;
 
 const _aimDefault = new THREE.Vector3(0, -0.2, -1).normalize();
 const _aimToTarget = new THREE.Vector3();
@@ -18,7 +25,8 @@ export class Fairy extends Entity {
     this.color = color;
     this.shotColor = null; // colour of this fairy's shots when not its team colour (the player's look)
     this.radius = FAIRY_RADIUS;
-    this.cloudCaptureRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
+    // The cloud catches the whole drawn fairy, measured from its centre (getCloudCapturePoint).
+    this.cloudCaptureRadius = FAIRY_VISUAL_BOUNDS.r;
     this.aimCollisionRadius = FAIRY_AIM_COLLISION_RADIUS;
     this.staticCollisionRadius = FAIRY_CLOUD_CAPTURE_RADIUS;
 
@@ -208,8 +216,10 @@ export class Fairy extends Entity {
       if (typeof glow.material.opacity === 'number') {
         const maxGlowOpacity = isEnemyTeam ? 0.74 : 0.52;
         glow.material.opacity = THREE.MathUtils.clamp(
-          this.isInvulnerable ? maxGlowOpacity : (0.24 + this.chargeLevel * 0.14 + this._fireVisual * 0.16 + objectivePulse * 0.06 + enemyTeamGlowBoost * 0.24 + enemyPulse * 0.12),
-          0.22,
+          this.isInvulnerable
+            ? maxGlowOpacity
+            : (0.24 + this.chargeLevel * 0.14 + this._fireVisual * 0.16 + objectivePulse * 0.06 + enemyTeamGlowBoost * 0.24 + enemyPulse * 0.12) * HEAD_GLOW_OPACITY_SCALE,
+          0.22 * HEAD_GLOW_OPACITY_SCALE,
           maxGlowOpacity,
         );
       }
@@ -284,7 +294,17 @@ export class Fairy extends Entity {
   }
 
   getCloudCaptureRadius() {
-    return this.cloudCaptureRadius ?? this.radius;
+    const scale = this.mesh?.scale?.x;
+    return (this.cloudCaptureRadius ?? this.radius) * (Number.isFinite(scale) && scale > 0 ? scale : 1);
+  }
+
+  /**
+   * Where the cloud measures this fairy from: the centre of the drawn fairy, about 0.8 above its
+   * collision point (which sits at the skirt) and leaning with it.
+   * @param {THREE.Vector3} out
+   */
+  getCloudCapturePoint(out) {
+    return getFairyVisualCenter(this, out);
   }
 
   getAimCollisionRadius() {

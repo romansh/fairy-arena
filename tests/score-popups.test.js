@@ -14,8 +14,11 @@ describe('score popup formatting', () => {
     expect(formatPopupPoints(24.6)).toBe('+25');
   });
 
-  it('shows penalties with a minus sign', () => {
-    expect(formatPopupPoints(-5)).toBe('−5');
+  it('shows penalties with an en dash, the dash the HUD font has (it has no U+2212 minus sign)', () => {
+    expect(formatPopupPoints(-5)).toBe('\u20135');
+    expect(formatPopupPoints(-5)).not.toContain('\u2212');
+    expect(formatPopupPoints(-125.4)).toBe('\u2013125');
+    expect(formatPopupPoints(0)).toBe('0');
   });
 
   it('only labels real combos', () => {

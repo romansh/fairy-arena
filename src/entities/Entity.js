@@ -3,6 +3,21 @@ import { MAX_HEALTH, FAIRY_RADIUS, SPAWN_PROTECTION_DURATION } from '../constant
 
 let _nextId = 1;
 
+/**
+ * How the mesh of a moving entity is turned: facing `facingYaw`, leaning into its velocity.
+ * Writes x, y, z of `out` (an Euler in 'YXZ' order) and returns it.
+ */
+export function getMeshPose(facingYaw, velocity, out) {
+  const cos = Math.cos(-facingYaw);
+  const sin = Math.sin(-facingYaw);
+  const localVx = velocity.x * cos - velocity.z * sin;
+  const localVz = velocity.x * sin + velocity.z * cos;
+  out.y = facingYaw;
+  out.z = THREE.MathUtils.clamp(-localVx * 0.042, -1.02, 1.02);
+  out.x = THREE.MathUtils.clamp(localVz * 0.042, -1.02, 1.02);
+  return out;
+}
+
 export class Entity {
   constructor() {
     this.id = _nextId++;
@@ -123,13 +138,7 @@ export class Entity {
       this.mesh.position.copy(this.position);
       this.mesh.position.y += this.mesh.userData.groundOffsetY ?? 0;
       this.mesh.rotation.order = 'YXZ';
-      this.mesh.rotation.y = this.facingYaw;
-      const cos = Math.cos(-this.facingYaw);
-      const sin = Math.sin(-this.facingYaw);
-      const localVx = this.velocity.x * cos - this.velocity.z * sin;
-      const localVz = this.velocity.x * sin + this.velocity.z * cos;
-      this.mesh.rotation.z = THREE.MathUtils.clamp(-localVx * 0.042, -1.02, 1.02);
-      this.mesh.rotation.x = THREE.MathUtils.clamp(localVz * 0.042, -1.02, 1.02);
+      getMeshPose(this.facingYaw, this.velocity, this.mesh.rotation);
     }
   }
 

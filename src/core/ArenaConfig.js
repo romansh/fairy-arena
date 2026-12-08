@@ -1,8 +1,10 @@
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { DEV_TOOLS } from '../buildFlags.js';
+import { assetUrl } from '../utils/assetUrl.js';
 
 const STORAGE_KEY = 'fairy-arena-editor-map';
-const FILE_URL = '/arena-config.json';
-const SAVE_URL = '/__arena-config';
+const FILE_URL = assetUrl('arena-config.json');
+const SAVE_URL = assetUrl('__arena-config'); // dev-server endpoint (vite.config.js)
 const STORAGE_SCHEMA_VERSION = 2;
 const EMBEDDED_ARENA_CONFIG_KEY = '__FAIRY_ARENA_ARENA_CONFIG__';
 let cachedFileArenaConfig = null;
@@ -193,6 +195,7 @@ function safeParse(json) {
 }
 
 function readStoredArenaConfigSource(storage = getSafeLocalStorage()) {
+  if (!DEV_TOOLS) return null; // the stored map is the arena editor's: the portal build keeps none
   if (!storage?.getItem) return null;
   const value = safeParse(storage.getItem(STORAGE_KEY) || 'null');
   if (!value) return null;
@@ -241,6 +244,7 @@ export function loadArenaConfigFromStorage(storage = getSafeLocalStorage(), fall
 
 export function saveArenaConfigToStorage(value, storage = getSafeLocalStorage(), baseValue = cachedFileArenaConfig ?? DEFAULT_ARENA_CONFIG) {
   const normalized = normalizeArenaConfig(value);
+  if (!DEV_TOOLS) return normalized;
   const patch = buildArenaConfigStoragePatch(normalized, baseValue);
   if (Object.keys(patch).length === 0) {
     storage?.removeItem?.(STORAGE_KEY);
@@ -295,6 +299,7 @@ export async function loadArenaConfig({ preferFile = false, allowStoredOverrides
 
 export async function saveArenaConfig(value) {
   const normalized = saveArenaConfigToStorage(value);
+  if (!DEV_TOOLS) return normalized;
   try {
     await fetch(SAVE_URL, {
       method: 'POST',

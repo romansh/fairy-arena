@@ -11,6 +11,7 @@ import { MomentumWeapon } from '../systems/MomentumWeapon.js';
 import { CloudMonster } from '../entities/CloudMonster.js';
 import { ParticleSystem } from '../systems/ParticleSystem.js';
 import { TracerSystem } from '../systems/TracerSystem.js';
+import { BlobShadows } from '../systems/BlobShadows.js';
 import { JuiceSystem } from '../systems/JuiceSystem.js';
 import { emitRocketFlightEffects, emitLauncherBackblast } from '../systems/RocketEffects.js';
 import { applyBalancedFlight } from '../systems/FlightModel.js';
@@ -23,7 +24,9 @@ import { ArenaPreview } from '../ui/ArenaPreview.js';
 import { ScreenEffects } from '../ui/ScreenEffects.js';
 import { PauseMenu } from '../ui/PauseMenu.js';
 import { ScoringSystem } from '../systems/ScoringSystem.js';
-import { PerfMonitor } from '../debug/PerfMonitor.js';
+import { createPerfMonitor } from '../debug/PerfMonitor.js';
+import { DEV_TOOLS, STATS } from '../buildFlags.js';
+import { assetUrl } from '../utils/assetUrl.js';
 import { RespawnController } from '../ui/RespawnController.js';
 import { TouchStickView } from '../ui/TouchStickView.js';
 import { getControlCopy, getOnboardingHint } from '../ui/controlCopy.js';
@@ -54,6 +57,8 @@ import { LivesSystem, RoundStats, formatLifeLostMessage } from '../systems/Lives
 import { buildLossScreen, pickLossTip, formatLossCountdown, LOSS_COUNTDOWN_ROLE } from '../ui/lossScreen.js';
 import { createAdBreaks } from '../systems/AdBreaks.js';
 import { ContinuePrompt, buildContinuePromptCopy, getControlWait } from '../ui/ContinuePrompt.js';
+import { buildRoundOverlay } from '../ui/roundOverlay.js';
+import { ensureInternalUiTheme } from '../ui/InternalUiTheme.js';
 import {
   REWARDED_PLACEMENTS,
   REVIVE_OFFER_COUNTDOWN_SEC,
@@ -96,6 +101,7 @@ const _trailSamplePoint = new THREE.Vector3();
 const _trailTrimPoint = new THREE.Vector3();
 const _trailSegment = new THREE.Vector3();
 const _closestPointOnSegment = new THREE.Vector3();
+const _playerCapturePoint = new THREE.Vector3();
 const _hitDirectionWorld = new THREE.Vector3();
 const _hitDirectionCamera = new THREE.Vector3();
 const _cameraInverseQuat = new THREE.Quaternion();
@@ -131,8 +137,11 @@ const KEY_PITCH_RETURN_RATE = 3; // ...then comes back to level at this rate (ra
 // and coasted on for ~1.5 s, so most of the change came after the release (a 0.4 s press:
 // 0.5 m while held, 3-5 m after) and the view overshot the enemy it was brought to.
 // Held: the vertical speed follows the nose, up to these speeds (m/s) at the nose limits, at
-// this rate (1/s)...
-const KEY_CLIMB_SPEED = 9;
+// this rate (1/s)... Up is the whole climb (the flight model flies level meanwhile): at the
+// limit ~4.6 m/s against the ~9.4 m/s forward, a ~26 deg climb at an 18 deg view, about what
+// a small mouse move gives. 9 m/s here (plus the free-flight lift) climbed at 43 deg and read
+// as being pulled up instead of flying forward (play-test 2026-12-05).
+const KEY_CLIMB_SPEED = 6;
 const KEY_DIVE_SPEED = 11;
 const KEY_CLIMB_RESPONSE = 9;
 // ...released: the keys fly level at once (the nose follows) and the vertical speed left over
@@ -147,6 +156,7 @@ const MOUSE_CAPTURE_STORAGE_KEY = 'fairy-arena-mouse-capture';
 
 /** `?capture=0|off|false` or `?capture=1|on|true` in the page URL; null when absent. */
 export function parseMouseCaptureOverride(search) {
+  if (!DEV_TOOLS) return null; // a test switch: not in the portal build
   if (typeof search !== 'string' || search.length === 0) return null;
   let value = null;
   try {
@@ -163,9 +173,11 @@ export function parseMouseCaptureOverride(search) {
 
 /**
  * Developer controls (arena tuning, free-fly spectator, the F8 shoot-sound switch) exist in dev
- * builds and in any build opened with `?dev=1`. Players never see them.
+ * builds and in any build opened with `?dev=1`. Players never see them, and the portal build
+ * (buildFlags.js: DEV_TOOLS off) does not contain them at all.
  */
 export function isDevToolsEnabled(search = globalThis?.location?.search, buildIsDev = Boolean(import.meta.env?.DEV)) {
+  if (!DEV_TOOLS) return false;
   if (buildIsDev) return true;
   if (typeof search !== 'string' || search.length === 0) return false;
   try {
@@ -267,7 +279,7 @@ export class Game {
     this.analytics.attachLifecycle?.();
     this._getAdBreaks(); // ad policy; resolves the adblock check once, early
     this.runtimeTuning = normalizeRuntimeTuning(options.runtimeTuning);
-    this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? loadArenaConfigFromStorage());
+    this.arenaConfig = normalizeArenaConfig(options.arenaConfig ?? (DEV_TOOLS ? loadArenaConfigFromStorage() : getFileArenaConfigDefaults()));
     this._defaultRuntimeTuning = normalizeRuntimeTuning(getFileRuntimeTuningDefaults());
     this._defaultArenaConfig = normalizeArenaConfig(getFileArenaConfigDefaults());
 
@@ -326,6 +338,7 @@ export class Game {
   // The arena editor's preview owns a second WebGL context (about 250 ms to create and one
   // more context on weak devices). Players never open the editor, so it is created on first use.
   _getArenaPreview() {
+    if (!DEV_TOOLS) return null;
     if (!this.arenaPreview) this.arenaPreview = new ArenaPreview(this.renderer.scene);
     return this.arenaPreview;
   }
@@ -373,6 +386,7 @@ export class Game {
   _setupUi() {
     // ui
     this.hud = new HUD(this.renderer);
+    this.hud.setCoinAwardAnchor?.(() => this._getCoinAwardAnchor());
     this.startFlow = new StartFlowController({
       onPlayActivated: () => this._startRoundFromTitleActivation(),
       onLookPicked: (id) => this._handleLookPick(id),
@@ -392,27 +406,32 @@ export class Game {
         this.audio?.play?.('uiPop', commit ? 0.22 : 0.14);
       },
     });
-    this.perf = new PerfMonitor();
-    this.tuningPanel = new TuningPanel(
-      this.runtimeTuning,
-      (nextTuning) => {
-        this.applyRuntimeTuning(nextTuning);
-      },
-      async () => {
-        await this.refreshRuntimeTuningFromFile();
-      },
-    );
-    this.arenaEditor = new ArenaEditorPanel(this.arenaConfig, {
-      onChange: (nextConfig) => {
-        this.applyArenaConfig(nextConfig);
-      },
-      onToggle: (isOpen) => {
-        if (isOpen || this.arenaPreview) this._getArenaPreview().toggle(isOpen);
-        if (isOpen && document.pointerLockElement && document.exitPointerLock) {
-          document.exitPointerLock();
-        }
-      },
-    });
+    this.perf = createPerfMonitor(); // a no-op object in builds without statistics
+    // The tuning panel and the arena editor are developer tools: the portal build has neither.
+    this.tuningPanel = null;
+    this.arenaEditor = null;
+    if (DEV_TOOLS) {
+      this.tuningPanel = new TuningPanel(
+        this.runtimeTuning,
+        (nextTuning) => {
+          this.applyRuntimeTuning(nextTuning);
+        },
+        async () => {
+          await this.refreshRuntimeTuningFromFile();
+        },
+      );
+      this.arenaEditor = new ArenaEditorPanel(this.arenaConfig, {
+        onChange: (nextConfig) => {
+          this.applyArenaConfig(nextConfig);
+        },
+        onToggle: (isOpen) => {
+          if (isOpen || this.arenaPreview) this._getArenaPreview().toggle(isOpen);
+          if (isOpen && document.pointerLockElement && document.exitPointerLock) {
+            document.exitPointerLock();
+          }
+        },
+      });
+    }
   }
 
   _setupState() {
@@ -698,14 +717,14 @@ export class Game {
     }
 
     if (e.repeat) return;
-    if (e.code === 'F4' || e.key === 'F4') {
+    if (DEV_TOOLS && (e.code === 'F4' || e.key === 'F4')) {
       // Photo / debug pause (F4) should be available only in dev mode.
       if (!import.meta.env.DEV) return;
       e.preventDefault();
       this._togglePhotoPause();
       return;
     }
-    if (e.code === 'F8') {
+    if (DEV_TOOLS && e.code === 'F8') {
       if (!this._areDevToolsEnabled()) return;
       e.preventDefault();
       this._toggleShootAudioStyle();
@@ -1332,6 +1351,7 @@ export class Game {
   }
 
   _togglePhotoPause() {
+    if (!DEV_TOOLS) return;
     this._photoPauseActive = !this._photoPauseActive;
     if (this._photoPauseActive) {
       this.audio?.suspend?.();
@@ -1360,7 +1380,7 @@ export class Game {
   }
 
   _areDevToolsEnabled() {
-    return this._devTools ?? isDevToolsEnabled();
+    return DEV_TOOLS && (this._devTools ?? isDevToolsEnabled());
   }
 
   /** The graphics-quality API arrives separately: without it the menu has no Graphics row. */
@@ -1423,7 +1443,7 @@ export class Game {
     } finally {
       this._applyingMenuSettings = false;
     }
-    if (this._areDevToolsEnabled()) this._applyDeveloperPauseSettings(nextSettings);
+    if (DEV_TOOLS && this._areDevToolsEnabled()) this._applyDeveloperPauseSettings(nextSettings);
   }
 
   _applyPlayerPauseSettings(nextSettings) {
@@ -1447,6 +1467,7 @@ export class Game {
   }
 
   _applyDeveloperPauseSettings(nextSettings) {
+    if (!DEV_TOOLS) return;
     const currentTeamSize = Math.round(this.runtimeTuning?.initialTeamSize ?? 3);
     const desiredTeamSize = Math.round(clampFinite(nextSettings.initialTeamSize, 1, 10, currentTeamSize));
     if (desiredTeamSize !== currentTeamSize) {
@@ -1498,6 +1519,7 @@ export class Game {
   }
 
   _resetPauseSettingsToDefaults() {
+    if (!DEV_TOOLS) return;
     const defaultRuntime = normalizeRuntimeTuning(this._defaultRuntimeTuning ?? getFileRuntimeTuningDefaults());
     const defaultArena = normalizeArenaConfig(this._defaultArenaConfig ?? getFileArenaConfigDefaults());
 
@@ -1856,6 +1878,7 @@ export class Game {
 
   _loadShootAudioStyle() {
     const fallback = this.runtimeTuning?.shootAudioStyle === 'flak' ? 'flak' : 'classic';
+    if (!DEV_TOOLS) return fallback; // the stored style is the F8 developer switch
     const storage = getSafeLocalStorage();
     if (!storage?.getItem) return fallback;
     try {
@@ -1867,6 +1890,7 @@ export class Game {
   }
 
   _persistShootAudioStyle(style) {
+    if (!DEV_TOOLS) return;
     const storage = getSafeLocalStorage();
     if (!storage?.setItem) return;
     try {
@@ -1877,6 +1901,7 @@ export class Game {
   }
 
   _toggleShootAudioStyle() {
+    if (!DEV_TOOLS) return;
     this._shootAudioStyle = this._shootAudioStyle === 'classic' ? 'flak' : 'classic';
     this._persistShootAudioStyle(this._shootAudioStyle);
     this._scheduleRuntimeTuningSave({ shootAudioStyle: this._shootAudioStyle });
@@ -1898,6 +1923,7 @@ export class Game {
 
   _scheduleRuntimeTuningSave(patch = {}) {
     this.runtimeTuning = normalizeRuntimeTuning({ ...this.runtimeTuning, ...patch });
+    if (!DEV_TOOLS) return; // nothing to save: stored tuning is a developer override
     clearTimeout(this._runtimeTuningSaveTimer);
     this._runtimeTuningSaveTimer = setTimeout(() => {
       const valueToSave = this.runtimeTuning;
@@ -1944,7 +1970,7 @@ export class Game {
     const previousTeamSize = this._getCurrentTeamSize();
     const previousRoundNumber = this._getRoundNumber();
     this.arenaConfig = normalizeArenaConfig(nextConfig);
-    saveArenaConfigToStorage(this.arenaConfig);
+    if (DEV_TOOLS) saveArenaConfigToStorage(this.arenaConfig);
     this.environmentBuilder.rebuild(this.arenaConfig);
     this.arenaEditor?.setValue(this.arenaConfig);
 
@@ -1960,8 +1986,9 @@ export class Game {
   }
 
   async refreshArenaMapList() {
+    if (!DEV_TOOLS) return [];
     try {
-      const response = await fetch(`/__arena-maps?t=${Date.now()}`, { cache: 'no-store' });
+      const response = await fetch(`${assetUrl('__arena-maps')}?t=${Date.now()}`, { cache: 'no-store' });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const payload = await response.json();
       this._savedArenaMaps = Array.isArray(payload.maps) ? payload.maps : [];
@@ -1975,7 +2002,8 @@ export class Game {
   }
 
   async loadArenaMap(file) {
-    const response = await fetch(`/arena-maps/${encodeURIComponent(file)}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!DEV_TOOLS) return null;
+    const response = await fetch(`${assetUrl('arena-maps')}/${encodeURIComponent(file)}?t=${Date.now()}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
     this.applyArenaConfig(payload);
@@ -1983,7 +2011,8 @@ export class Game {
   }
 
   async _saveArenaMap(payload, filename) {
-    const response = await fetch('/__arena-map', {
+    if (!DEV_TOOLS) return null;
+    const response = await fetch(assetUrl('__arena-map'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filename, payload }),
@@ -1998,6 +2027,7 @@ export class Game {
   }
 
   _enterFreeSpectatorMode() {
+    if (!DEV_TOOLS) return;
     if (!this.player || this._freeSpectatorState.active) return;
 
     this._freeSpectatorState.active = true;
@@ -2021,6 +2051,7 @@ export class Game {
   }
 
   _restorePlayerFromFreeSpectator() {
+    if (!DEV_TOOLS) return;
     if (!this._freeSpectatorState.active || !this.player || !this._freeSpectatorState.savedPlayerState) return;
 
     const saved = this._freeSpectatorState.savedPlayerState;
@@ -2040,6 +2071,7 @@ export class Game {
   }
 
   _updateFreeSpectator(dt) {
+    if (!DEV_TOOLS) return;
     if (!this._freeSpectatorState.active) return;
 
     const lookDelta = this.input.consumeLookDelta();
@@ -2096,6 +2128,11 @@ export class Game {
     this._botCreationQueue = Array.from({ length: desiredBotCount }, (_, i) => i);
     this._resetCloudCatchSummary();
     this._syncLivesHud();
+
+    // Floor shadows under the fairies and the cloud. Created here, after the arena, on purpose:
+    // three.js draws object ids from Math.random(), and the cover and video tools seed it to get
+    // the same arena every time, so nothing new may be created before the arena is laid out.
+    this.blobShadows ??= new BlobShadows(this.renderer.scene);
   }
 
   /**
@@ -2353,15 +2390,13 @@ export class Game {
    */
   _buildRoundAdvanceSubtitle(roundNumber = this._getRoundNumber(), rewardLine = '') {
     const copy = this._getRoundAdvanceCopy(roundNumber);
-    const lines = [
-      rewardLine,
-      `<span style="display:block;font-size:30px;font-weight:900;letter-spacing:1.2px">${copy.line1}</span>`,
-      `<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line2}</span>`,
+    // What changes in the round that follows, as chips (look: InternalUiTheme.js, .fa-ov-perk).
+    const perks = [
+      `<span class="fa-ov-perk fa-ov-perk--lead">${copy.line1}</span>`,
+      `<span class="fa-ov-perk">${copy.line2}</span>`,
     ];
-    if (copy.line3 && !rewardLine) {
-      lines.push(`<span style="display:block;font-size:18px;font-weight:800;opacity:0.92">${copy.line3}</span>`);
-    }
-    return lines.join('');
+    if (copy.line3 && !rewardLine) perks.push(`<span class="fa-ov-perk">${copy.line3}</span>`);
+    return `${rewardLine}<span class="fa-ov-perks">${perks.join('')}</span>`;
   }
 
   _getCelebrationCenter(target = _celebrationCenter) {
@@ -2583,9 +2618,11 @@ export class Game {
     let bestWarning = null;
     const nodes = this.cloud.getDangerNodes(this._cloudFrame);
     const playerCaptureRadius = this.player.getCloudCaptureRadius?.() ?? this.player.cloudCaptureRadius ?? this.player.radius;
+    // Measured like the catch itself: from the centre of the drawn fairy (Fairy.getCloudCapturePoint).
+    const playerPoint = this.player.getCloudCapturePoint?.(_playerCapturePoint) ?? this.player.position;
     for (let index = 0; index < nodes.length; index++) {
       const node = nodes[index];
-      const gap = node.position.distanceTo(this.player.position) - (node.radius + playerCaptureRadius);
+      const gap = node.position.distanceTo(playerPoint) - (node.radius + playerCaptureRadius);
       const warningDistance = index === 0 ? 8.0 : 2.35;
       if (gap > warningDistance) continue;
 
@@ -3355,7 +3392,6 @@ export class Game {
       // top of it duplicated the message and, in small portal frames, sat on the reward line and
       // the offer button. Older alerts still go, as the high-priority alert used to do.
       this.hud?.clearAlerts?.();
-      const clearLine = `<span style="display:block;margin-bottom:6px;font-size:clamp(15px,2.4vw,21px);font-weight:900;letter-spacing:2px;color:${this._getTeamColorHex({ teamId: 0 })}">ROUND CLEAR!</span>`;
       this._notePlatformRoundWin(completedAfterWin, roundLimit, reachedMastery);
       this._spawnTreeFireworks();
       const fallbackSlot = Math.max(0, completedAfterWin - 1);
@@ -3369,7 +3405,7 @@ export class Game {
           FINAL_CYCLE_DELAY_MS,
           { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
           enterNextRound,
-          { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
+          { overlayOptions: { tone: 'final', transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
         );
         this._cycleMessageTimer = setTimeout(() => {
           if (!this._roundResetPending) return;
@@ -3383,6 +3419,7 @@ export class Game {
             this._buildRoundAdvanceSubtitle(nextRound, rewardLine),
             null,
             {
+              tone: 'win',
               transparentBackdrop: true,
               disableBlur: true,
               showClickHint: true,
@@ -3398,11 +3435,12 @@ export class Game {
       const boostOffer = this._createBoostOffer(nextRound);
       this._scheduleRoundReset(
         `ROUND ${nextRound}`,
-        this._buildRoundAdvanceSubtitle(nextRound, clearLine + rewardLine + this._buildBoostOfferSlot(boostOffer)),
+        this._buildRoundAdvanceSubtitle(nextRound, rewardLine) + this._buildBoostOfferSlot(boostOffer),
         boostOffer ? ROUND_BOOST_OFFER_SHOW_MS : ROUND_RESET_DELAY_MS,
         { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
         boostOffer ? () => { enterNextRound(); this._holdForRelockAfterOffer(boostOffer); } : enterNextRound,
-        { overlayOptions: { showClickHint: false, allowClickSkip: false } },
+        // "ROUND CLEAR!" is the headline; the title names the round that follows.
+        { overlayOptions: { tone: 'win', kicker: 'ROUND CLEAR!', showClickHint: false, allowClickSkip: false } },
       );
       if (boostOffer) this._openBoostOffer(boostOffer);
       return;
@@ -3455,7 +3493,7 @@ export class Game {
       offer ? () => this._holdForRelockAfterOffer(offer) : null,
       {
         autoContinueSec: countdownSec,
-        overlayOptions: { showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(34px, 6.4vw, 56px)' },
+        overlayOptions: { tone: 'loss', showClickHint: false, minShowMs: 140, titleFontSize: 'clamp(26px, min(6.4vw, 7vh), 50px)' },
       },
     );
     if (offer) this._openReviveOffer(offer);
@@ -3916,6 +3954,7 @@ export class Game {
   }
 
   async refreshRuntimeTuningFromFile() {
+    if (!DEV_TOOLS) return this.runtimeTuning;
     if (this._runtimeTuningReloadPromise) return this._runtimeTuningReloadPromise;
     this._runtimeTuningReloadPromise = loadRuntimeTuning({ preferFile: true })
       .then((nextTuning) => {
@@ -4339,26 +4378,31 @@ export class Game {
       this.hud.hide();
     }
 
+    // Everything has moved for this frame: put the floor shadows under the fairies and the cloud.
+    this.blobShadows?.update(this.player, this.bots, this.cloud);
+
     // render
     t0 = performance.now();
     this.renderer.render();
     this.arenaPreview?.update(rawDt);
     this.perf.section('render', performance.now() - t0);
-    this.perf.setMetric('rockets', this.weapon.rockets.length);
-    this.perf.setMetric('particles', this.particles.activeCount);
-    this.perf.setMetric('fairies', physicsEntities.length);
-    this.perf.setMetric('trailBursts', trailBursts);
-    if (this.player && this.player.mesh && !this.player.isDead) {
-      const floorY = getArenaFloorY(this.player.radius);
-      this.perf.setMetric('playerY', this.player.position.y.toFixed(3));
-      this.perf.setMetric('floorY', floorY.toFixed(3));
-      this.perf.setMetric('groundY', '0.020');
-      if (this.perf.wantsDetailedMetrics()) {
-        _playerDebugBox.setFromObject(this.player.mesh);
-        const meshMinY = _playerDebugBox.min.y;
-        this.perf.setMetric('meshOffsetY', Number(this.player.mesh.userData.groundOffsetY ?? 0).toFixed(3));
-        this.perf.setMetric('meshMinY', Number.isFinite(meshMinY) ? meshMinY.toFixed(3) : 'n/a');
-        this.perf.setMetric('sinkDelta', Number.isFinite(meshMinY) ? (floorY - meshMinY).toFixed(3) : 'n/a');
+    if (STATS) {
+      this.perf.setMetric('rockets', this.weapon.rockets.length);
+      this.perf.setMetric('particles', this.particles.activeCount);
+      this.perf.setMetric('fairies', physicsEntities.length);
+      this.perf.setMetric('trailBursts', trailBursts);
+      if (this.player && this.player.mesh && !this.player.isDead) {
+        const floorY = getArenaFloorY(this.player.radius);
+        this.perf.setMetric('playerY', this.player.position.y.toFixed(3));
+        this.perf.setMetric('floorY', floorY.toFixed(3));
+        this.perf.setMetric('groundY', '0.020');
+        if (this.perf.wantsDetailedMetrics()) {
+          _playerDebugBox.setFromObject(this.player.mesh);
+          const meshMinY = _playerDebugBox.min.y;
+          this.perf.setMetric('meshOffsetY', Number(this.player.mesh.userData.groundOffsetY ?? 0).toFixed(3));
+          this.perf.setMetric('meshMinY', Number.isFinite(meshMinY) ? meshMinY.toFixed(3) : 'n/a');
+          this.perf.setMetric('sinkDelta', Number.isFinite(meshMinY) ? (floorY - meshMinY).toFixed(3) : 'n/a');
+        }
       }
     }
     this.perf.endFrame();
@@ -4473,16 +4517,21 @@ export class Game {
     const handoff = this.startFlow?.isHandoff?.() === true;
     const keyLevel = this._keySteering && steer.y === 0 && !handoff ? 1 : 0;
     this._keyLevelSec = keyLevel ? (this._keyLevelSec ?? 0) + dt : 0;
+    // Up held: the flight model flies level here too, and the whole climb is the key climb
+    // below (_followKeyClimb, KEY_CLIMB_SPEED). With the free-flight lift on top the fairy rose
+    // far steeper than the view tilted (43 deg at an 18 deg view): up read as being pulled up
+    // rather than flying forward the way the mouse does.
+    const keyClimb = this._keySteering && steer.y > 0 && !handoff ? 1 : 0;
     // Analog: centred holds altitude like released keys, and that hold fades out as the
     // command grows (0 = level, 1 = free flight), so a small offset gives a small climb or
     // dive instead of a jump from "level" to the free-flight lift.
     const analogLevel = analogSteering && !handoff ? 1 - Math.min(1, Math.abs(steer.y)) : 0;
-    const levelShare = Math.max(keyLevel, analogLevel);
+    const levelShare = Math.max(keyLevel, keyClimb, analogLevel);
 
     this.player.getLookDirection(_playerLookDir);
     _playerMoveDir.copy(_playerLookDir);
     _playerMoveDir.y = clamp(_playerMoveDir.y * 1.24, -0.76, 0.86);
-    if (keyLevel) {
+    if (keyLevel || keyClimb) {
       _playerMoveDir.y = 0;
     }
     if (this.startFlow?.isHandoff?.()) {
@@ -4743,12 +4792,16 @@ export class Game {
     const results = this.combat.processLaserHit(shot, this.allFairies, this.cloud);
     if (results.hitCloud || results.hits.length > 0) {
       const d = this.player ? shot.endPoint.distanceTo(this.player.position) : 0;
-      if (shot.owner === this.player) {
+      const playerWasHit = results.hits.some((hit) => hit.entity === this.player);
+      if (playerWasHit) {
+        // Taking a hit is a lower, heavier thump than the ping for landing one on an enemy.
+        this.audio.play('damage', 0.6);
+      } else if (shot.owner === this.player) {
         this.audio.playAtDistance('hit', 0.48, d, 55);
       } else {
         this.audio.playAtDistance('hit', 0.48, d);
       }
-      const playerInvolved = shot.owner === this.player || results.hits.some((hit) => hit.entity === this.player);
+      const playerInvolved = shot.owner === this.player || playerWasHit;
       if (playerInvolved) {
         this.juice.addScreenShake(0.12);
       }
@@ -4849,7 +4902,7 @@ export class Game {
     for (const hit of results.directHits) {
       this._registerKnockbackTrail(hit.entity, pos);
       isBigHit = true;
-      this.audio.play('hit', 0.6);
+      this.audio.play(hit.entity === this.player ? 'damage' : 'hit', 0.6);
       if (rocket.owner === this.player && hit.entity.type === 'bot') {
         this._applyPlayerHitScore(hit.entity, hit.entity.position);
       }
@@ -5422,6 +5475,21 @@ export class Game {
     state.label = label;
   }
 
+  /**
+   * Where the round-win coin pops up: the middle of the round overlay card's top edge, like a
+   * medal pinned to it. The card is centred in the frame, so its laid-out height is enough (its
+   * rect would still be mid pop-in). Null without a card on screen.
+   */
+  _getCoinAwardAnchor() {
+    const card = this._roundOverlay?.querySelector?.('.fa-ov-card');
+    const height = card?.offsetHeight;
+    if (!(height > 0)) return null;
+    const viewW = globalThis.innerWidth;
+    const viewH = globalThis.innerHeight;
+    if (!(viewW > 0) || !(viewH > 0)) return null;
+    return { x: viewW * 0.5, y: Math.max(0, (viewH - height) * 0.5) };
+  }
+
   // ── Overlay queue helpers ──────────────────────────────────────────────────
 
   /** Show a round overlay, queuing it if one is already displayed and within
@@ -5447,7 +5515,9 @@ export class Game {
     this._overlayCurrentMinShowMs = Math.max(0, Math.round(overlayOptions?.minShowMs ?? this._overlayMinShowMs));
 
     if (!this._roundOverlay) {
+      ensureInternalUiTheme();
       const overlay = document.createElement('div');
+      // Layout and state only: the look comes from the theme classes (see buildRoundOverlay).
       overlay.style.cssText = [
         'position:fixed',
         'inset:0',
@@ -5456,12 +5526,9 @@ export class Game {
         'justify-content:center',
         'z-index:9999',
         'pointer-events:none',
-        'background:transparent',
-        'font-family:system-ui,sans-serif',
         'text-align:center',
         'opacity:0',
         'transition:opacity 180ms ease',
-        'backdrop-filter:none',
       ].join(';');
       document.body.appendChild(overlay);
       this._roundOverlay = overlay;
@@ -5473,58 +5540,16 @@ export class Game {
     // Remove previous click-skip handler
     this._removeOverlayClickSkip();
 
-    const transparentBackdrop = overlayOptions.transparentBackdrop === true;
-    const disableBlur = overlayOptions.disableBlur === true;
-    this._roundOverlay.style.background = transparentBackdrop
-      ? 'transparent'
-      : 'transparent';
-    this._roundOverlay.style.backdropFilter = 'none';
-
-    const isMajorRoundWin = title === 'NO ENEMIES LEFT!' || title === 'ARENA MASTER!' || title === 'All rounds completed!';
-    const titleFontSize = overlayOptions.titleFontSize
-      ?? `${isMajorRoundWin ? 82 : (title === 'ROUND LOST' ? 62 : 56)}px`;
-    const titleLetterSpacing = isMajorRoundWin ? 3.4 : 2;
-
-    const scoreCard = stats ? [
-      '<div style="margin-top:20px">',
-      `<div style="color:#ffe8b1;font-size:24px;font-weight:900;letter-spacing:1.6px;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.92), 1px 1px 0 rgba(0,0,0,0.88)">ROUND SCORE</div>`,
-      `<div style="margin-top:6px;color:#fff7d1;font-size:68px;font-weight:950;line-height:1;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 24px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${stats.score}</div>`,
-      `<div style="margin-top:12px;color:#d7e6f4;font-size:22px;line-height:1.38;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">Best ${stats.bestScore} • Time ${stats.time}s</div>`,
-      stats.isRecord ? '<div style="margin-top:14px;color:#9ff6a9;font-size:30px;font-weight:950;letter-spacing:1.3px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.88)">NEW BEST SCORE</div>' : '',
-      '</div>',
-    ].join('') : '';
-
-    const masteryBadge = title === 'All rounds completed!'
-      ? '<div style="margin-top:10px;color:#ffe3a1;font-size:36px;font-weight:950;letter-spacing:2.2px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.92), 1px 1px 0 rgba(0,0,0,0.86)">ARENA MASTER</div>'
-      : '';
-
-    const subtitleMarkup = subtitle
-      ? `<div style="margin-top:12px;color:#d9e6ef;font-size:16px;max-width:760px;line-height:1.34;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.9), 1px 1px 0 rgba(0,0,0,0.86)">${subtitle}</div>`
-      : '';
-
     const showClickHint = overlayOptions?.showClickHint !== false;
-    const clickHint = showClickHint
-      ? '<div style="margin-top:20px;color:rgba(218,235,250,0.76);font-size:28px;letter-spacing:1.1px;font-weight:900;text-shadow:0 2px 6px rgba(0,0,0,0.9);text-align:center;">CLICK TO CONTINUE</div>'
-      : '';
-
-    const parts = [
-      '<div style="padding:42px 44px;max-width:min(92vw,1040px)">',
-      `<div style="color:#fff0d1;font-size:${titleFontSize};font-weight:950;letter-spacing:${titleLetterSpacing}px;text-shadow:0 2px 8px rgba(0,0,0,1), 0 0 26px rgba(0,0,0,0.95), 2px 2px 0 rgba(0,0,0,0.9)">${title}</div>`,
-      masteryBadge,
-    ];
-
-    if (overlayOptions?.clickHintFirst) {
-      if (clickHint) parts.push(clickHint);
-      if (subtitleMarkup) parts.push(subtitleMarkup);
-      parts.push(scoreCard);
-    } else {
-      if (subtitleMarkup) parts.push(subtitleMarkup);
-      parts.push(scoreCard);
-      if (clickHint) parts.push(clickHint);
-    }
-
-    parts.push('</div>');
-    this._roundOverlay.innerHTML = parts.join('');
+    const view = buildRoundOverlay({
+      title,
+      subtitle,
+      stats,
+      options: overlayOptions,
+      touch: this.input?.isTouchDevice === true,
+    });
+    this._roundOverlay.className = view.className;
+    this._roundOverlay.innerHTML = view.html;
     this._setRoundOverlaySuppressedForPause(this.pauseMenu?.isPaused === true);
 
     this._overlayShownAt = performance.now();

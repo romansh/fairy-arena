@@ -2,14 +2,16 @@ import { Box3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { FAIRY_RADIUS, FAIRY_VISUAL_GROUND_OFFSET } from '../constants.js';
+import { assetUrl } from '../utils/assetUrl.js';
 
 const loader = new GLTFLoader();
 
+// Relative to index.html in a build (see assetUrl.js): a portal serves the game from a sub-folder.
 const MODEL_URLS = {
-  fairy: '/models/fairy.glb',
-  'cloud-head': '/models/cloud-head.glb',
-  'cloud-segment': '/models/cloud-segment.glb',
-  fan: '/models/fan.glb',
+  fairy: assetUrl('models/fairy.glb'),
+  'cloud-head': assetUrl('models/cloud-head.glb'),
+  'cloud-segment': assetUrl('models/cloud-segment.glb'),
+  fan: assetUrl('models/fan.glb'),
 };
 
 const DEFAULT_PRELOAD_KEYS = [

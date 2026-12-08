@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fairy Arena</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preload" href="/assets/fonts/fredoka-latin.woff2" as="font" type="font/woff2" crossorigin />
   <!-- model preloads removed from HTML; Caddy will provide Link headers for preload -->
   <script>
     window.__FAIRY_ARENA_RUNTIME_TUNING__ = __FAIRY_ARENA_RUNTIME_TUNING_JSON__;
@@ -14,9 +15,23 @@
   <!-- Frame-protection removed to allow embedding (fixes-for-vibejem) -->
   <script type="module" src="/src/main.js" fetchpriority="high"></script>
   <style>
+    /* Display face of the title screen and the overlays: Fredoka (SIL OFL 1.1, assets/fonts/OFL.txt),
+       Basic Latin, weights 500-700. Bundled: the portal allows no font CDN. */
+    @font-face {
+      font-family: 'Fredoka';
+      src: url('/assets/fonts/fredoka-latin.woff2') format('woff2');
+      font-weight: 500 700;
+      font-style: normal;
+      font-display: swap;
+    }
+    :root { --fa-font-display: 'Fredoka', 'Segoe UI', system-ui, sans-serif; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #f6eaff; }
     #game-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; background: radial-gradient(circle at 50% 38%, #f8eefe 0%, #ebdcfb 48%, #d9cdf2 100%); }
+    /* A soft darkening toward the corners of the 3D view, under the HUD: the lilac room is lit evenly,
+       and this pulls the eye to the middle, where the fight is. Plain CSS over the canvas, so it looks
+       and costs the same on every quality tier (the low tier has no post-processing to do it in). */
+    #game-vignette { position: fixed; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 72% 72% at 50% 48%, rgba(38, 22, 84, 0) 60%, rgba(38, 22, 84, 0.26) 100%); }
     /* Touch: the canvas is the stick area. No page scroll, pinch zoom, double-tap zoom or long-press menu. */
     html, body { overscroll-behavior: none; }
     /* HUD and overlay text is not selectable: a long press or a drag across the HUD on a phone
@@ -33,7 +48,7 @@
       justify-content: center;
       background: radial-gradient(circle at 50% 35%, #fbf3ff 0%, #efe3ff 42%, #d8caef 100%);
       color: #2e1d46;
-      font: 900 22px/1.2 'Rajdhani', 'Segoe UI', sans-serif;
+      font: 600 22px/1.2 var(--fa-font-display);
       letter-spacing: 0.8px;
       text-transform: uppercase;
       text-shadow: 0 1px 0 rgba(255,255,255,0.45);
@@ -135,7 +150,7 @@
     }
     #boot-screen .boot-message-text,
     #boot-screen .boot-message-tips {
-      font-weight: 800;
+      font-weight: 500;
       font-size: 17px;
       line-height: 1.3;
       letter-spacing: 0.3px;
@@ -154,13 +169,13 @@
       padding: 10px 28px;
       border: 0;
       border-radius: 999px;
-      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 100%);
-      color: #fff9d5;
-      font: 900 20px/1 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 1.1px;
+      background: linear-gradient(180deg, #c9a6ff 0%, #a56cf5 48%, #8444e0 100%);
+      color: #fffbe8;
+      font: 700 20px/1 var(--fa-font-display);
+      letter-spacing: 1.4px;
       text-transform: uppercase;
-      text-shadow: 0 1px 2px rgba(46,29,70,0.55);
-      box-shadow: 0 8px 22px rgba(92,31,177,0.32);
+      text-shadow: 0 2px 0 rgba(70,28,150,0.65);
+      box-shadow: 0 4px 0 #5a2bb4, 0 10px 22px rgba(92,31,177,0.36), inset 0 2px 0 rgba(255,255,255,0.45);
       cursor: pointer;
       transition: transform 120ms ease, filter 120ms ease;
     }
@@ -177,8 +192,11 @@
     }
     #hud {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-      pointer-events: none; z-index: 10; font-family: 'Rajdhani', 'Segoe UI', sans-serif;
+      pointer-events: none; z-index: 10; font-family: var(--fa-font-display);
     }
+    /* In-round HUD pieces styled here (kill feed, corner buttons, key hint) share the look of the
+       HUD chips built in src/ui/HUD.js: plum fill, soft lavender border, cream text. Opaque enough
+       to need no backdrop-filter. */
     #kill-feed {
       position: fixed;
       right: 20px;
@@ -188,7 +206,7 @@
       flex-direction: column;
       align-items: flex-end;
       gap: 8px;
-      z-index: 140;
+      z-index: 130; /* under the edge arrows and the cloud tag (131, HUD.js) */
       pointer-events: none;
     }
     #kill-feed .kill-entry {
@@ -196,16 +214,17 @@
       align-items: center;
       gap: 8px;
       max-width: 100%;
-      padding: 10px 14px;
-      border-radius: 16px;
-      border: 1px solid rgba(236, 215, 175, 0.26);
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(208, 184, 255, 0.5);
       /* Plain translucent fill: backdrop-filter blur re-blurs the whole 3D scene behind every
-         entry on each frame it changes. The slightly denser fill keeps the text as readable. */
-      background: rgba(8, 14, 24, 0.16);
-      color: #f4ead6;
-      font: 800 14px/1 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 0.35px;
-      box-shadow: 0 10px 26px rgba(0,0,0,0.34);
+         entry on each frame it changes. */
+      background: linear-gradient(165deg, rgba(76, 47, 138, 0.84) 0%, rgba(44, 26, 92, 0.86) 52%, rgba(30, 18, 66, 0.88) 100%);
+      color: #fff3d6;
+      font: 600 14px/1.15 var(--fa-font-display);
+      letter-spacing: 0.2px;
+      text-shadow: 0 1px 0 rgba(30, 14, 72, 0.85);
+      box-shadow: 0 6px 16px rgba(26, 10, 58, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14);
       opacity: 0;
       transform: translateX(10px) scale(0.98);
       transition: transform 120ms ease, opacity 120ms ease;
@@ -218,17 +237,23 @@
       transform: translateX(0) scale(1);
     }
     #kill-feed .kill-killer {
-      color: #8cc8ea;
-      text-shadow: 0 0 10px rgba(102,169,214,0.36);
+      color: #8fdfff;
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    /* The arrow between the names is an empty span (HUD.showKillFeed) drawn as a small gold chevron. */
     #kill-feed .kill-arrow {
-      color: rgba(248, 224, 181, 0.9);
-      font-weight: 900;
+      flex: none;
+      width: 6px;
+      height: 6px;
+      margin: 0 3px 0 -2px;
+      border-top: 2px solid #ffd36b;
+      border-right: 2px solid #ffd36b;
+      border-radius: 1px;
+      transform: rotate(45deg);
     }
     #kill-feed .kill-victim {
-      color: #da8e7d;
+      color: #ffc2a6;
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -371,9 +396,9 @@
       height: var(--corner-button);
       padding: 0;
       border-radius: 999px;
-      border: 1px solid rgba(154, 220, 255, 0.34);
-      background: rgba(7, 12, 22, 0.55);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(208, 184, 255, 0.58);
+      background: linear-gradient(165deg, rgba(76, 47, 138, 0.9) 0%, rgba(44, 26, 92, 0.92) 52%, rgba(30, 18, 66, 0.94) 100%);
+      box-shadow: 0 6px 16px rgba(26, 10, 58, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.16);
       cursor: pointer;
       pointer-events: auto;
       user-select: none;
@@ -382,17 +407,17 @@
       transition: border-color 120ms ease, transform 120ms ease;
     }
     #pause-button.visible { display: flex; }
-    #pause-button:hover { border-color: rgba(255, 213, 142, 0.62); }
+    #pause-button:hover { border-color: rgba(255, 211, 107, 0.8); }
     #pause-button:active { transform: scale(0.94); }
     #pause-button .bar {
       width: 5px;
       height: 16px;
-      border-radius: 2px;
-      background: rgba(233, 242, 252, 0.97);
-      box-shadow: 0 0 8px rgba(255, 255, 255, 0.5);
+      border-radius: 2.5px;
+      background: #fff3d6;
+      box-shadow: 0 1px 0 rgba(30, 14, 72, 0.85);
       transition: background 120ms ease;
     }
-    #pause-button:hover .bar { background: #ffd69f; }
+    #pause-button:hover .bar { background: #ffd36b; }
     /* Sound on / off (M): same round style and size as the pause button, to its left. */
     #sound-button {
       position: fixed;
@@ -406,10 +431,10 @@
       height: var(--corner-button);
       padding: 0;
       border-radius: 999px;
-      border: 1px solid rgba(154, 220, 255, 0.34);
-      background: rgba(7, 12, 22, 0.55);
-      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
-      color: rgba(233, 242, 252, 0.97);
+      border: 1px solid rgba(208, 184, 255, 0.58);
+      background: linear-gradient(165deg, rgba(76, 47, 138, 0.9) 0%, rgba(44, 26, 92, 0.92) 52%, rgba(30, 18, 66, 0.94) 100%);
+      box-shadow: 0 6px 16px rgba(26, 10, 58, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      color: #fff3d6;
       cursor: pointer;
       pointer-events: auto;
       user-select: none;
@@ -418,7 +443,7 @@
       transition: border-color 120ms ease, transform 120ms ease, color 120ms ease;
     }
     #sound-button.visible { display: flex; }
-    #sound-button:hover { border-color: rgba(255, 213, 142, 0.62); color: #ffd69f; }
+    #sound-button:hover { border-color: rgba(255, 211, 107, 0.8); color: #ffd36b; }
     #sound-button:active { transform: scale(0.94); }
     #sound-button svg {
       width: 22px;
@@ -428,13 +453,12 @@
       stroke-width: 2;
       stroke-linecap: round;
       stroke-linejoin: round;
-      filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.4));
     }
     #sound-button svg .body { fill: currentColor; }
     #sound-button .icon-off { display: none; }
     #sound-button.muted .icon-on { display: none; }
     #sound-button.muted .icon-off { display: block; }
-    #sound-button.muted { color: rgba(255, 182, 170, 0.97); }
+    #sound-button.muted { color: #ffb0bb; border-color: rgba(255, 150, 176, 0.6); }
     #menu-hint {
       position: fixed;
       left: 12px;
@@ -442,12 +466,38 @@
       z-index: 121;
       pointer-events: none;
       user-select: none;
-      color: rgba(233, 242, 252, 0.97);
-      font: 900 14px/1.1 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 0.3px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      font: 600 11px/1 var(--fa-font-display);
+    }
+    /* One line per action: its name and the keys that trigger it as small keycaps
+       (markup: src/ui/keyHint.js). A quiet corner reminder, so it stays small and low. */
+    #menu-hint .fa-keyhint-row { display: flex; align-items: center; gap: 5px; }
+    #menu-hint .fa-keyhint-label {
+      margin: 0 2px;
+      color: #f6efff;
+      letter-spacing: 1px;
       text-transform: uppercase;
-      white-space: pre-line;
-      text-shadow: 0 2px 5px rgba(0,0,0,0.95), 0 0 12px rgba(0,0,0,0.86), 1px 1px 0 rgba(0,0,0,0.8);
+      /* a 1 px plum outline all round (holds on the bright lilac wall) inside the soft glow (holds on the dark floor) */
+      text-shadow:
+        1px 0 0 #1e0e48, -1px 0 0 #1e0e48, 0 -1px 0 #1e0e48, 0 1px 0 #1e0e48,
+        0 0 3px rgba(30, 12, 72, 0.95), 0 0 9px rgba(30, 12, 72, 0.8);
+    }
+    #menu-hint .fa-keycap {
+      box-sizing: border-box;
+      min-width: 20px;
+      padding: 4px 6px 4px;
+      border-radius: 6px;
+      border: 1px solid rgba(208, 184, 255, 0.55);
+      background: linear-gradient(180deg, rgba(84, 55, 148, 0.86) 0%, rgba(44, 26, 92, 0.9) 100%);
+      box-shadow: 0 2px 0 rgba(22, 11, 52, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      color: #fff3d6;
+      font: inherit;
+      letter-spacing: 0.3px;
+      text-align: center;
+      white-space: nowrap;
     }
     #intro-overlay {
       position: fixed; top: 0; left: 0; width: 100%; height: 100%;
@@ -464,7 +514,7 @@
       gap: clamp(6px, 1.6vh, 16px);
       padding: clamp(8px, 3.2vh, 34px) clamp(10px, 2.4vw, 32px) clamp(46px, 9vh, 72px);
       text-align: center;
-      font-family: 'Rajdhani', 'Segoe UI', sans-serif;
+      font-family: var(--fa-font-display);
       opacity: 0; transition: opacity 0.5s;
       pointer-events: none;
       user-select: none; -webkit-user-select: none;
@@ -486,26 +536,41 @@
       position: absolute; display: block; max-width: none; height: auto;
       width: 103.226%; left: -2.244%; top: -26.183%;
     }
+    /* PLAY: the one big button of the game. A pill with a pressed edge, a slow breath and a
+       passing shine (all transform / opacity, so the demo battle behind it keeps its frame rate). */
     #click-prompt .ts-play {
+      position: relative; overflow: hidden;
       appearance: none; -webkit-appearance: none;
       border: 0; border-radius: 999px;
-      padding: 0.46em 1.9em 0.5em;
-      background: linear-gradient(90deg, #8e4be4 0%, #b690ff 100%);
-      color: #fff9d5;
-      font: 900 clamp(22px, 4.8vh, 40px)/1 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 1.6px; text-transform: uppercase;
-      text-shadow: 0 1px 2px rgba(46,29,70,0.55);
-      box-shadow: 0 8px 22px rgba(92,31,177,0.32), 0 0 26px rgba(182,144,255,0.5);
+      padding: 0.4em 1.9em 0.46em;
+      background: linear-gradient(180deg, #c9a6ff 0%, #a56cf5 48%, #8444e0 100%);
+      color: #fffbe8;
+      font: 700 clamp(24px, 5.4vh, 46px)/1 var(--fa-font-display);
+      letter-spacing: 0.12em; text-transform: uppercase;
+      text-shadow: 0 2px 0 rgba(70,28,150,0.65);
+      box-shadow:
+        0 6px 0 #5a2bb4,
+        0 16px 30px rgba(72,24,160,0.45),
+        0 0 0 5px rgba(255,255,255,0.22),
+        0 0 44px rgba(182,144,255,0.75),
+        inset 0 2px 0 rgba(255,255,255,0.5);
       pointer-events: none;
-      animation: clickPromptPulse 2.4s ease-in-out infinite;
+      animation: clickPromptPulse 2.2s ease-in-out infinite;
       transition: filter 120ms ease;
     }
-    #click-prompt .ts-play.hover { filter: brightness(1.12); }
+    #click-prompt .ts-play::after {
+      content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 32%;
+      background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.55) 50%, rgba(255,255,255,0) 100%);
+      transform: translateX(-140%) skewX(-22deg);
+      animation: playShine 3s ease-in-out infinite;
+    }
+    #click-prompt .ts-play.hover { filter: brightness(1.12) saturate(1.1); }
     #click-prompt .ts-alt {
-      color: rgba(240,222,192,0.96);
-      font: 840 clamp(13px, 2.5vh, 19px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 0.4px;
-      text-shadow: 0 2px 5px rgba(0,0,0,1), 0 0 14px rgba(0,0,0,0.88), 1px 1px 0 rgba(0,0,0,0.84);
+      padding: 4px 14px 5px; border-radius: 999px;
+      background: rgba(30,14,66,0.55);
+      color: #f3ebff;
+      font: 600 clamp(12px, 2.3vh, 17px)/1.2 var(--fa-font-display);
+      letter-spacing: 0.04em;
     }
     #click-prompt .ts-alt:empty { display: none; }
     /* Fairy Dust strip (LookStrip.js): balance, the fairy looks, best round. Shown once the player has
@@ -516,17 +581,19 @@
       column-gap: clamp(8px, 1.4vw, 16px); row-gap: 4px;
       max-width: 100%;
       padding: clamp(3px, 0.7vh, 7px) clamp(10px, 1.4vw, 16px);
-      border-radius: 16px;
-      border: 1px solid rgba(143,223,255,0.4);
-      background: rgba(8,14,22,0.68);
-      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
-      color: rgba(233,242,252,0.97);
-      font: 800 clamp(13px, 2.3vh, 17px)/1.1 'Rajdhani', 'Segoe UI', sans-serif;
+      border-radius: 18px;
+      border: 1.5px solid transparent;
+      background:
+        linear-gradient(165deg, rgba(58,34,108,0.86), rgba(30,18,66,0.88)) padding-box,
+        linear-gradient(140deg, #efe3ff 0%, #b690ff 30%, #f89be6 64%, #8fdfff 100%) border-box;
+      box-shadow: 0 10px 26px rgba(20,6,50,0.34);
+      color: #f3ebff;
+      font: 600 clamp(13px, 2.3vh, 17px)/1.1 var(--fa-font-display);
       letter-spacing: 0.3px;
     }
     #click-prompt .ts-meta.shown { display: flex; }
     #click-prompt.visible .ts-meta.shown { pointer-events: auto; }
-    #click-prompt .ts-wallet { color: #ffb8ee; font-weight: 900; font-size: clamp(16px, 2.8vh, 21px); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #click-prompt .ts-wallet { color: #ffb8ee; font-weight: 700; font-size: clamp(16px, 2.8vh, 21px); white-space: nowrap; font-variant-numeric: tabular-nums; }
     #click-prompt .ts-best { color: #fff0d1; white-space: nowrap; }
     #click-prompt .ts-best[hidden] { display: none; }
     #click-prompt .ts-looks { display: flex; gap: clamp(2px, 0.5vw, 6px); }
@@ -549,7 +616,7 @@
     #click-prompt .ts-look.is-prism .ts-look-gem svg { fill: #fff; }
     #click-prompt .ts-look-price {
       min-height: 1em; color: rgba(255,226,248,0.62);
-      font: 900 clamp(10px, 1.9vh, 13px)/1 'Rajdhani', 'Segoe UI', sans-serif; white-space: nowrap;
+      font: 700 clamp(10px, 1.9vh, 13px)/1 var(--fa-font-display); white-space: nowrap;
     }
     #click-prompt .ts-look.is-locked .ts-look-gem { opacity: 0.4; }
     #click-prompt .ts-look.is-affordable .ts-look-price { color: #ffb8ee; }
@@ -571,13 +638,15 @@
       display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
       gap: clamp(3px, 0.9vh, 8px);
       padding: clamp(7px, 1.5vh, 14px) clamp(8px, 1.2vw, 16px);
-      border-radius: 16px;
-      border: 1px solid rgba(143,223,255,0.4);
-      background: rgba(8,14,22,0.68);
-      box-shadow: 0 8px 22px rgba(0,0,0,0.30);
-      color: rgba(233,242,252,0.97);
-      font: 800 clamp(13px, 2.1vh, 16px)/1.2 'Rajdhani', 'Segoe UI', sans-serif;
-      letter-spacing: 0.3px;
+      border-radius: 20px;
+      border: 1.5px solid transparent;
+      background:
+        linear-gradient(165deg, rgba(58,34,108,0.84), rgba(30,18,66,0.88)) padding-box,
+        linear-gradient(140deg, #efe3ff 0%, #b690ff 30%, #f89be6 64%, #8fdfff 100%) border-box;
+      box-shadow: 0 12px 28px rgba(20,6,50,0.36), inset 0 1px 0 rgba(255,255,255,0.16);
+      color: #f3ebff;
+      font: 500 clamp(13px, 2.2vh, 17px)/1.22 var(--fa-font-display);
+      letter-spacing: 0.01em;
     }
     #click-prompt .ts-card > span:last-child { text-wrap: balance; }
     #click-prompt .ts-icon { display: block; flex: none; width: clamp(34px, 6.4vh, 54px); height: clamp(34px, 6.4vh, 54px); }
@@ -595,13 +664,20 @@
       to { transform: scaleX(0); }
     }
     @keyframes clickPromptPulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.02); opacity: 0.94; }
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.045); }
+    }
+    @keyframes playShine {
+      0%, 58% { transform: translateX(-140%) skewX(-22deg); }
+      100% { transform: translateX(360%) skewX(-22deg); }
     }
     @keyframes capturePop { 0% { transform: scale(1.5); opacity: 0; } 10% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     #tuning-readout { display:none; }
     @media (max-height: 340px) { #click-prompt .ts-cards { display: none; } }
-    @media (prefers-reduced-motion: reduce) { #click-prompt .ts-play, #click-prompt .ts-look, #click-prompt .ts-look-gem { animation: none !important; } }
+    @media (prefers-reduced-motion: reduce) {
+      #click-prompt .ts-play, #click-prompt .ts-look, #click-prompt .ts-look-gem { animation: none !important; }
+      #click-prompt .ts-play::after { display: none; }
+    }
 
     @media (max-width: 1024px) {
       #kill-feed {
@@ -613,7 +689,6 @@
       #kill-feed .kill-entry {
         padding: 9px 12px;
         font-size: 13px;
-        border-radius: 14px;
       }
     }
 
@@ -621,7 +696,6 @@
       #menu-hint {
         left: 8px;
         bottom: 8px;
-        font-size: 12px;
       }
 
       #crosshair {
@@ -661,6 +735,23 @@
         letter-spacing: 2px;
       }
     }
+    /* Narrow screens: the feed (up to 300 px, right-aligned) would reach the key hint in the lower left
+       corner (#menu-hint: at most 169 px wide, two rows of 21 px with the keyboard copy, one with the
+       touch copy). Below 500 px it sits above the hint's rows: the hint's bottom margin (8 px), its
+       height and 6 px. Where :has() is missing the taller, two-row lift stays. */
+    @media (max-width: 500px) {
+      #kill-feed {
+        bottom: calc(8px + 47px + 6px);
+      }
+      #hud:not(:has(#menu-hint .fa-keyhint-row + .fa-keyhint-row)) #kill-feed {
+        bottom: calc(8px + 21px + 6px);
+      }
+      /* Lifted like this, a second entry would reach the alert in the middle of an upright phone:
+         only the newest entry is shown there. */
+      #kill-feed .kill-entry:not(:last-child) {
+        display: none;
+      }
+    }
     /* Portrait phones: the three cards stack as rows (landscape phones keep them side by side). */
     @media (max-width: 560px) {
       #click-prompt .ts-cards {
@@ -689,10 +780,10 @@
     </div>
   </div>
   <canvas id="game-canvas"></canvas>
+  <div id="game-vignette" aria-hidden="true"></div>
   <div id="hud">
     <div id="kill-feed"></div>
-    <div id="menu-hint">Pause: P / Esc
-  Brake: Space / Right Click</div>
+    <div id="menu-hint"><span class="fa-keyhint-row"><span class="fa-keyhint-label">Pause</span><kbd class="fa-keycap">P</kbd><kbd class="fa-keycap">Esc</kbd></span><span class="fa-keyhint-row"><span class="fa-keyhint-label">Brake</span><kbd class="fa-keycap">Space</kbd><kbd class="fa-keycap">Right Click</kbd></span></div>
     <button id="pause-button" type="button" tabindex="-1" aria-label="Pause (P / Esc)" title="Pause (P / Esc)"><span class="bar"></span><span class="bar"></span></button>
     <button id="sound-button" type="button" tabindex="-1" aria-label="Turn sound off (M)" title="Sound (M)">
       <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="body" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18.3 6.6a8 8 0 0 1 0 10.8"/></svg>

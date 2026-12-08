@@ -1,4 +1,6 @@
-import { ensureInternalUiTheme } from './InternalUiTheme.js';
+import { ensureInternalUiTheme, sparklesMarkup } from './InternalUiTheme.js';
+import { ensureDevUiTheme } from './DevUiTheme.js';
+import { DEV_TOOLS } from '../buildFlags.js';
 import {
   SENSITIVITY_MIN,
   SENSITIVITY_MAX,
@@ -116,12 +118,24 @@ const PLAYER_SLIDERS = {
   volume: { min: 0, max: 100, step: 1 },
   sensitivity: { min: 0, max: SENSITIVITY_SLIDER_STEPS, step: 1 },
 };
-const DEV_SLIDERS = {
+// The developer block (arena size, round count, free-fly) exists in developer builds only.
+const DEV_SLIDERS = DEV_TOOLS ? {
   arenaRadius: { min: 6, max: 110, step: 0.5 },
   arenaHeight: { min: 8, max: 120, step: 0.5 },
   roundCount: { min: 1, max: 20, step: 1 },
   initialTeamSize: { min: 1, max: 10, step: 1 },
-};
+} : {};
+/** Keeps the filled part of a slider's track (the theme's --fill) in step with its value. */
+function syncSliderFill(input) {
+  if (typeof input?.style?.setProperty !== 'function') return;
+  const min = Number(input.min ?? 0);
+  const max = Number(input.max ?? 100);
+  const value = Number(input.value);
+  if (!Number.isFinite(value) || !(max > min)) return;
+  const share = Math.min(1, Math.max(0, (value - min) / (max - min)));
+  input.style.setProperty('--fill', `${(share * 100).toFixed(1)}%`);
+}
+
 // Changes that are applied while the slider moves; the developer sliders rebuild the arena, so they wait for release.
 const LIVE_SLIDER_KEYS = new Set(['volume', 'sensitivity']);
 
@@ -166,18 +180,36 @@ export class PauseMenu {
       e.stopPropagation();
     });
 
-    const devSliders = [
-      sliderRow('arenaRadius', 'Arena Radius', DEV_SLIDERS.arenaRadius),
-      sliderRow('arenaHeight', 'Arena Height', DEV_SLIDERS.arenaHeight),
-      sliderRow('roundCount', 'Round Count', DEV_SLIDERS.roundCount),
-      sliderRow('initialTeamSize', 'Initial Team Size', DEV_SLIDERS.initialTeamSize),
-    ].join('');
+    // Developer controls: only built into developer builds, only shown when Game says so (?dev=1).
+    let devBlock = '';
+    if (DEV_TOOLS) {
+      ensureDevUiTheme();
+      devBlock = [
+        '<div id="pause-dev-block" class="fa-ui-pause-dev" style="display:none">',
+        '<div class="fa-ui-pause-dev-title">DEVELOPER</div>',
+        '<div class="fa-ui-pause-dev-grid">',
+        '<div class="fa-ui-pause-settings">',
+        sliderRow('arenaRadius', 'Arena Radius', DEV_SLIDERS.arenaRadius),
+        sliderRow('arenaHeight', 'Arena Height', DEV_SLIDERS.arenaHeight),
+        sliderRow('roundCount', 'Round Count', DEV_SLIDERS.roundCount),
+        sliderRow('initialTeamSize', 'Initial Team Size', DEV_SLIDERS.initialTeamSize),
+        '</div>',
+        '<div class="fa-ui-pause-actions fa-ui-pause-actions--dev">',
+        '<button id="pause-settings-reset-defaults" type="button" class="fa-ui-action fa-ui-action--slate fa-ui-action--small">RESET TO DEFAULTS</button>',
+        '<button id="pause-exit" type="button" class="fa-ui-action fa-ui-action--pause-spectator fa-ui-action--small">FREE-FLY SPECTATOR</button>',
+        '<div class="fa-ui-pause-dev-note">F8: shoot sound style</div>',
+        '</div>',
+        '</div>',
+        '</div>',
+      ].join('');
+    }
 
     overlay.innerHTML = [
-      '<div class="fa-ui-modal-card fa-ui-modal-card--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title">',
+      '<div class="fa-ui-card fa-ui-modal-card fa-ui-modal-card--pause" role="dialog" aria-modal="true" aria-labelledby="pause-title">',
+      sparklesMarkup(),
       '<div id="pause-main-view" class="fa-ui-pause-view">',
       '<div id="pause-title" class="fa-ui-modal-title">PAUSED</div>',
-      '<div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div>',
+      '<div><div id="pause-round-label" class="fa-ui-modal-subtitle">ROUND 1</div></div>',
       '<div class="fa-ui-pause-layout">',
       '<div class="fa-ui-pause-actions">',
       '<button id="pause-resume" type="button" class="fa-ui-action fa-ui-action--pause-resume fa-ui-action--big">RESUME</button>',
@@ -203,27 +235,14 @@ export class PauseMenu {
       '</div>',
       '</div>',
       '</div>',
-      // Developer controls: only shown when Game says so (dev build or ?dev=1).
-      '<div id="pause-dev-block" class="fa-ui-pause-dev" style="display:none">',
-      '<div class="fa-ui-pause-dev-title">DEVELOPER</div>',
-      '<div class="fa-ui-pause-dev-grid">',
-      '<div class="fa-ui-pause-settings">',
-      devSliders,
-      '</div>',
-      '<div class="fa-ui-pause-actions fa-ui-pause-actions--dev">',
-      '<button id="pause-settings-reset-defaults" type="button" class="fa-ui-action fa-ui-action--slate fa-ui-action--small">RESET TO DEFAULTS</button>',
-      '<button id="pause-exit" type="button" class="fa-ui-action fa-ui-action--pause-spectator fa-ui-action--small">FREE-FLY SPECTATOR</button>',
-      '<div class="fa-ui-pause-dev-note">F8: shoot sound style</div>',
-      '</div>',
-      '</div>',
-      '</div>',
+      devBlock,
       '</div>',
       '<div id="pause-confirm-view" class="fa-ui-pause-view" style="display:none" role="alertdialog" aria-labelledby="pause-confirm-title" aria-describedby="pause-confirm-text">',
       '<div id="pause-confirm-title" class="fa-ui-modal-title">RESTART?</div>',
-      '<div id="pause-confirm-text" class="fa-ui-modal-subtitle">Restart from round 1? Score and progress will be reset.</div>',
+      '<div id="pause-confirm-text" class="fa-ui-modal-text">Restart from round 1? Score and progress will be reset.</div>',
       '<div class="fa-ui-pause-confirm-actions">',
-      '<button id="pause-confirm-yes" type="button" class="fa-ui-action fa-ui-action--pause-restart">RESTART</button>',
-      '<button id="pause-confirm-no" type="button" class="fa-ui-action fa-ui-action--pause-resume">CANCEL</button>',
+      '<button id="pause-confirm-yes" type="button" class="fa-ui-action fa-ui-action--confirm-danger">RESTART</button>',
+      '<button id="pause-confirm-no" type="button" class="fa-ui-action">CANCEL</button>',
       '</div>',
       '</div>',
       '</div>',
@@ -282,20 +301,22 @@ export class PauseMenu {
       this._onMainMenu();
       this.resume();
     });
-    overlay.querySelector('#pause-exit').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this._onExit) this._onExit();
-      this.close({ invokeResume: false });
-    });
-    overlay.querySelector('#pause-settings-reset-defaults').addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (typeof this._onResetDefaults !== 'function') return;
-      const nextSettings = this._onResetDefaults();
-      if (!nextSettings || typeof nextSettings !== 'object') return;
-      this._settings = normalizePauseSettings(nextSettings, this._settings);
-      this._syncSettingsUi();
-      this._emitSettingsChange();
-    });
+    if (DEV_TOOLS) {
+      overlay.querySelector('#pause-exit')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this._onExit) this._onExit();
+        this.close({ invokeResume: false });
+      });
+      overlay.querySelector('#pause-settings-reset-defaults')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof this._onResetDefaults !== 'function') return;
+        const nextSettings = this._onResetDefaults();
+        if (!nextSettings || typeof nextSettings !== 'object') return;
+        this._settings = normalizePauseSettings(nextSettings, this._settings);
+        this._syncSettingsUi();
+        this._emitSettingsChange();
+      });
+    }
 
     for (const key of TOGGLE_KEYS) {
       this._toggles[key]?.addEventListener('click', (e) => {
@@ -358,6 +379,7 @@ export class PauseMenu {
     if (previousView !== this._view) this._emitUiSound('onNavigate');
     if (this._mainView?.style) this._mainView.style.display = this._view === 'main' ? 'block' : 'none';
     if (this._confirmView?.style) this._confirmView.style.display = this._view === 'confirm' ? 'block' : 'none';
+    this._card?.classList?.toggle?.('is-confirm', this._view === 'confirm');
     if (previousView !== this._view && this._paused) {
       // Cancel is the safe default; coming back, the focus returns to the button that was used.
       this._focus(this._view === 'confirm' ? this._confirmNoButton : this._restartButton);
@@ -460,7 +482,7 @@ export class PauseMenu {
   }
 
   setDevToolsVisible(visible) {
-    this._devTools = visible === true;
+    this._devTools = DEV_TOOLS && visible === true;
     if (this._devBlock?.style) this._devBlock.style.display = this._devTools ? 'block' : 'none';
   }
 
@@ -514,6 +536,7 @@ export class PauseMenu {
     for (const [key, input] of Object.entries(this._settingsInputs ?? {})) {
       if (!input) continue;
       input.value = `${this._sliderValueFor(key)}`;
+      syncSliderFill(input);
       const out = this._settingsOutputs?.[key];
       if (out) out.textContent = formatPauseSettingValue(key, this._settings[key]);
     }
@@ -539,6 +562,7 @@ export class PauseMenu {
 
   _handleSettingInput(event, key, commit = false) {
     if (!event?.currentTarget || this._suspendSettingsEvents) return;
+    syncSliderFill(event.currentTarget);
     const raw = Number(event.currentTarget.value);
     let nextValue = raw;
     if (key === 'volume') nextValue = raw / 100;

@@ -85,6 +85,33 @@ describe('HUD round timer', () => {
     expect(badge.classList.toggle).toHaveBeenLastCalledWith('fa-timer-warn', false);
   });
 
+  // The display face has proportional digits: a centred "1:11" -> "1:10" would move every glyph.
+  it('lays the digits out from a fixed left edge in a box of fixed width, and centres OVERTIME', () => {
+    const badge = stubEl();
+    const hud = makeHud({
+      _matchTimerBadge: badge,
+      _matchTimerKey: '',
+      _timerBox: { width: 62, leftPadding: 14, sidePadding: 11 },
+    });
+    hud.updateMatchTimer(111, 180, false);
+    expect(badge.style.width).toBe('62px');
+    expect(badge.style.justifyContent).toBe('flex-start');
+    expect(badge.style.padding).toBe('3px 0 3px 14px');
+
+    hud.updateMatchTimer(9, 180, false);
+    expect(badge.style.width).toBe('62px');
+    expect(badge.style.justifyContent).toBe('flex-start');
+
+    hud.updateMatchTimer(0, 180, true);
+    expect(badge.style.width).toBe('auto');
+    expect(badge.style.justifyContent).toBe('center');
+    expect(badge.style.padding).toBe('3px 11px');
+
+    hud.updateMatchTimer(180, 180, false);
+    expect(badge.style.width).toBe('62px');
+    expect(badge.style.justifyContent).toBe('flex-start');
+  });
+
   it('ignores a missing badge and bad input', () => {
     expect(() => makeHud().updateMatchTimer(10, 180, false)).not.toThrow();
     const badge = stubEl();
@@ -105,6 +132,23 @@ describe('HUD score chip', () => {
     expect(value.writes.textContent).toBe(writes);
     hud._setScoreValue(150.6);
     expect(value.textContent).toBe('151');
+  });
+
+  it('reserves one digit width per character, so the chip resizes only when the score gains a digit', () => {
+    const widths = [];
+    const style = {};
+    Object.defineProperty(style, 'minWidth', { get: () => widths[widths.length - 1], set: (v) => { widths.push(v); } });
+    const value = stubEl({ style });
+    const hud = makeHud({ _scoreValueEl: value, _scoreShown: 0, _scoreDigits: 1 });
+    for (const score of [4, 7, 9]) hud._setScoreValue(score);
+    expect(widths).toEqual([]);
+    for (const score of [10, 57, 99]) hud._setScoreValue(score);
+    expect(widths).toEqual(['2ch']);
+    hud._setScoreValue(1280);
+    hud._setScoreValue(1281);
+    expect(widths).toEqual(['2ch', '4ch']);
+    hud._setScoreValue(0);
+    expect(widths).toEqual(['2ch', '4ch', '1ch']);
   });
 
   it('reads the continuously accruing score from the scoring system every frame', () => {
@@ -188,7 +232,7 @@ describe('HUD score popups', () => {
     hud.showScorePopup(3);
     now += 600;
     hud.showScorePopup(-5);
-    expect(pool[1].pts.textContent).toBe('−5');
+    expect(pool[1].pts.textContent).toBe('\u20135');
     expect(pool[1].pts.style.color).not.toBe(pool[0].pts.style.color);
     expect(pool[1].combo.style.display).toBe('none');
   });

@@ -13,6 +13,7 @@ import {
   saveArenaConfigToStorage,
 } from '../core/ArenaConfig.js';
 import { ensureInternalUiTheme } from './InternalUiTheme.js';
+import { ensureDevUiTheme } from './DevUiTheme.js';
 
 export class ArenaEditorPanel {
   constructor(initialConfig, handlers = {}) {
@@ -23,6 +24,7 @@ export class ArenaEditorPanel {
     this._pendingSavePromise = null;
 
     ensureInternalUiTheme();
+    ensureDevUiTheme();
     this._root = document.createElement('div');
     this._root.className = 'fa-ui-floating-panel fa-ui-floating-panel--left';
     this._root.style.width = 'min(420px,calc(100vw - 32px))';

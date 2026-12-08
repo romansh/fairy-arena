@@ -1,5 +1,6 @@
 import { normalizeRuntimeTuning, saveRuntimeTuning, getBotCountForTeamSize } from '../core/RuntimeTuning.js';
 import { ensureInternalUiTheme } from './InternalUiTheme.js';
+import { ensureDevUiTheme } from './DevUiTheme.js';
 
 export class TuningPanel {
   constructor(initialTuning, onChange, onClose = null) {
@@ -11,6 +12,7 @@ export class TuningPanel {
     this._isOpen = false;
 
     ensureInternalUiTheme();
+    ensureDevUiTheme();
     this._root = document.createElement('div');
     this._root.className = 'fa-ui-floating-panel fa-ui-floating-panel--right';
     this._root.style.width = 'min(360px,calc(100vw - 32px))';

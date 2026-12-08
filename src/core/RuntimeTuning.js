@@ -1,8 +1,10 @@
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { DEV_TOOLS } from '../buildFlags.js';
+import { assetUrl } from '../utils/assetUrl.js';
 
 const STORAGE_KEY = 'fairy-arena-runtime-tuning';
-const FILE_URL = '/game-tuning.json';
-const SAVE_URL = '/__runtime-tuning';
+const FILE_URL = assetUrl('game-tuning.json');
+const SAVE_URL = assetUrl('__runtime-tuning'); // dev-server endpoint (vite.config.js)
 const STORAGE_SCHEMA_VERSION = 2;
 const EMBEDDED_RUNTIME_TUNING_KEY = '__FAIRY_ARENA_RUNTIME_TUNING__';
 export const FIXED_TEAM_COUNT = 2;
@@ -118,6 +120,7 @@ function buildRuntimeTuningStoragePatch(value, baseValue = cachedFileRuntimeTuni
 }
 
 function writeStoredRuntimeTuning(value, storage = getSafeLocalStorage(), baseValue = cachedFileRuntimeTuning ?? DEFAULT_RUNTIME_TUNING) {
+  if (!DEV_TOOLS) return; // stored tuning is a developer override: the portal build keeps none
   if (!storage?.setItem) return;
   const patch = buildRuntimeTuningStoragePatch(value, baseValue);
   if (Object.keys(patch).length === 0) {
@@ -132,7 +135,7 @@ function writeStoredRuntimeTuning(value, storage = getSafeLocalStorage(), baseVa
 }
 
 export async function loadRuntimeTuning({ preferFile = false, allowStoredOverrides = true } = {}) {
-  const storedSource = readStoredRuntimeTuningSource();
+  const storedSource = DEV_TOOLS ? readStoredRuntimeTuningSource() : null;
 
   const embeddedData = readEmbeddedRuntimeTuning();
   if (embeddedData) {
@@ -174,6 +177,7 @@ export async function loadRuntimeTuning({ preferFile = false, allowStoredOverrid
 
 export async function saveRuntimeTuning(value) {
   const normalized = normalizeRuntimeTuning(value);
+  if (!DEV_TOOLS) return normalized;
   writeStoredRuntimeTuning(normalized);
 
   const isDev = typeof import.meta !== 'undefined' && import.meta?.env?.DEV === true;

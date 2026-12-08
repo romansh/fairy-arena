@@ -8,17 +8,69 @@ import {
   slideClearOfRects,
 } from './edgeIndicators.js';
 import { ScorePopupQueue, formatComboLabel, formatPopupPoints } from './scorePopups.js';
+import { buildKeyHintMarkup } from './keyHint.js';
 
 // Share of the half-screen that counts as "in frame" for the enemy arrow at the screen edge.
 const ENEMY_IN_FRAME_MARGIN = 0.92;
 
 const TRAIL_RENDER_SEGMENTS = 6;
 
-// Shared look of the small translucent HUD chips (score, timer, round progress).
-const CHIP_BACKGROUND = 'rgba(8,14,22,0.68)';
-const CHIP_SHADOW = '0 8px 22px rgba(0,0,0,0.30)';
-const SOFT_TEXT_SHADOW = '0 2px 4px rgba(0,0,0,1), 0 0 16px rgba(0,0,0,0.98), 1px 1px 0 rgba(0,0,0,0.9)';
-const HUD_FONT = 'system-ui,sans-serif';
+// Look of the HUD: the overlays' family (InternalUiTheme.js) at chip size. Plum glass with a
+// lavender edge, the display face (Fredoka, weights 500-700: declared in index.html), cream text,
+// gold / cyan / pink accents. The values are written out here instead of read from the theme's
+// CSS variables, because the HUD is on screen before that stylesheet is injected.
+// Rules, because the HUD sits over the WebGL canvas for the whole round: no backdrop-filter, and
+// nothing that changes per frame carries a shadow or a gradient that would have to be repainted
+// (the chips are painted once; only text nodes and transforms change).
+const HUD_FONT = 'var(--fa-font-display,system-ui,sans-serif)';
+const CHIP_BACKGROUND = 'linear-gradient(165deg,rgba(76,47,138,0.9) 0%,rgba(44,26,92,0.92) 52%,rgba(30,18,66,0.94) 100%)';
+const CHIP_BORDER_COLOR = 'rgba(208,184,255,0.58)';
+const CHIP_SHADOW = '0 6px 16px rgba(26,10,58,0.30), inset 0 1px 0 rgba(255,255,255,0.16)';
+const HUD_CREAM = '#fff3d6';
+const HUD_MUTED = '#dccff7';
+// Text on a chip: a thin plum edge, so pale text keeps its shape on the gradient.
+const CHIP_TEXT_SHADOW = '0 1px 0 rgba(30,14,72,0.85)';
+// Text that floats over the 3D view without a chip (score popups, big alerts): a plum outline that
+// holds on the bright sky as well as on the dark platforms.
+const SOFT_TEXT_SHADOW = '0 2px 0 rgba(42,20,98,0.95), 0 0 3px rgba(30,12,72,0.95), 0 0 12px rgba(30,12,72,0.7)';
+// The count between the teams ("4 - 4"): white on the capsule; the team glows are added per round.
+const VERSUS_TEXT_SHADOW = '0 2px 0 rgba(30,14,72,0.9), 0 0 10px rgba(30,14,72,0.55)';
+// The round clock is a tab on the lower edge of the team capsule: nearly opaque, so the capsule's
+// border does not show through it.
+const TIMER_COLOR = '#c8eeff';
+const TIMER_BACKGROUND = 'linear-gradient(180deg,rgba(70,43,130,0.98) 0%,rgba(38,22,82,0.98) 100%)';
+const TIMER_BORDER_COLOR = 'rgba(208,184,255,0.72)';
+const TIMER_SHADOW = '0 3px 8px rgba(26,10,58,0.34), inset 0 1px 0 rgba(255,255,255,0.14)';
+// The catch announcement sits low in the middle of the view, over the fight: the same plum, thinner.
+const ALERT_BACKGROUND = 'linear-gradient(165deg,rgba(76,47,138,0.74) 0%,rgba(44,26,92,0.78) 52%,rgba(30,18,66,0.8) 100%)';
+const POPUP_GAIN_COLOR = '#fff3c9';
+const POPUP_LOSS_COLOR = '#ffb0bb';
+// Round tracker coins: gold once the round is cleared, a gold ring on the round being played,
+// an empty plum socket for the rounds to come.
+const ROUND_SLOT = Object.freeze({
+  cleared: Object.freeze({
+    border: 'rgba(255,233,136,0.96)',
+    background: 'radial-gradient(circle at 32% 30%, #fff4b0, #ffd54a 42%, #b4780f 78%, #5b3605 100%)',
+    shadow: '0 0 12px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)',
+  }),
+  current: Object.freeze({
+    border: 'rgba(255,226,134,0.92)',
+    background: 'radial-gradient(circle at 32% 30%, rgba(255,246,196,0.26) 0%, rgba(255,196,48,0.2) 38%, rgba(60,34,110,0.6) 72%, rgba(22,12,52,0.9) 100%)',
+    shadow: '0 0 10px rgba(255,214,84,0.36), inset 0 0 0 1px rgba(255,255,255,0.14)',
+  }),
+  idle: Object.freeze({
+    border: 'rgba(208,184,255,0.42)',
+    background: 'radial-gradient(circle at 34% 30%, rgba(214,196,255,0.22) 0%, rgba(84,58,150,0.42) 55%, rgba(22,12,52,0.78) 100%)',
+    shadow: 'inset 0 1px 3px rgba(12,4,34,0.55)',
+  }),
+});
+// The round-win coin belongs to the round overlay it pops out of: the same display face.
+const COIN_FONT = HUD_FONT;
+// The display face has no tabular figures ("1" is a third narrower than "0"), so a number that
+// changes while it is watched is laid out from a fixed left edge in a box sized in "0" widths:
+// the digits that did not change stay where they are.
+const WIDEST_DIGIT_EM = 0.57;
+const COIN_TRANSITION = 'left 900ms cubic-bezier(0.2, 0.8, 0.2, 1), top 900ms cubic-bezier(0.2, 0.8, 0.2, 1), width 900ms cubic-bezier(0.2, 0.8, 0.2, 1), height 900ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease';
 
 // Seconds before the end of the round at which the timer switches to its warning colour.
 const TIMER_WARNING_SEC = 10;
@@ -27,14 +79,39 @@ const MENU_HINT_FADE_DELAY_MS = 6000;
 // The cloud arrow pulses when the cloud is closer than this (metres between surfaces).
 const CLOUD_PULSE_DISTANCE = 10;
 const EDGE_MARKER_SIZE = 28;
+// The edge arrows and the cloud tag are gameplay information: above the kill feed (#kill-feed, 130 in
+// index.html), which would otherwise cover them at the corner they share, and below the HUD chips
+// (132 and up), which they steer clear of.
+const EDGE_LAYER_Z = 131;
+// The team capsule may sit this far off the middle of the screen to stay clear of the corner
+// chips; further than that it would look misplaced, and it takes a row of its own instead.
+const TEAM_BADGE_MAX_SHIFT = 40;
 // Height of the cloud badge plus its gap: the hint slot starts below it so the two never overlap.
 const HINT_CLOUD_BADGE_RESERVE = 38;
 // Space kept free at both sides of the hint slot for the edge arrows and their distance labels.
 const HINT_SIDE_MARGIN = 172;
+// The portal wants every text legible at devicePixelRatio 1: nothing on the HUD is drawn smaller.
+const MIN_TEXT_PX = 11;
+// On a small screen the round chip and the team capsule are drawn at this scale (see
+// _applyResponsiveLayout); text inside them gets a CSS size that keeps its drawn size at MIN_TEXT_PX.
+const MICRO_CHIP_SCALE = 0.95;
+// The dots of a team in the capsule: their gap, and how far they may shrink on a screen too narrow
+// for eight against eight (fitTeamDots).
+const TEAM_DOT_GAP = 4;
+const TEAM_DOT_MIN_SIZE = 8;
+const TEAM_DOT_MIN_GAP = 2;
+// The capsule keeps this much of the screen width free (its max-width is calc(100vw - 24px)).
+const TEAM_BADGE_SIDE_ROOM = 24;
+// Where a row of dots does not quite fit, it may reach into the capsule's padding and the gap round the
+// count between the teams, but keeps this far from the capsule's edge and from the count.
+const TEAM_DOTS_EDGE_CLEARANCE = 8;
+const TEAM_DOTS_COUNT_CLEARANCE = 6;
 
+// The clock's warning beat is a scale, not a fade: the clock sits on the edge of the team capsule,
+// and a see-through clock would show that edge through itself.
 const HUD_WIDGET_CSS = `
 @keyframes faEdgePulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.3); } }
-@keyframes faTimerWarn { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+@keyframes faTimerWarn { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.1); } }
 .fa-edge-pulse { animation: faEdgePulse 520ms ease-in-out infinite; }
 .fa-timer-warn { animation: faTimerWarn 1000ms ease-in-out infinite; }
 @keyframes faHintIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
@@ -44,6 +121,7 @@ const HUD_WIDGET_CSS = `
 const _trailProjected = Array.from({ length: 64 }, () => ({ x: 0, y: 0 }));
 // Pre-allocated scratch for color mixing — avoids per-frame {r,g,b} allocations.
 const _colorScratch = { r: 0, g: 0, b: 0 };
+const _cloudGapPoint = new THREE.Vector3();
 const _colorScratchA = { r: 0, g: 0, b: 0 };
 const _colorScratchB = { r: 0, g: 0, b: 0 };
 // Reusable rgba string cache (avoids template literal allocations for common colors).
@@ -75,6 +153,22 @@ function _sigText(hash, text) {
     hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
   }
   return Math.imul(hash ^ 0x2545f491, 16777619) >>> 0;
+}
+
+/**
+ * Size and gap of the dots of one team so that `count` of them fit into `room` px. Where they fit
+ * at the given size and gap nothing changes; otherwise the gap gives way first (down to `minGap`),
+ * then the dots themselves (down to `minSize`). Whole pixels, so every dot is drawn alike.
+ * @returns {{ size: number, gap: number }}
+ */
+export function fitTeamDots(count, size, gap, room, minSize = TEAM_DOT_MIN_SIZE, minGap = TEAM_DOT_MIN_GAP) {
+  const n = Math.max(0, Math.round(count));
+  const widthOf = (dot, between) => n * dot + (n - 1) * between;
+  if (n < 2 || !(room > 0) || widthOf(size, gap) <= room) return { size, gap };
+  const fittedGap = Math.min(gap, Math.max(minGap, Math.floor((room - n * size) / (n - 1))));
+  if (widthOf(size, fittedGap) <= room) return { size, gap: fittedGap };
+  const fittedSize = Math.min(size, Math.max(minSize, Math.floor((room - (n - 1) * fittedGap) / n)));
+  return { size: fittedSize, gap: fittedGap };
 }
 
 export class HUD {
@@ -136,16 +230,16 @@ export class HUD {
       'bottom:92px',
       'transform:translateX(-50%)',
       'z-index:120',
-      'padding:10px 14px',
+      'padding:10px 16px',
       'border-radius:999px',
-      'background:rgba(7,12,22,0.82)',
-      'border:1px solid rgba(154,220,255,0.34)',
-      'box-shadow:0 10px 26px rgba(0,0,0,0.28)',
-      'backdrop-filter:blur(6px)',
-      'color:#ffd69f',
-      'font-size:13px',
-      'font-weight:800',
-      'letter-spacing:0.35px',
+      `background:${CHIP_BACKGROUND}`,
+      `border:1px solid ${CHIP_BORDER_COLOR}`,
+      `box-shadow:${CHIP_SHADOW}`,
+      `color:${HUD_CREAM}`,
+      `font:600 13px/1.1 ${HUD_FONT}`,
+      'letter-spacing:0.3px',
+      `text-shadow:${CHIP_TEXT_SHADOW}`,
+      'white-space:nowrap',
       'opacity:0',
       'transition:opacity 120ms ease',
       'pointer-events:none',
@@ -164,13 +258,12 @@ export class HUD {
       'display:flex',
       'flex-direction:column',
       'align-items:center',
-      'gap:8px',
+      'gap:0',
       'padding:0',
       'border-radius:0',
       'background:transparent',
       'border:none',
       'box-shadow:none',
-      'backdrop-filter:none',
       'z-index:132',
       'pointer-events:none',
       'transition:transform 120ms ease',
@@ -178,26 +271,29 @@ export class HUD {
       'max-width:calc(100vw - 24px)',
       'box-sizing:border-box',
     ].join(';');
-    const labelStyle = `font:900 13px/1 ${HUD_FONT};letter-spacing:1.6px;text-transform:uppercase;white-space:nowrap;text-shadow:${SOFT_TEXT_SHADOW}`;
+    // One capsule for the two teams and the count between them; the round clock hangs on its lower
+    // edge like a tab (it overlaps the capsule by half its height, see _applyResponsiveLayout).
+    const labelStyle = `font:700 13px/1 ${HUD_FONT};letter-spacing:1.2px;text-transform:uppercase;white-space:nowrap;text-shadow:${CHIP_TEXT_SHADOW}`;
     this._teamScoreBadge.innerHTML = [
-      '<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;min-width:0">',
+      `<div data-role="row" style="display:flex;align-items:center;justify-content:center;gap:16px;min-width:0;max-width:100%;box-sizing:border-box;padding:7px 18px 15px;border-radius:22px;background:${CHIP_BACKGROUND};border:1px solid ${CHIP_BORDER_COLOR};box-shadow:${CHIP_SHADOW}">`,
       '<div data-role="allyGroup" style="display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0">',
       `<span data-role="allyLabel" style="color:#bdf6ff;${labelStyle}">Allies</span>`,
       '<span data-role="leftDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:center"></span>',
       '</div>',
-      '<span data-role="versus" style="color:#ffffff;font:900 36px/1 system-ui,sans-serif;letter-spacing:1px;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,1), 0 0 20px rgba(0,0,0,0.98), 2px 2px 0 rgba(0,0,0,0.9)">0 - 0</span>',
+      `<span data-role="versus" style="color:#ffffff;font:700 36px/1 ${HUD_FONT};letter-spacing:1px;white-space:nowrap;text-shadow:${VERSUS_TEXT_SHADOW}">0 - 0</span>`,
       '<div data-role="enemyGroup" style="display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0">',
       `<span data-role="enemyLabel" style="color:#ffcfa6;${labelStyle}">Enemies</span>`,
       '<span data-role="rightDots" style="display:flex;align-items:center;gap:4px;min-width:0;justify-content:center"></span>',
       '</div>',
       '</div>',
-      `<div data-role="timer" style="display:inline-flex;align-items:center;justify-content:center;min-width:62px;padding:3px 11px;border-radius:999px;background:${CHIP_BACKGROUND};border:1px solid rgba(170,218,255,0.36);box-shadow:${CHIP_SHADOW};color:#c8eeff;font:900 14px/1 ${HUD_FONT};letter-spacing:1px;font-variant-numeric:tabular-nums;white-space:nowrap">0:00</div>`,
+      `<div data-role="timer" style="position:relative;display:inline-flex;align-items:center;justify-content:flex-start;box-sizing:border-box;width:62px;margin-top:-11px;padding:3px 0 3px 15px;border-radius:999px;background:${TIMER_BACKGROUND};border:1px solid ${TIMER_BORDER_COLOR};box-shadow:${TIMER_SHADOW};color:${TIMER_COLOR};font:700 14px/1 ${HUD_FONT};letter-spacing:1px;white-space:nowrap">0:00</div>`,
     ].join('');
     this._teamScoreAllyLabel = this._teamScoreBadge.querySelector('[data-role="allyLabel"]');
     this._teamScoreEnemyLabel = this._teamScoreBadge.querySelector('[data-role="enemyLabel"]');
     this._teamScoreLeftDots = this._teamScoreBadge.querySelector('[data-role="leftDots"]');
     this._teamScoreRightDots = this._teamScoreBadge.querySelector('[data-role="rightDots"]');
     this._teamScoreVersus = this._teamScoreBadge.querySelector('[data-role="versus"]');
+    this._teamScoreRow = this._teamScoreBadge.querySelector('[data-role="row"]');
     this._matchTimerBadge = this._teamScoreBadge.querySelector('[data-role="timer"]');
     this._matchTimerKey = '';
     document.body.appendChild(this._teamScoreBadge);
@@ -213,22 +309,23 @@ export class HUD {
       'gap:8px',
       'padding:7px 11px',
       'border-radius:999px',
-      'background:rgba(8,14,22,0.82)',
-      'border:1px solid rgba(255,223,143,0.42)',
-      'box-shadow:0 8px 26px rgba(0,0,0,0.34)',
-      'backdrop-filter:blur(7px)',
+      `background:${CHIP_BACKGROUND}`,
+      'border:1px solid rgba(255,223,143,0.5)',
+      `box-shadow:${CHIP_SHADOW}`,
       'z-index:132',
       'pointer-events:none',
-      'font:900 11px/1.1 system-ui,sans-serif',
-      'letter-spacing:0.9px',
+      `font:700 11px/1.1 ${HUD_FONT}`,
+      'letter-spacing:0.8px',
       'text-transform:uppercase',
+      `text-shadow:${CHIP_TEXT_SHADOW}`,
     ].join(';');
     this._cloudDangerBadge.innerHTML = [
       '<span data-role="icon" style="color:#ffd29d">Cloud</span>',
-      '<span data-role="gap" style="color:#8fdfff;font:850 11px/1 system-ui,sans-serif;letter-spacing:0.6px"></span>',
+      '<span data-role="gap" style="color:#8fdfff;letter-spacing:0.5px"></span>',
     ].join('');
     this._cloudDangerIcon = this._cloudDangerBadge.querySelector('[data-role="icon"]');
     this._cloudDangerGap = this._cloudDangerBadge.querySelector('[data-role="gap"]');
+    this._cloudDangerKey = null; // what the badge shows now (updateCloudDanger); null: hidden
     this._hud.appendChild(this._cloudDangerBadge);
 
     // Canvas 2D overlay for knockback trails — far cheaper than SVG:
@@ -263,18 +360,21 @@ export class HUD {
       'padding:6px 15px 6px 13px',
       'border-radius:999px',
       `background:${CHIP_BACKGROUND}`,
-      'border:1px solid rgba(143,223,255,0.4)',
+      `border:1px solid ${CHIP_BORDER_COLOR}`,
       `box-shadow:${CHIP_SHADOW}`,
       'pointer-events:none',
       'white-space:nowrap',
     ].join(';');
+    // The value starts at a fixed left edge in a box one "0" wide per digit (_setScoreValue): the
+    // score climbs all the time, and the digits in front must not shuffle as the last one changes.
     this._scoreChip.innerHTML = [
-      `<span data-role="label" style="color:#fff0d1;font:900 11px/1 ${HUD_FONT};letter-spacing:1.4px;text-transform:uppercase">Score</span>`,
-      `<span data-role="value" style="display:inline-block;min-width:3ch;text-align:right;color:#ffffff;font:900 20px/1 ${HUD_FONT};font-variant-numeric:tabular-nums;text-shadow:0 0 12px rgba(143,223,255,0.5), 0 2px 3px rgba(0,0,0,0.8)">0</span>`,
+      `<span data-role="label" style="color:${HUD_MUTED};font:600 11px/1 ${HUD_FONT};letter-spacing:1.2px;text-transform:uppercase;text-shadow:${CHIP_TEXT_SHADOW}">Score</span>`,
+      `<span data-role="value" style="display:inline-block;min-width:1ch;text-align:left;color:${HUD_CREAM};font:700 20px/1 ${HUD_FONT};text-shadow:0 1px 0 rgba(30,14,72,0.9), 0 0 10px rgba(255,211,107,0.4)">0</span>`,
     ].join('');
     this._scoreLabelEl = this._scoreChip.querySelector('[data-role="label"]');
     this._scoreValueEl = this._scoreChip.querySelector('[data-role="value"]');
     this._scoreShown = 0;
+    this._scoreDigits = 1;
     document.body.appendChild(this._scoreChip);
 
     // Lives: stays hidden until setLives() is called for the first time.
@@ -290,7 +390,7 @@ export class HUD {
       'padding:5px 10px',
       'border-radius:999px',
       `background:${CHIP_BACKGROUND}`,
-      'border:1px solid rgba(143,223,255,0.28)',
+      `border:1px solid ${CHIP_BORDER_COLOR}`,
       `box-shadow:${CHIP_SHADOW}`,
       'pointer-events:none',
     ].join(';');
@@ -313,11 +413,12 @@ export class HUD {
       'padding:4px 11px 4px 8px',
       'border-radius:999px',
       `background:${CHIP_BACKGROUND}`,
-      'border:1px solid rgba(255,228,154,0.45)',
+      'border:1px solid rgba(255,211,107,0.62)',
       `box-shadow:${CHIP_SHADOW}`,
-      `font:900 13px/1 ${HUD_FONT}`,
-      'letter-spacing:0.8px',
+      `font:700 13px/1 ${HUD_FONT}`,
+      'letter-spacing:0.7px',
       'text-transform:uppercase',
+      `text-shadow:${CHIP_TEXT_SHADOW}`,
       'white-space:nowrap',
       'pointer-events:none',
     ].join(';');
@@ -332,11 +433,11 @@ export class HUD {
       const root = document.createElement('div');
       root.style.cssText = 'position:absolute;left:0;top:0;display:none;will-change:transform';
       const inner = document.createElement('div');
-      inner.style.cssText = `display:flex;align-items:baseline;gap:6px;white-space:nowrap;font:900 26px/1 ${HUD_FONT};opacity:0;will-change:transform,opacity`;
+      inner.style.cssText = `display:flex;align-items:baseline;gap:6px;white-space:nowrap;font:700 26px/1 ${HUD_FONT};opacity:0;will-change:transform,opacity`;
       const pts = document.createElement('span');
-      pts.style.cssText = 'color:#fff3c9;text-shadow:0 2px 4px rgba(0,0,0,0.95), 0 0 14px rgba(255,214,102,0.6), 1px 1px 0 rgba(0,0,0,0.85)';
+      pts.style.cssText = `color:${POPUP_GAIN_COLOR};text-shadow:${SOFT_TEXT_SHADOW}`;
       const combo = document.createElement('span');
-      combo.style.cssText = 'display:none;color:#8fdfff;font-size:16px;letter-spacing:0.6px;text-shadow:0 2px 3px rgba(0,0,0,0.95), 0 0 10px rgba(143,223,255,0.55)';
+      combo.style.cssText = `display:none;color:#a8e8ff;font-size:16px;letter-spacing:0.5px;text-shadow:${SOFT_TEXT_SHADOW}`;
       inner.appendChild(pts);
       inner.appendChild(combo);
       root.appendChild(inner);
@@ -353,6 +454,9 @@ export class HUD {
       'bottom:100px',
       'left:50%',
       'transform:translateX(-50%)',
+      // as wide as its alert, up to the max-width set in _applyResponsiveLayout; without this a
+      // box that starts at the middle of the screen gets only half of it to wrap in
+      'width:max-content',
       'display:flex',
       'flex-direction:column',
       'align-items:center',
@@ -384,16 +488,16 @@ export class HUD {
     this._hintEl = document.createElement('div');
     this._hintEl.style.cssText = [
       'display:none',
-      'padding:7px 16px 8px',
-      'border-radius:16px',
+      'padding:7px 18px 8px',
+      'border-radius:18px',
       `background:${CHIP_BACKGROUND}`,
-      'border:1px solid rgba(143,223,255,0.4)',
+      `border:1px solid ${CHIP_BORDER_COLOR}`,
       `box-shadow:${CHIP_SHADOW}`,
-      'color:#fff0d1',
-      `font:800 18px/1.25 ${HUD_FONT}`,
-      'letter-spacing:0.3px',
+      `color:${HUD_CREAM}`,
+      `font:600 18px/1.25 ${HUD_FONT}`,
+      'letter-spacing:0.2px',
       'text-wrap:balance',
-      `text-shadow:${SOFT_TEXT_SHADOW}`,
+      `text-shadow:${CHIP_TEXT_SHADOW}`,
     ].join(';');
     this._hintShown = false;
     this._hintHideTimer = null;
@@ -433,7 +537,7 @@ export class HUD {
       'padding:6px 12px 7px',
       'border-radius:16px',
       `background:${CHIP_BACKGROUND}`,
-      'border:1px solid rgba(255,223,132,0.34)',
+      `border:1px solid ${CHIP_BORDER_COLOR}`,
       `box-shadow:${CHIP_SHADOW}`,
       'z-index:133',
       'pointer-events:none',
@@ -443,7 +547,7 @@ export class HUD {
 
     const label = document.createElement('div');
     label.textContent = 'Round 1 / 1';
-    label.style.cssText = `color:#fff0d1;font:900 11px/1 ${HUD_FONT};letter-spacing:1.4px;text-transform:uppercase;white-space:nowrap`;
+    label.style.cssText = `color:${HUD_CREAM};font:700 11px/1 ${HUD_FONT};letter-spacing:1.2px;text-transform:uppercase;white-space:nowrap;text-shadow:${CHIP_TEXT_SHADOW}`;
     this._roundProgress.appendChild(label);
     this._roundLabelEl = label;
 
@@ -456,7 +560,7 @@ export class HUD {
 
     // Total attempts across all rounds; only shown once there is something to show.
     this._totalAttemptsBadge = document.createElement('div');
-    this._totalAttemptsBadge.style.cssText = `display:none;color:rgba(255,232,161,0.86);font:800 10px/1 ${HUD_FONT};letter-spacing:0.8px;text-transform:uppercase;white-space:nowrap`;
+    this._totalAttemptsBadge.style.cssText = `display:none;color:${HUD_MUTED};font:600 11px/1 ${HUD_FONT};letter-spacing:0.7px;text-transform:uppercase;white-space:nowrap;text-shadow:${CHIP_TEXT_SHADOW}`;
     this._totalAttemptsBadge.textContent = 'Attempts: 0';
     this._roundProgress.appendChild(this._totalAttemptsBadge);
 
@@ -474,10 +578,10 @@ export class HUD {
       'width:20px',
       'height:20px',
       'border-radius:999px',
-      'border:1px solid rgba(255,223,132,0.3)',
-      'background:radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)',
-      'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04)',
-      'opacity:0.55',
+      `border:1px solid ${ROUND_SLOT.idle.border}`,
+      `background:${ROUND_SLOT.idle.background}`,
+      `box-shadow:${ROUND_SLOT.idle.shadow}`,
+      'opacity:0.7',
       'transform:scale(0.92)',
       'transition:transform 180ms ease, opacity 180ms ease, box-shadow 180ms ease, border-color 180ms ease, background 180ms ease',
     ].join(';');
@@ -487,8 +591,8 @@ export class HUD {
       'align-items:center',
       'justify-content:center',
       'color:#ffe8a1',
-      `font:900 10px/1 ${HUD_FONT}`,
-      'text-shadow:0 1px 2px rgba(0,0,0,0.6)',
+      `font:700 11px/1 ${HUD_FONT}`,
+      `text-shadow:${CHIP_TEXT_SHADOW}`,
     ].join(';');
     slot.appendChild(countBadge);
     return { slot, countBadge };
@@ -533,7 +637,15 @@ export class HUD {
     this._viewH = height;
     // mobile / compact / normal / large variants of a size
     const pick = (m, c, n, l = n) => (mobile ? m : compact ? c : large ? l : n);
+    // The round chip and the team capsule are drawn at MICRO_CHIP_SCALE on a small screen: text
+    // inside them is given the CSS size that is drawn at MIN_TEXT_PX (and any larger size as it is).
+    const chipScale = micro ? MICRO_CHIP_SCALE : 1;
+    const chipText = (px) => Math.max(px, Math.ceil((MIN_TEXT_PX / chipScale) * 100) / 100);
     const margin = pick(10, 14, 18, 22);
+    this._hudMargin = margin;
+    this._hudBelowGap = mobile ? 8 : 10;
+    // Widgets re-rendered below must not start a second pass over the layout.
+    this._inLayout = true;
 
     // Round progress chip, top right, to the left of the two buttons that own the corner: the pause
     // button at the edge and the sound button beside it (#pause-button / #sound-button in index.html:
@@ -544,23 +656,25 @@ export class HUD {
     this._roundProgress.style.right = `${pauseButtonReserve}px`;
     this._roundProgress.style.padding = mobile ? '5px 9px 6px' : '6px 12px 7px';
     this._roundProgress.style.gap = mobile ? '4px' : '5px';
+    // Text sizes: MIN_TEXT_PX is the floor everywhere, phones included (the portal wants every text
+    // legible at devicePixelRatio 1, and the game runs in a frame smaller than the screen).
     if (this._roundLabelEl) {
-      this._roundLabelEl.style.fontSize = `${pick(9, 10, 11, 13)}px`;
-      this._roundLabelEl.style.letterSpacing = mobile ? '1.1px' : '1.4px';
+      this._roundLabelEl.style.fontSize = `${chipText(pick(11, 11, 11, 13))}px`;
+      this._roundLabelEl.style.letterSpacing = mobile ? '0.9px' : '1.2px';
     }
     if (this._totalAttemptsBadge) {
-      this._totalAttemptsBadge.style.fontSize = `${pick(8, 9, 10, 11)}px`;
+      this._totalAttemptsBadge.style.fontSize = `${chipText(pick(11, 11, 11, 12))}px`;
     }
     if (this._roundSlotsRow) {
       this._roundSlotsRow.style.gap = `${pick(4, 5, 6, 7)}px`;
     }
-    const slotSize = pick(15, 17, 20, 24);
+    const slotSize = pick(16, 18, 20, 24);
     for (const slot of this._progressSlots ?? []) {
       slot.style.width = `${slotSize}px`;
       slot.style.height = `${slotSize}px`;
     }
     for (const badge of this._progressCounts ?? []) {
-      if (badge) badge.style.fontSize = `${pick(8, 9, 10, 12)}px`;
+      if (badge) badge.style.fontSize = `${chipText(pick(11, 11, 11, 12))}px`;
     }
 
     // Score chip and lives row, top left.
@@ -568,9 +682,13 @@ export class HUD {
       this._scoreChip.style.left = `${margin}px`;
       this._scoreChip.style.top = `${margin}px`;
       this._scoreChip.style.padding = mobile ? '5px 12px 5px 10px' : '6px 15px 6px 13px';
-      this._scoreChip.style.gap = mobile ? '7px' : '9px';
-      this._scoreLabelEl.style.fontSize = `${pick(9, 10, 11, 13)}px`;
-      this._scoreValueEl.style.fontSize = `${pick(16, 18, 20, 24)}px`;
+      this._scoreChip.style.gap = mobile ? '6px' : '9px';
+      this._scoreLabelEl.style.fontSize = `${pick(11, 11, 11, 13)}px`;
+      // on a phone the 11 px label takes 3 px more than the old 10 px one did: tighter letters and gap
+      // keep the chip as wide as it was (it sits next to the round chip, with 1 px to spare at 360 px)
+      this._scoreLabelEl.style.letterSpacing = mobile ? '0.8px' : '1.2px';
+      this._scoreFontSize = pick(16, 18, 20, 24);
+      this._scoreValueEl.style.fontSize = `${this._scoreFontSize}px`;
     }
     this._livesDotSize = pick(10, 11, 12, 14);
     if (this._livesRow) {
@@ -583,68 +701,153 @@ export class HUD {
     this._boostChipFontSize = pick(11, 12, 13, 15);
     this._layoutBoostChip(margin);
 
-    // Allies - enemies widget with the round timer, top centre.
-    const scoreTop = mobile ? 14 : compact ? 16 : 20;
-    this._teamScoreBadge.style.top = `${scoreTop}px`;
-    this._teamScoreBadge.style.gap = mobile ? '6px' : '8px';
+    // Allies - enemies widget with the round timer, top centre (its row: _placeTeamBadge).
     this._teamDotSize = mobile ? 12 : compact ? 14 : 16;
-    const teamLabelSize = mobile ? '10px' : compact ? '12px' : '13px';
+    this._teamDotFit = null; // drawn at this size until _placeTeamBadge has measured the room
+    const teamLabelSize = `${chipText(mobile ? 11 : compact ? 12 : 13)}px`;
     for (const labelEl of [this._teamScoreAllyLabel, this._teamScoreEnemyLabel]) {
       if (!labelEl) continue;
       labelEl.style.fontSize = teamLabelSize;
-      labelEl.style.letterSpacing = mobile ? '1.1px' : compact ? '1.3px' : '1.6px';
+      labelEl.style.letterSpacing = mobile ? '0.8px' : compact ? '1px' : '1.2px';
     }
     if (this._teamScoreVersus) {
       this._teamScoreVersus.style.fontSize = mobile ? '24px' : compact ? '30px' : '36px';
     }
     if (this._matchTimerBadge) {
-      this._matchTimerBadge.style.fontSize = `${pick(11, 12, 14, 16)}px`;
-      this._matchTimerBadge.style.padding = mobile ? '3px 9px' : '3px 11px';
-      this._matchTimerBadge.style.minWidth = mobile ? '52px' : '62px';
+      const timerFont = chipText(pick(11, 12, 14, 16));
+      const timerHeight = timerFont + 8; // line + 3 px above and below + the border
+      // "m:ss" at its widest (three "0"-wide digits, the colon, 1 px tracking after each glyph).
+      const timerText = (3 * WIDEST_DIGIT_EM + 0.23) * timerFont + 4;
+      const sidePadding = mobile ? 9 : 11;
+      const timerWidth = Math.max(mobile ? 52 : 62, Math.ceil(timerText + 2 * sidePadding + 2));
+      this._timerBox = { width: timerWidth, sidePadding, leftPadding: Math.round((timerWidth - 2 - timerText) / 2) };
+      this._matchTimerBadge.style.fontSize = `${timerFont}px`;
+      this._matchTimerBadge.style.marginTop = `${-Math.round(timerHeight / 2)}px`;
+      this._applyTimerBox();
+      if (this._teamScoreRow) {
+        // room under the dots for the half of the clock that overlaps the capsule
+        const below = Math.round(timerHeight / 2) + 4;
+        this._teamScoreRow.style.padding = mobile ? `5px 12px ${below}px` : compact ? `6px 16px ${below}px` : `7px 18px ${below}px`;
+        this._teamScoreRow.style.gap = mobile ? '10px' : compact ? '14px' : '16px';
+      }
     }
 
-    if (micro) {
-      this._roundProgress.style.transform = 'scale(0.95)';
-      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(0.95)';
-    } else {
-      this._roundProgress.style.transform = '';
-      this._teamScoreBadge.style.transform = 'translateX(-50%)';
-    }
+    this._teamBadgeScale = chipScale;
+    this._roundProgress.style.transform = micro ? `scale(${chipScale})` : '';
+    this._teamScoreBadge.style.transform = micro ? `translateX(-50%) scale(${chipScale})` : 'translateX(-50%)';
 
     // The team dots were drawn at the old size.
     if (this._lastTeamScorePayload) this.updateTeamScoreDisplay(this._lastTeamScorePayload);
 
-    const scoreRect = this._teamScoreBadge.getBoundingClientRect();
-    this._cloudDangerBadge.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10))}px`;
-    this._cloudDangerBadge.style.fontSize = mobile ? '10px' : '11px';
+    this._cloudDangerBadge.style.fontSize = `${MIN_TEXT_PX}px`;
     this._cloudDangerBadge.style.padding = mobile ? '6px 9px' : '7px 11px';
 
     if (this._captureAlertContainer) {
       this._captureAlertContainer.style.bottom = `${mobile ? 78 : compact ? 86 : 100}px`;
       this._captureAlertContainer.style.maxWidth = `${Math.max(220, width - (mobile ? 18 : 24))}px`;
+      this._alertFontScale = pick(0.72, 0.86, 1, 1.1);
     }
 
     if (this._hintSlot) {
-      // Below the timer and the (sometimes visible) cloud badge, so neither is covered.
-      this._hintSlot.style.top = `${Math.round(scoreRect.bottom + (mobile ? 8 : 10) + HINT_CLOUD_BADGE_RESERVE)}px`;
       // Wide enough for one line, but off the side margins where the edge arrows' labels sit.
       const slotWidth = mobile ? width * 0.94 : Math.max(240, Math.min(width * 0.88, 640, width - 2 * HINT_SIDE_MARGIN));
       this._hintSlot.style.maxWidth = `${Math.round(slotWidth)}px`;
       this._hintSlot.style.gap = mobile ? '6px' : '8px';
       this._hintEl.style.fontSize = `${pick(14, 16, 18, 22)}px`;
-      this._hintEl.style.padding = mobile ? '5px 12px 6px' : '7px 16px 8px';
+      this._hintEl.style.padding = mobile ? '5px 13px 6px' : '7px 18px 8px';
       this._hintSlotFontScale = pick(0.58, 0.67, 0.75, 0.92);
     }
 
     if (this._pointerLockHint) {
       this._pointerLockHint.style.bottom = `${mobile ? 72 : 92}px`;
       this._pointerLockHint.style.fontSize = mobile ? '12px' : '13px';
-      this._pointerLockHint.style.padding = mobile ? '8px 12px' : '10px 14px';
+      this._pointerLockHint.style.padding = mobile ? '8px 13px' : '10px 16px';
     }
 
     this._popupFontSize = pick(20, 22, 26, 30);
     this._edgeMarkerSize = pick(22, 24, EDGE_MARKER_SIZE, 32);
     this._applyEdgeMarkerSize();
+    this._inLayout = false;
+    this._placeTeamBadge();
+  }
+
+  /**
+   * Eight fairies against eight need more width than a 320 px screen has: the dots of both teams
+   * get a smaller size and gap (fitTeamDots) so that the capsule, at its widest, holds them next to
+   * the count between the teams. Where they fit at the size of the layout profile (a 360 px screen
+   * still does) nothing changes.
+   * Reads the layout (the width of the count); runs with _placeTeamBadge.
+   * @returns {boolean} true when the size or gap to draw the dots at changed
+   */
+  _fitTeamDots() {
+    const natural = { size: this._teamDotSize ?? 16, gap: TEAM_DOT_GAP };
+    const versusWidth = this._teamScoreVersus?.offsetWidth ?? 0;
+    let next = natural;
+    if (versusWidth > 0 && this._teamDotsPerTeam > 1) {
+      // the capsule at its widest (its max-width), less its border and the clearances: the count in the
+      // middle, a row of dots each side. The layout profile's padding and gap are not counted: dots that
+      // overshoot them by a pixel or two still sit inside the capsule with room to spare.
+      const widest = Math.max(0, this._viewW - TEAM_BADGE_SIDE_ROOM) - 2 - 2 * TEAM_DOTS_EDGE_CLEARANCE;
+      const room = (widest - versusWidth - 2 * TEAM_DOTS_COUNT_CLEARANCE) / 2;
+      next = fitTeamDots(this._teamDotsPerTeam, natural.size, natural.gap, room);
+    }
+    const drawn = this._teamDotFit ?? natural;
+    this._teamDotFit = next;
+    return next.size !== drawn.size || next.gap !== drawn.gap;
+  }
+
+  /**
+   * The team capsule belongs in the top row, in the middle of the screen. Where the score chip or
+   * the round chip is in its way (a small frame once the teams have grown; a phone held upright),
+   * it first slides a little to the side that has room, and where that is not enough it takes a
+   * row of its own under the corner widgets. Everything that hangs below the capsule (cloud badge,
+   * hint slot, the boost chip on a narrow screen) follows.
+   * Reads the layout: runs on resize and when the teams or the lives row change, never per frame.
+   */
+  _placeTeamBadge() {
+    const badge = this._teamScoreBadge;
+    if (!badge?.getBoundingClientRect || !this._hudMargin) return;
+    const gap = 6;
+    const rectOf = (el) => (el?.getBoundingClientRect && el.style?.display !== 'none' ? el.getBoundingClientRect() : null);
+    // The dots first: their size decides how wide the capsule is.
+    if (this._fitTeamDots() && this._lastTeamScorePayload) this.updateTeamScoreDisplay(this._lastTeamScorePayload);
+    badge.style.top = `${this._hudMargin}px`;
+    badge.style.left = '50%';
+    let rect = badge.getBoundingClientRect();
+    const score = rectOf(this._scoreChip);
+    const lives = rectOf(this._livesRow);
+    const round = rectOf(this._roundProgress);
+    // The score chip widens a digit at a time; decide as if it already showed five of them, so
+    // the capsule does not have to change rows in the middle of a round.
+    const scoreGrowth = Math.max(0, 5 - (this._scoreDigits ?? 1)) * WIDEST_DIGIT_EM * (this._scoreFontSize ?? 20);
+    const leftLimit = Math.max(score ? score.right + scoreGrowth : 0, lives ? lives.right : 0) + gap;
+    const rightLimit = (round && round.width > 0 ? round.left : this._viewW) - gap;
+    const overLeft = leftLimit - rect.left; // above zero: the capsule reaches into the score chip
+    const overRight = rect.right - rightLimit; // above zero: into the round chip
+    let stacked = false;
+    if (rect.width > 0 && (overLeft > 0 || overRight > 0)) {
+      const shift = overRight > 0 ? -Math.ceil(overRight) : Math.ceil(overLeft);
+      const roomOnTheOtherSide = overRight > 0 ? -overLeft : -overRight;
+      if (Math.abs(shift) <= TEAM_BADGE_MAX_SHIFT && roomOnTheOtherSide >= Math.abs(shift)) {
+        badge.style.left = `calc(50% + ${shift}px)`;
+      } else {
+        stacked = true;
+      }
+    }
+    if (stacked) {
+      // #pause-button / #sound-button: up to 46 px tall, 12 px from the top (8 px on narrow screens)
+      const cornerButtonsBottom = (this._viewW <= 760 ? 8 : 12) + 46;
+      const top = Math.max(round?.bottom ?? 0, cornerButtonsBottom, lives?.bottom ?? score?.bottom ?? 0) + gap;
+      badge.style.top = `${Math.round(top)}px`;
+      rect = badge.getBoundingClientRect();
+    }
+    this._teamStackRect = stacked ? rect : null;
+
+    const below = this._hudBelowGap ?? 10;
+    if (this._cloudDangerBadge?.style) this._cloudDangerBadge.style.top = `${Math.round(rect.bottom + below)}px`;
+    // The hint slot: below the timer and the (sometimes visible) cloud badge, so neither is covered.
+    if (this._hintSlot?.style) this._hintSlot.style.top = `${Math.round(rect.bottom + below + HINT_CLOUD_BADGE_RESERVE)}px`;
+    this._layoutBoostChip();
     this._edgeInsetsDirty = true;
   }
 
@@ -674,7 +877,7 @@ export class HUD {
   }
 
   _buildTeamDotsMarkup(total = 0, alive = 0, color = '#00ffff', deadFirst = false, size = null) {
-    const dotSize = Math.max(8, Math.round(size ?? this._teamDotSize ?? 16));
+    const dotSize = Math.max(TEAM_DOT_MIN_SIZE, Math.round(size ?? this._teamDotSize ?? 16));
     const safeTotal = Math.max(0, Math.round(total));
     const safeAlive = Math.min(safeTotal, Math.max(0, Math.round(alive)));
     const deadCount = Math.max(0, safeTotal - safeAlive);
@@ -683,14 +886,16 @@ export class HUD {
       : [...Array.from({ length: safeAlive }, () => 'alive'), ...Array.from({ length: deadCount }, () => 'dead')];
 
     return states.map((state) => {
+      // A fairy still in play is a bubble in its team colour; a caught one (or a spent life) is an
+      // empty socket in the chip's own plum, so the team colours are the only colour in the row.
       const activeBackground = `radial-gradient(circle at 30% 28%, #ffffff 0%, ${color} 34%, ${color} 58%, rgba(24,24,24,0.86) 100%)`;
-      const inactiveBackground = 'radial-gradient(circle at 30% 28%, #f5efe3 0%, #c0b199 40%, #8e7f69 70%, #5c5143 100%)';
+      const inactiveBackground = 'radial-gradient(circle at 34% 30%, rgba(214,196,255,0.34) 0%, rgba(92,66,160,0.5) 55%, rgba(22,12,52,0.72) 100%)';
       const background = state === 'alive' ? activeBackground : inactiveBackground;
-      const border = state === 'alive' ? `${color}cc` : 'rgba(232,214,184,0.7)';
+      const border = state === 'alive' ? `${color}cc` : 'rgba(208,184,255,0.45)';
       const glow = state === 'alive'
         ? `0 0 10px ${color}88, inset 0 0 0 1px rgba(255,255,255,0.28), inset 0 -2px 6px rgba(0,0,0,0.42)`
-        : '0 0 6px rgba(190,170,136,0.3), inset 0 0 0 1px rgba(255,255,255,0.18), inset 0 -2px 5px rgba(0,0,0,0.35)';
-      return `<span style="display:inline-flex;align-items:center;justify-content:center;width:${dotSize}px;height:${dotSize}px;border-radius:999px;background:${background};border:1px solid ${border};box-shadow:${glow};opacity:${state === 'alive' ? '1' : '0.92'}"></span>`;
+        : 'inset 0 1px 3px rgba(12,4,34,0.6)';
+      return `<span style="display:inline-flex;align-items:center;justify-content:center;flex:none;width:${dotSize}px;height:${dotSize}px;box-sizing:border-box;border-radius:999px;background:${background};border:1px solid ${border};box-shadow:${glow}"></span>`;
     }).join('');
   }
 
@@ -715,20 +920,33 @@ export class HUD {
     this._lastTeamScorePayload = { allyScore, enemyScore, allyTotal, enemyTotal, allyColor, enemyColor };
 
     // Rebuilding the dots is the expensive part; skip it when nothing visible changed.
-    const drawKey = `${scoreKey}:${allyColor}:${enemyColor}:${this._teamDotSize}`;
+    const dotSize = this._teamDotFit?.size ?? this._teamDotSize;
+    const dotGap = this._teamDotFit?.gap ?? TEAM_DOT_GAP;
+    this._teamDotsPerTeam = Math.max(safeAllyTotal, safeEnemyTotal);
+    const drawKey = `${scoreKey}:${allyColor}:${enemyColor}:${dotSize}:${dotGap}`;
     if (drawKey === this._teamScoreDrawKey) return;
     this._teamScoreDrawKey = drawKey;
 
-    this._teamScoreLeftDots.innerHTML = this._buildTeamDotsMarkup(safeAllyTotal, safeAllyScore, allyColor, true);
-    this._teamScoreRightDots.innerHTML = this._buildTeamDotsMarkup(safeEnemyTotal, safeEnemyScore, enemyColor, false);
+    this._teamScoreLeftDots.style.gap = `${dotGap}px`;
+    this._teamScoreRightDots.style.gap = `${dotGap}px`;
+    this._teamScoreLeftDots.innerHTML = this._buildTeamDotsMarkup(safeAllyTotal, safeAllyScore, allyColor, true, dotSize);
+    this._teamScoreRightDots.innerHTML = this._buildTeamDotsMarkup(safeEnemyTotal, safeEnemyScore, enemyColor, false, dotSize);
     this._teamScoreVersus.textContent = `${safeAllyScore} - ${safeEnemyScore}`;
     this._teamScoreVersus.style.color = '#ffffff';
-    this._teamScoreVersus.style.textShadow = `0 0 14px rgba(0,0,0,0.92), 0 0 14px ${allyColor}66, 0 0 14px ${enemyColor}66`;
+    this._teamScoreVersus.style.textShadow = `${VERSUS_TEXT_SHADOW}, -8px 0 16px ${allyColor}55, 8px 0 16px ${enemyColor}55`;
+
+    // More (or fewer) fairies per team: the capsule changed its width and may need another row.
+    const totalsKey = `${safeAllyTotal}:${safeEnemyTotal}`;
+    if (totalsKey !== this._teamTotalsKey) {
+      this._teamTotalsKey = totalsKey;
+      if (!this._inLayout) this._placeTeamBadge();
+    }
 
     if (previous !== scoreKey) {
-      this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1.05)';
+      const scale = this._teamBadgeScale ?? 1;
+      this._teamScoreBadge.style.transform = `translateX(-50%) scale(${+(scale * 1.05).toFixed(3)})`;
       setTimeout(() => {
-        if (this._teamScoreBadge) this._teamScoreBadge.style.transform = 'translateX(-50%) scale(1)';
+        if (this._teamScoreBadge) this._teamScoreBadge.style.transform = `translateX(-50%) scale(${scale})`;
       }, 180);
     }
   }
@@ -764,30 +982,19 @@ export class HUD {
       const current = index === currentIndex;
       totalAttempts += count;
       // active = completed round (golden filled); current = next round to play (bright border, empty)
-      this._progressSlots[index].style.opacity = (active || current) ? '1' : '0.55';
+      this._progressSlots[index].style.opacity = (active || current) ? '1' : '0.7';
       this._progressSlots[index].style.transform = (active || current) ? 'scale(1)' : 'scale(0.92)';
-      this._progressSlots[index].style.borderColor = active
-        ? 'rgba(255,233,136,0.96)'
-        : current
-          ? 'rgba(255,233,136,0.72)'
-          : 'rgba(255,223,132,0.3)';
-      this._progressSlots[index].style.background = active
-        ? 'radial-gradient(circle at 32% 30%, #fff4b0, #ffd54a 42%, #b4780f 78%, #5b3605 100%)'
-        : current
-          ? 'radial-gradient(circle at 32% 30%, rgba(255,250,200,0.20) 0%, rgba(255,196,48,0.22) 36%, rgba(80,55,10,0.58) 68%, rgba(28,20,6,0.9) 100%)'
-          : 'radial-gradient(circle at 32% 30%, rgba(255,255,255,0.1), rgba(98,78,24,0.28) 45%, rgba(32,24,8,0.8) 100%)';
-      this._progressSlots[index].style.boxShadow = active
-        ? '0 0 12px rgba(255,214,84,0.48), inset 0 0 0 1px rgba(255,255,255,0.22)'
-        : current
-          ? '0 0 10px rgba(255,214,84,0.32), inset 0 0 8px rgba(255,196,48,0.12), inset 0 0 0 1px rgba(255,255,255,0.14)'
-          : 'inset 0 0 0 1px rgba(255,255,255,0.04)';
+      const look = active ? ROUND_SLOT.cleared : current ? ROUND_SLOT.current : ROUND_SLOT.idle;
+      this._progressSlots[index].style.borderColor = look.border;
+      this._progressSlots[index].style.background = look.background;
+      this._progressSlots[index].style.boxShadow = look.shadow;
       const badge = this._progressCounts?.[index] ?? null;
       if (badge) {
         badge.style.display = (current || active || count > 0) ? 'flex' : 'none';
         badge.textContent = `${count}`;
         // dark digits on the gold fill, pale digits on the dark dots
         badge.style.color = active ? '#4a2a03' : '#ffe8a1';
-        badge.style.textShadow = active ? 'none' : '0 1px 2px rgba(0,0,0,0.6)';
+        badge.style.textShadow = active ? 'none' : CHIP_TEXT_SHADOW;
       }
     }
     if (this._roundLabelEl) {
@@ -822,10 +1029,14 @@ export class HUD {
     this._flushTrailCanvas(camera);
   }
 
+  /**
+   * The cloud badge. Game calls this every frame while the cloud is close, so the DOM is written only
+   * when what is drawn changes: the level, the distance to a tenth of a metre, the opacity to 0.01.
+   */
   updateCloudDanger(level = 'SAFE', urgency = 0, gap = Infinity) {
     if (!this._cloudDangerBadge || !this._cloudDangerIcon || !this._cloudDangerGap) return;
     if (level === 'SAFE' || !Number.isFinite(gap) || this._attractMode === true) {
-      this._cloudDangerBadge.style.display = 'none';
+      this.hideCloudDanger();
       return;
     }
 
@@ -835,13 +1046,18 @@ export class HUD {
       CRITICAL: { color: '#ff7a90', border: 'rgba(255,112,143,0.76)', glow: 'rgba(255,94,128,0.56)' },
     };
     const style = palette[level] ?? palette.CAUTION;
+    const gapText = `${Math.max(0, gap).toFixed(1)} m`;
+    const opacity = `${Math.round(Math.min(1, 0.56 + urgency * 0.5) * 100) / 100}`;
+    const key = `${level}|${gapText}|${opacity}`;
+    if (key === this._cloudDangerKey) return;
+    this._cloudDangerKey = key;
 
     this._cloudDangerIcon.style.color = style.color;
-    this._cloudDangerGap.textContent = `${Math.max(0, gap).toFixed(1)} m`;
+    this._cloudDangerGap.textContent = gapText;
     this._cloudDangerBadge.style.display = 'flex';
     this._cloudDangerBadge.style.borderColor = style.border;
-    this._cloudDangerBadge.style.boxShadow = `0 8px 26px rgba(0,0,0,0.34), 0 0 20px ${style.glow}`;
-    this._cloudDangerBadge.style.opacity = `${Math.min(1, 0.56 + urgency * 0.5)}`;
+    this._cloudDangerBadge.style.boxShadow = `${CHIP_SHADOW}, 0 0 20px ${style.glow}`;
+    this._cloudDangerBadge.style.opacity = opacity;
   }
 
   /**
@@ -874,22 +1090,46 @@ export class HUD {
     if (state === previousState) return;
     if (state === 'overtime') {
       badge.style.color = '#ff9aa8';
-      badge.style.borderColor = 'rgba(255,120,152,0.6)';
-      badge.style.boxShadow = `${CHIP_SHADOW}, 0 0 18px rgba(255,110,152,0.45)`;
+      badge.style.borderColor = 'rgba(255,120,152,0.75)';
+      badge.style.boxShadow = `${TIMER_SHADOW}, 0 0 16px rgba(255,110,152,0.5)`;
     } else if (state === 'warning') {
       badge.style.color = '#ffb272';
-      badge.style.borderColor = 'rgba(255,153,93,0.68)';
-      badge.style.boxShadow = `${CHIP_SHADOW}, 0 0 16px rgba(255,126,92,0.5)`;
+      badge.style.borderColor = 'rgba(255,153,93,0.8)';
+      badge.style.boxShadow = `${TIMER_SHADOW}, 0 0 14px rgba(255,126,92,0.5)`;
     } else {
-      badge.style.color = '#c8eeff';
-      badge.style.borderColor = 'rgba(170,218,255,0.36)';
-      badge.style.boxShadow = CHIP_SHADOW;
+      badge.style.color = TIMER_COLOR;
+      badge.style.borderColor = TIMER_BORDER_COLOR;
+      badge.style.boxShadow = TIMER_SHADOW;
     }
     badge.classList?.toggle('fa-timer-warn', state !== 'normal');
+    this._applyTimerBox();
+  }
+
+  /**
+   * The clock's box. "m:ss" starts at a fixed left edge in a box of a fixed width (see
+   * WIDEST_DIGIT_EM), so the minute and the colon stand still while the seconds run; "OVERTIME"
+   * is a word and gets an ordinary centred pill. Runs on a state change and on a re-layout only.
+   */
+  _applyTimerBox() {
+    const badge = this._matchTimerBadge;
+    const box = this._timerBox;
+    if (!badge?.style || !box) return;
+    if (this._matchTimerState === 'overtime') {
+      badge.style.width = 'auto';
+      badge.style.justifyContent = 'center';
+      badge.style.padding = `3px ${box.sidePadding}px`;
+    } else {
+      badge.style.width = `${box.width}px`;
+      badge.style.justifyContent = 'flex-start';
+      badge.style.padding = `3px 0 3px ${box.leftPadding}px`;
+    }
   }
 
   hideCloudDanger() {
     if (!this._cloudDangerBadge) return;
+    // Game calls this every frame while the cloud is far away: write only when it was showing.
+    if (this._cloudDangerKey === null) return;
+    this._cloudDangerKey = null;
     this._cloudDangerBadge.style.display = 'none';
   }
 
@@ -1131,7 +1371,7 @@ export class HUD {
     el.className = 'kill-entry';
     el.innerHTML = [
       `<span class="kill-killer">${this._esc(killerName)}</span>`,
-      '<span class="kill-arrow">-></span>',
+      '<span class="kill-arrow" aria-hidden="true"></span>',
       `<span class="kill-victim">${this._esc(victimName)}</span>`,
     ].join(' ');
     this._killFeed.appendChild(el);
@@ -1239,24 +1479,23 @@ export class HUD {
     const { message, color, variant } = this._alertQueue.shift();
     const el = document.createElement('div');
     const glowColor = `${color}55`;
-    const capturePopupBackground = 'rgba(8, 14, 24, 0.10)';
-    const capturePopupBorder = '1px solid rgba(189, 220, 244, 0.18)';
+    // A catch is announced on a chip of the HUD family, in the colour of the team that lost a fairy.
     const presets = {
       capture: {
-        fontSize: '30px',
-        fontWeight: '900',
-        letterSpacing: '0.5px',
-        padding: '14px 22px',
-        radius: '22px',
-        background: capturePopupBackground,
-        border: capturePopupBorder,
-        shadow: `0 0 22px ${glowColor}, 0 12px 30px rgba(0,0,0,0.24)`,
+        fontSize: '28px',
+        fontWeight: '700',
+        letterSpacing: '0.4px',
+        padding: '11px 24px 12px',
+        radius: '28px',
+        background: ALERT_BACKGROUND,
+        border: `1px solid ${CHIP_BORDER_COLOR}`,
+        shadow: `${CHIP_SHADOW}, 0 0 22px ${glowColor}`,
         duration: 2400,
       },
       commentary: {
         fontSize: '24px',
-        fontWeight: '850',
-        letterSpacing: '0.35px',
+        fontWeight: '600',
+        letterSpacing: '0.2px',
         padding: '12px 18px',
         radius: '18px',
         background: 'transparent',
@@ -1266,7 +1505,7 @@ export class HUD {
       },
       'round-win': {
         fontSize: '42px',
-        fontWeight: '950',
+        fontWeight: '700',
         letterSpacing: '1.1px',
         padding: '16px 24px',
         radius: '24px',
@@ -1277,7 +1516,7 @@ export class HUD {
       },
       'round-up': {
         fontSize: '28px',
-        fontWeight: '900',
+        fontWeight: '700',
         letterSpacing: '0.8px',
         padding: '14px 20px',
         radius: '20px',
@@ -1288,7 +1527,7 @@ export class HUD {
       },
       'round-loss': {
         fontSize: '26px',
-        fontWeight: '900',
+        fontWeight: '700',
         letterSpacing: '0.7px',
         padding: '14px 20px',
         radius: '20px',
@@ -1299,7 +1538,7 @@ export class HUD {
       },
       mastery: {
         fontSize: '32px',
-        fontWeight: '950',
+        fontWeight: '700',
         letterSpacing: '0.95px',
         padding: '16px 24px',
         radius: '24px',
@@ -1310,11 +1549,15 @@ export class HUD {
       },
     };
     const style = presets[variant] ?? presets.capture;
+    // On a chip the text needs only its thin edge; without one it floats over the 3D view.
+    const onChip = style.background !== 'transparent';
     el.style.cssText = [
       `color:${color}`,
+      `font-family:${HUD_FONT}`,
       `font-size:${style.fontSize}`,
       `font-weight:${style.fontWeight}`,
-      `text-shadow:0 0 16px ${glowColor},0 3px 10px rgba(0,0,0,0.72)`,
+      'line-height:1.15',
+      `text-shadow:${onChip ? CHIP_TEXT_SHADOW : SOFT_TEXT_SHADOW},0 0 16px ${glowColor}`,
       `letter-spacing:${style.letterSpacing}`,
       'white-space:nowrap',
       `padding:${style.padding}`,
@@ -1333,14 +1576,24 @@ export class HUD {
       el.style.whiteSpace = 'normal';
       el.style.textWrap = 'balance';
       el.style.background = CHIP_BACKGROUND;
-      el.style.border = '1px solid rgba(143,223,255,0.4)';
-      el.style.borderRadius = '16px';
-      el.style.padding = '7px 16px 8px';
+      el.style.border = `1px solid ${CHIP_BORDER_COLOR}`;
+      el.style.borderRadius = '18px';
+      el.style.padding = '7px 18px 8px';
       el.style.boxShadow = CHIP_SHADOW;
+      el.style.textShadow = `${CHIP_TEXT_SHADOW},0 0 16px ${glowColor}`;
       el.style.animation = 'faSlotPop 2s ease-out forwards';
       el.style.fontSize = `${Math.round(parseFloat(style.fontSize) * (this._hintSlotFontScale ?? 1))}px`;
       this._hintSlot.appendChild(el);
     } else {
+      if (onChip) {
+        // "Rosethorn got scooped. 3 allies still in." is wider than a phone held upright: smaller
+        // type on small screens, and a second line rather than a chip cut off at both edges.
+        el.style.fontSize = `${Math.round(parseFloat(style.fontSize) * (this._alertFontScale ?? 1))}px`;
+        el.style.whiteSpace = 'normal';
+        el.style.textWrap = 'balance';
+        el.style.maxWidth = '100%';
+        el.style.boxSizing = 'border-box';
+      }
       this._captureAlertContainer.appendChild(el);
     }
     this._activeAlert = { el, variant };
@@ -1367,31 +1620,44 @@ export class HUD {
     }
 
     const coin = document.createElement('div');
-    const startSize = 88;
     const endSize = 28;
-    const startLeft = window.innerWidth * 0.5 - startSize * 0.5;
-    const startTop = window.innerHeight * 0.5 - startSize * 0.5;
+    // A medal on the round overlay's top edge (see setCoinAwardAnchor); without an overlay it
+    // pops up in the middle of the screen. Smaller in a short frame, where the card fills the height.
+    const startSize = Math.round(THREE.MathUtils.clamp(window.innerHeight * 0.115, 56, 88));
     coin.style.cssText = [
       'position:fixed',
-      `left:${startLeft}px`,
-      `top:${startTop}px`,
+      `left:${window.innerWidth * 0.5 - startSize * 0.5}px`,
+      `top:${window.innerHeight * 0.5 - startSize * 0.5}px`,
       `width:${startSize}px`,
       `height:${startSize}px`,
       'border-radius:999px',
       'transform:scale(0.72)',
+      'opacity:0',
       'background:radial-gradient(circle at 30% 28%, #fff6be 0%, #ffe482 16%, #ffc93c 44%, #c38212 76%, #6c3e05 100%)',
       'border:2px solid rgba(255,241,173,0.88)',
       'box-shadow:0 0 42px rgba(255,215,96,0.72), inset 0 0 0 3px rgba(255,255,255,0.22)',
       'z-index:10020',
       'pointer-events:none',
-      'transition:left 900ms cubic-bezier(0.2, 0.8, 0.2, 1), top 900ms cubic-bezier(0.2, 0.8, 0.2, 1), width 900ms cubic-bezier(0.2, 0.8, 0.2, 1), height 900ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 900ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 900ms ease',
+      'transition:none',
     ].join(';');
-    coin.innerHTML = '<div style="position:absolute;inset:10px;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:900 30px/1 system-ui,sans-serif">WIN</div>';
+    coin.innerHTML = `<div style="position:absolute;inset:11%;border-radius:999px;border:2px solid rgba(140,82,6,0.3)"></div><div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:rgba(110,58,0,0.92);font:700 ${Math.round(startSize * 0.33)}px/1 ${COIN_FONT}">WIN</div>`;
     document.body.appendChild(coin);
 
     this._spawnRoundConfetti();
 
+    // One frame later: the round overlay of this win (shown right after this call) is in the page
+    // by then, so the coin can take its place on the card.
     requestAnimationFrame(() => {
+      const anchor = this._readCoinAwardAnchor();
+      if (anchor) {
+        const half = startSize * 0.5;
+        const centerY = Math.max(half + 6, anchor.y - startSize * 0.18);
+        coin.style.left = `${anchor.x - half}px`;
+        coin.style.top = `${centerY - half}px`;
+      }
+      coin.style.opacity = '1';
+      void coin.offsetWidth; // the start position and size apply at once; what follows is animated
+      coin.style.transition = COIN_TRANSITION;
       coin.style.transform = 'scale(1.04)';
     });
 
@@ -1418,6 +1684,23 @@ export class HUD {
         this._spawnMasteryConfetti();
       }
     }, 1740);
+  }
+
+  /**
+   * Where the round-win coin pops up before it flies to its round slot: `provider` returns the
+   * screen point { x, y } of the round overlay card's top edge, or null for the screen centre.
+   */
+  setCoinAwardAnchor(provider) {
+    this._coinAwardAnchor = typeof provider === 'function' ? provider : null;
+  }
+
+  _readCoinAwardAnchor() {
+    try {
+      const anchor = this._coinAwardAnchor?.();
+      return Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y) ? anchor : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Spawn a smaller confetti burst for each individual round win. */
@@ -1503,7 +1786,13 @@ export class HUD {
     const rounded = Math.round(Number.isFinite(score) ? score : 0);
     if (rounded === this._scoreShown) return;
     this._scoreShown = rounded;
-    this._scoreValueEl.textContent = `${rounded}`;
+    const text = `${rounded}`;
+    this._scoreValueEl.textContent = text;
+    // One "0" width per character: the chip changes its width only when the score gains a digit.
+    if (text.length !== this._scoreDigits) {
+      this._scoreDigits = text.length;
+      if (this._scoreValueEl.style) this._scoreValueEl.style.minWidth = `${text.length}ch`;
+    }
   }
 
   /**
@@ -1548,7 +1837,7 @@ export class HUD {
     if (!slot) return;
     const comboLabel = entry.positive ? formatComboLabel(entry.combo) : '';
     slot.pts.textContent = formatPopupPoints(entry.points);
-    slot.pts.style.color = entry.positive ? '#fff3c9' : '#ffb0bb';
+    slot.pts.style.color = entry.positive ? POPUP_GAIN_COLOR : POPUP_LOSS_COLOR;
     slot.combo.textContent = comboLabel;
     slot.combo.style.display = comboLabel ? 'inline' : 'none';
     slot.inner.style.fontSize = `${this._popupFontSize ?? 26}px`;
@@ -1605,9 +1894,9 @@ export class HUD {
     if (row.style) row.style.transformOrigin = 'left center';
     this._livesPulse?.cancel?.();
     this._livesPulse = row.animate([
-      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
-      { transform: 'scale(1.32)', boxShadow: '0 0 18px rgba(255,175,192,0.75), 0 8px 22px rgba(0,0,0,0.30)', borderColor: 'rgba(255,175,192,0.9)', offset: 0.22 },
-      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: 'rgba(143,223,255,0.28)' },
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: CHIP_BORDER_COLOR },
+      { transform: 'scale(1.32)', boxShadow: '0 0 18px rgba(255,175,192,0.75), 0 6px 16px rgba(26,10,58,0.30)', borderColor: 'rgba(255,175,192,0.95)', offset: 0.22 },
+      { transform: 'scale(1)', boxShadow: CHIP_SHADOW, borderColor: CHIP_BORDER_COLOR },
     ], { duration: 520, iterations: 2, easing: 'ease-out' });
   }
 
@@ -1626,6 +1915,8 @@ export class HUD {
       this._livesRow.style.display = nextDisplay;
       this._edgeInsetsDirty = true;
       this._layoutBoostChip();
+      // the lives row is one of the things the team capsule has to stay clear of
+      if (!this._inLayout) this._placeTeamBadge();
     }
   }
 
@@ -1720,7 +2011,16 @@ export class HUD {
     if (!this._boostChipHtml) return;
     const above = this._livesRow?.style?.display === 'flex' ? this._livesRow : this._scoreChip;
     const rect = above?.getBoundingClientRect?.();
-    const top = rect && rect.height > 0 ? Math.round(rect.bottom + 6) : margin + 70;
+    let top = rect && rect.height > 0 ? Math.round(rect.bottom + 6) : margin + 70;
+    // The team capsule has a row of its own on a narrow screen (_placeTeamBadge): the chip goes
+    // under that row rather than into it.
+    const stack = this._teamStackRect;
+    if (stack) {
+      const own = this._boostChip.getBoundingClientRect?.();
+      const reachesCapsule = margin + (own?.width ?? 0) + 6 > stack.left;
+      const sameRows = top < stack.bottom + 6 && top + (own?.height ?? 24) + 6 > stack.top;
+      if (reachesCapsule && sameRows) top = Math.round(stack.bottom + 6);
+    }
     this._boostChip.style.left = `${margin}px`;
     this._boostChip.style.top = `${top}px`;
   }
@@ -1786,10 +2086,15 @@ export class HUD {
     if (this._popupLayer) this._popupLayer.style.visibility = visibility;
   }
 
-  /** Text of the corner controls hint (#menu-hint), set by Game for the input mode. */
+  /**
+   * The corner controls hint (#menu-hint), set by Game for the input mode: "Pause: P / Esc" lines
+   * drawn as an action with its keys as small keycaps (keyHint.js). Rebuilt only when the copy changes.
+   */
   setMenuHintText(text) {
     if (!this._menuHint || typeof text !== 'string') return;
-    if (this._menuHint.textContent !== text) this._menuHint.textContent = text;
+    if (text === this._menuHintText) return;
+    this._menuHintText = text;
+    this._menuHint.innerHTML = buildKeyHintMarkup(text);
   }
 
   _resetMenuHint() {
@@ -1827,9 +2132,9 @@ export class HUD {
 
   _createEdgeIndicators() {
     this._edgeLayer = document.createElement('div');
-    this._edgeLayer.style.cssText = 'position:fixed;inset:0;z-index:131;pointer-events:none;overflow:hidden';
+    this._edgeLayer.style.cssText = `position:fixed;inset:0;z-index:${EDGE_LAYER_Z};pointer-events:none;overflow:hidden`;
     this._enemyMarker = this._createEdgeMarker('#ff7a2b', 'rgba(72,24,0,0.92)', 'rgba(255,122,43,0.55)', false);
-    this._cloudMarker = this._createEdgeMarker('#f6faff', 'rgba(10,18,32,0.9)', 'rgba(220,236,255,0.5)', true);
+    this._cloudMarker = this._createEdgeMarker('#fff8ea', 'rgba(38,20,88,0.95)', 'rgba(226,210,255,0.55)', true);
     this._edgeLayer.appendChild(this._enemyMarker.root);
     this._edgeLayer.appendChild(this._cloudMarker.root);
     this._hud.appendChild(this._edgeLayer);
@@ -1865,16 +2170,16 @@ export class HUD {
         'position:absolute',
         'left:0',
         'top:0',
-        'padding:3px 8px',
+        'padding:3px 9px',
         'border-radius:999px',
         `background:${CHIP_BACKGROUND}`,
-        `border:1px solid ${glow}`,
+        `border:1px solid ${CHIP_BORDER_COLOR}`,
         `color:${fill}`,
-        `font:900 11px/1 ${HUD_FONT}`,
-        'letter-spacing:0.9px',
+        `font:700 11px/1 ${HUD_FONT}`,
+        'letter-spacing:0.7px',
         'text-transform:uppercase',
         'white-space:nowrap',
-        'font-variant-numeric:tabular-nums',
+        `text-shadow:${CHIP_TEXT_SHADOW}`,
         'will-change:transform',
       ].join(';');
       root.appendChild(label);
@@ -1893,7 +2198,7 @@ export class HUD {
       marker.arrow.style.height = `${size}px`;
       marker.arrow.style.left = `${-size / 2}px`;
       marker.arrow.style.top = `${-size / 2}px`;
-      if (marker.label) marker.label.style.fontSize = size <= 24 ? '10px' : size >= 32 ? '13px' : '11px';
+      if (marker.label) marker.label.style.fontSize = size >= 32 ? '13px' : `${MIN_TEXT_PX}px`;
       marker.lx = NaN;
     }
   }
@@ -2046,7 +2351,8 @@ export class HUD {
         cloudDirX = state.dirX;
         cloudDirY = state.dirY;
         const playerRadius = player.getCloudCaptureRadius?.() ?? player.radius ?? 0;
-        cloudGap = Math.max(0, cloud.position.distanceTo(player.position) - radius - playerRadius);
+        const playerPoint = player.getCloudCapturePoint?.(_cloudGapPoint) ?? player.position;
+        cloudGap = Math.max(0, cloud.position.distanceTo(playerPoint) - radius - playerRadius);
       }
     }
 

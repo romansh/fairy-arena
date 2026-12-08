@@ -8,6 +8,7 @@
 // adapter is in charge: gameplay / loading state is only remembered and replayed to the SDK
 // the moment it is ready, storage uses the fallback, ads are unavailable.
 
+import { ADS } from '../buildFlags.js';
 import { CrazyGamesAdapter } from './CrazyGamesAdapter.js';
 import { createNullAdapter } from './NullAdapter.js';
 import { createSafeStorage, getDefaultStorage } from './storage.js';
@@ -20,6 +21,13 @@ export const DEFAULT_AD_MAX_DURATION_MS = 120000;
 export const DEFAULT_ADBLOCK_TIMEOUT_MS = 3000;
 
 const DEVICE_TYPES = new Set(['desktop', 'tablet', 'mobile']);
+
+/**
+ * The SDK's answer when the portal shows no ads in this session ("for example during Basic Launch,
+ * in Kids mode, or in offline mode"). It only comes back from an ad request: there is no call that
+ * tells it beforehand.
+ */
+export const ADS_DISABLED_REASON = 'adsDisabled';
 
 /** SDK ad errors are { code, message } with code adsDisabled | unfilled | adblock | adCooldown | other. */
 function adReasonFromError(error) {
@@ -189,9 +197,16 @@ export function createPlatform(options = {}) {
     flush();
   }
 
+  // No ads in this session: from the start in a build made without them (buildFlags.js: ADS), or
+  // from the moment the portal answers a request with adsDisabled. From then on nothing is offered
+  // and nothing is requested: the portal rejects "rewarded ad buttons without effect".
+  let adsOff = !ADS;
+  const adsUsable = () => !adsOff && Boolean(adapter?.adsAvailable);
+
   /** Runs one ad request. Resolves { finished, reason? } exactly once and never rejects. */
   function runAd(type) {
     if (activeAd) return Promise.resolve({ finished: false, reason: 'busy' });
+    if (adsOff) return Promise.resolve({ finished: false, reason: ADS_DISABLED_REASON });
     if (!adapter || !adapter.adsAvailable) return Promise.resolve({ finished: false, reason: 'unavailable' });
 
     return new Promise((resolve) => {
@@ -211,6 +226,7 @@ export function createPlatform(options = {}) {
         ad.done = true;
         clearTimer();
         if (activeAd === ad) activeAd = null;
+        if (!finished && reason === ADS_DISABLED_REASON) adsOff = true;
         if (ad.started) setAdActive(false, type);
         resolve(finished ? { finished: true } : { finished: false, reason: reason ?? 'other' });
       };
@@ -245,7 +261,7 @@ export function createPlatform(options = {}) {
   }
 
   async function hasAdblock() {
-    if (!adapter || !adapter.adsAvailable) return false;
+    if (!adsUsable()) return false;
     const outcome = await settleWithTimeout(
       Promise.resolve().then(() => adapter.hasAdblock()),
       adblockTimeoutMs,
@@ -316,7 +332,8 @@ export function createPlatform(options = {}) {
     /** True while an ad is on screen. */
     isAdActive: () => adActive,
     hasAdblock,
-    adsAvailable: () => Boolean(adapter?.adsAvailable),
+    /** False without a usable SDK, in a build without ads, and once the portal said adsDisabled. */
+    adsAvailable: () => adsUsable(),
 
     /** The portal's mute switch (overrides the in-game sound toggle). */
     isMuted,

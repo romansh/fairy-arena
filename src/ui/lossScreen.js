@@ -1,6 +1,6 @@
 // Copy and markup for the round-loss screen: the cause, one tip, what the player did this
 // round, and the auto-continue countdown. Pure functions; Game shows the result in its round
-// overlay (same look as the other round messages).
+// overlay (the look of the lines is in InternalUiTheme.js, .fa-ov-*).
 
 import { buildRewardedOfferButton, buildRewardedOfferSlot, REVIVE_OFFER_ID } from './rewardedOffer.js';
 import { buildNewBestLine, buildRoundRewardLine } from './roundReward.js';
@@ -52,6 +52,21 @@ export function formatLossStats({ survivedSec = 0, pushes = 0, scoops = 0 } = {}
   return `Survived ${formatDuration(survivedSec)} · Pushed ${count(pushes)} · Scooped ${count(scoops)}`;
 }
 
+/**
+ * The three numbers of the attempt as chips (look: InternalUiTheme.js, .fa-ov-stats). The group
+ * is labelled with the one-line form, so a screen reader hears it as before.
+ */
+export function buildLossStats({ survivedSec = 0, pushes = 0, scoops = 0 } = {}) {
+  const chip = (value, label) => `<span class="fa-ov-stat"><strong>${escapeHtml(value)}</strong><span>${label}</span></span>`;
+  return [
+    `<span class="fa-ov-stats" role="img" aria-label="${escapeHtml(formatLossStats({ survivedSec, pushes, scoops }))}">`,
+    chip(formatDuration(survivedSec), 'Survived'),
+    chip(count(pushes), 'Pushed'),
+    chip(count(scoops), 'Scooped'),
+    '</span>',
+  ].join('');
+}
+
 /** Whole seconds shown by the countdown: 2.5 -> 3, 0.2 -> 1. */
 export function getCountdownSeconds(remainingSec) {
   const remaining = Number.isFinite(remainingSec) ? remainingSec : 0;
@@ -82,15 +97,15 @@ function escapeHtml(text) {
 export function buildLossScreen({ cause = 'cloud', stats = {}, tip = '', remainingSec = 0, touch = false, offer = null, reward = null, newBestRound = 0 } = {}) {
   const lines = [];
   if (newBestRound > 0) lines.push(buildNewBestLine(newBestRound));
-  lines.push(`<span style="display:block;color:#fff0d1;font-size:clamp(16px,2.6vw,22px);font-weight:900;letter-spacing:0.6px">${escapeHtml(formatLossStats(stats))}</span>`);
+  lines.push(buildLossStats(stats));
   if (reward) lines.push(buildRoundRewardLine(reward));
   if (tip) {
-    lines.push(`<span style="display:block;margin-top:10px;font-size:clamp(14px,2vw,17px);font-weight:800;opacity:0.92">Tip: ${escapeHtml(tip)}</span>`);
+    lines.push(`<span class="fa-ov-tip">Tip: ${escapeHtml(tip)}</span>`);
   }
   if (offer) {
     lines.push(buildRewardedOfferSlot(buildRewardedOfferButton({ offer: offer.id ?? REVIVE_OFFER_ID, label: offer.label }), { marginTop: 14 }));
   }
-  lines.push(`<span data-role="${LOSS_COUNTDOWN_ROLE}" style="display:block;margin-top:${offer ? 12 : 16}px;color:rgba(218,235,250,0.9);font-size:clamp(13px,1.9vw,17px);font-weight:900;letter-spacing:1.1px">${escapeHtml(formatLossCountdown(remainingSec, { touch }))}</span>`);
+  lines.push(`<span data-role="${LOSS_COUNTDOWN_ROLE}" class="fa-ov-countdown">${escapeHtml(formatLossCountdown(remainingSec, { touch }))}</span>`);
   return {
     title: getLossTitle(cause),
     subtitle: lines.join(''),

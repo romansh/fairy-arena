@@ -207,7 +207,7 @@ describe('Game cloud warning', () => {
       expect.any(Number),
       { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
       expect.any(Function),
-      { overlayOptions: { showClickHint: false, allowClickSkip: false } },
+      { overlayOptions: { tone: 'win', kicker: 'ROUND CLEAR!', showClickHint: false, allowClickSkip: false } },
     );
     expect(game._scheduleRoundReset.mock.calls[0][1]).toContain('Speed increased');
   });
@@ -272,7 +272,7 @@ describe('Game cloud warning', () => {
       expect.any(Number),
       { rebuildBots: true, resetScore: false, resetTeamSize: false, autoStartRound: true },
       expect.any(Function),
-      { overlayOptions: { transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
+      { overlayOptions: { tone: 'final', transparentBackdrop: true, disableBlur: true, showClickHint: false, allowClickSkip: false } },
     );
 
     // The second stage asks for a click to start round 11 (no "New Cycle" back to round 1).

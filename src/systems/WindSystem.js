@@ -15,6 +15,14 @@ import { createFanMesh } from '../utils/ProceduralModels.js';
 const _tmpForce = new THREE.Vector3();
 const _tmpDiff = new THREE.Vector3();
 
+// The solid parts of a fan as drawn (public/models/fan.glb, upright, from its base): the mount
+// plate, and the body with its two rings. A ceiling fan hangs upside down. Physics keeps the
+// fairies' bodies and wings out of them (VisualClearance.keepClearOfCylinder).
+const FAN_SOLIDS = Object.freeze([
+  Object.freeze({ r: 2.72, from: 0.01, to: 0.19 }),
+  Object.freeze({ r: 2.26, from: 0.19, to: 0.88 }),
+]);
+
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
@@ -326,6 +334,13 @@ export class WindSystem {
       streamHeight: directionY > 0 ? 12 : 8, // how far the stream reaches
       spinSpeed: 3 + Math.random() * 2,
       isFloor: directionY > 0,
+      solids: FAN_SOLIDS.map(({ r, from, to }) => ({
+        x,
+        z,
+        r,
+        y0: directionY > 0 ? y + from : y - to,
+        y1: directionY > 0 ? y + to : y - from,
+      })),
     };
     this.fans.push(fan);
     return fan;

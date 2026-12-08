@@ -10,6 +10,10 @@ import {
   synthesizeSound,
 } from './SoundSynthesis.js';
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { assetUrl } from '../utils/assetUrl.js';
+
+// Optional recorded sounds (public/audio/manifest.json); relative to index.html in a build.
+const AUDIO_MANIFEST_URL = assetUrl('audio/manifest.json');
 
 // The device sample rate is only known once an AudioContext exists (first
 // click). Sounds are synthesised during loading at the rate seen last time
@@ -396,7 +400,7 @@ export class Audio {
     return this._assetBuffers[id] ?? this._proceduralBuffers[id] ?? this._adoptSamples(id) ?? null;
   }
 
-  _resolveAssetUrl(rawUrl, manifestUrl = '/audio/manifest.json') {
+  _resolveAssetUrl(rawUrl, manifestUrl = AUDIO_MANIFEST_URL) {
     if (typeof rawUrl !== 'string') return null;
     const candidate = rawUrl.trim();
     if (!candidate) return null;
@@ -405,7 +409,8 @@ export class Audio {
     const runtimeOrigin = globalThis?.location?.origin ?? fallbackOrigin;
     let resolved;
     try {
-      const base = new URL(manifestUrl, runtimeOrigin);
+      // A relative manifest address is relative to the page (the game may sit in a sub-folder).
+      const base = new URL(manifestUrl, globalThis?.location?.href ?? runtimeOrigin);
       resolved = new URL(candidate, base);
     } catch {
       return candidate;
@@ -424,7 +429,7 @@ export class Audio {
     return resolved.toString();
   }
 
-  async loadAssetManifest(manifestUrl = '/audio/manifest.json') {
+  async loadAssetManifest(manifestUrl = AUDIO_MANIFEST_URL) {
     if (!this._ctx || typeof fetch !== 'function') return { loaded: 0, failed: 0 };
 
     let response;

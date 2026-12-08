@@ -14,6 +14,13 @@ export const WALL_GRID_SPOT_RADIUS = 9.5; // radius of the grid patch on the wal
 // 3 px blue lines every 64 px, about 2.2 world units per cell).
 export const WALL_GRID_CELL_SIZE = 2.2;
 const WALL_GRID_LINE_HALF_WIDTH = 0.025; // in cells
+// Up close a line of that width is a bar a dozen pixels thick. The crisp core of a line is never
+// wider than this many pixels on screen (each side), and a soft band of the same colour, fixed in
+// wall units, carries the rest: the grid still grows as the wall comes nearer, but as light in
+// the glass rather than as drawn bars.
+const WALL_GRID_CORE_MAX_HALF_PX = 1.1;
+const WALL_GRID_HALO_HALF_WIDTH = 0.085; // in cells
+const WALL_GRID_HALO_ALPHA = 0.3; // share of the line's own opacity at the line, falling off squared
 // Linear colour of the floor grid lines as they end up on screen (the game writes linear
 // values to the canvas), slightly brighter so they read on the pale glass.
 const WALL_GRID_LINE_COLOR = new THREE.Color().setRGB(0.36, 0.44, 0.82, THREE.LinearSRGBColorSpace);
@@ -115,7 +122,10 @@ const FRAGMENT_MAIN = /* glsl */`
 			vec2 wallGridUv = vec2( wallGridAlong, vWallGridWorld.y / wallGridCell );
 			vec2 wallGridDist = abs( fract( wallGridUv - 0.5 ) - 0.5 );
 			vec2 wallGridWidth = min( fwidth( wallGridUv ), vec2( 0.25 ) );
-			vec2 wallGridLines = 1.0 - smoothstep( vec2( ${WALL_GRID_LINE_HALF_WIDTH.toFixed(4)} ), vec2( ${WALL_GRID_LINE_HALF_WIDTH.toFixed(4)} ) + wallGridWidth * 1.25, wallGridDist );
+			vec2 wallGridCore = min( vec2( ${WALL_GRID_LINE_HALF_WIDTH.toFixed(4)} ), wallGridWidth * ${WALL_GRID_CORE_MAX_HALF_PX.toFixed(2)} );
+			vec2 wallGridLines = 1.0 - smoothstep( wallGridCore, wallGridCore + wallGridWidth * 1.25, wallGridDist );
+			vec2 wallGridHalo = 1.0 - smoothstep( vec2( 0.0 ), vec2( ${WALL_GRID_HALO_HALF_WIDTH.toFixed(4)} ), wallGridDist );
+			wallGridLines = max( wallGridLines, wallGridHalo * wallGridHalo * ${WALL_GRID_HALO_ALPHA.toFixed(2)} );
 			// lines thinner than a pixel fade out instead of shimmering
 			wallGridLines *= 1.0 - smoothstep( vec2( 0.12 ), vec2( 0.3 ), wallGridWidth );
 			// the line is laid over the (semi-transparent) glass: "over" compositing, so a fading
@@ -180,7 +190,7 @@ export class WallProximityGrid {
     const previousKey = Object.prototype.hasOwnProperty.call(material, 'customProgramCacheKey')
       ? material.customProgramCacheKey.bind(material)
       : null;
-    material.customProgramCacheKey = () => (previousKey ? `${previousKey()}|` : '') + 'wall-proximity-grid-v1';
+    material.customProgramCacheKey = () => (previousKey ? `${previousKey()}|` : '') + 'wall-proximity-grid-v2';
     material.needsUpdate = true;
     return material;
   }

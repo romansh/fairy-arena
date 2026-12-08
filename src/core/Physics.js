@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GRAVITY, AIR_RESISTANCE, MAX_SPEED, BOUNCE_FACTOR, ARENA_GROUND_Y } from '../constants.js';
 import { DEFAULT_ARENA_CONFIG, normalizeArenaConfig } from './ArenaConfig.js';
+import { keepClearOfCrown, keepClearOfCylinder } from './VisualClearance.js';
 
 const _tmpV = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
@@ -479,6 +480,14 @@ export class Physics {
         }
       }
 
+      // The cylinders above keep the collision point away from a glass tree; its balloons stick
+      // out of them, and the drawn fairy is much larger than its collision point. Push whatever
+      // of the body or the wings is still inside a balloon back out.
+      for (const p of obstacles) {
+        const crown = p.userData?.crown;
+        if (crown && keepClearOfCrown(e, crown)) this._markStaticContact(e);
+      }
+
       for (const fan of fans) {
         const dx = e.position.x - fan.position.x;
         const dz = e.position.z - fan.position.z;
@@ -600,9 +609,28 @@ export class Physics {
           }
         }
       }
-      
+
+      // The same for the fans: the collision above keeps the collision point away from them,
+      // but a fairy passing under a ceiling fan, or leaning hard over a floor fan, could still
+      // put its head or a wing into the drawn fan.
+      for (const fan of fans) {
+        if (!fan.solids) continue;
+        for (const solid of fan.solids) {
+          if (keepClearOfCylinder(e, solid)) this._markStaticContact(e);
+        }
+      }
+
       // Enforce bounds after all static collision resolutions
       this.enforceBounds(e, horizontalRadius);
+
+      // The side wall can push a fairy straight back into a fan that stands right next to it:
+      // then it leaves the fan upward (downward, under a ceiling fan), not through the wall.
+      for (const fan of fans) {
+        if (!fan.solids) continue;
+        for (const solid of fan.solids) {
+          if (keepClearOfCylinder(e, solid, fan.isFloor ? 1 : -1)) this._markStaticContact(e);
+        }
+      }
     }
   }
 

@@ -10,6 +10,7 @@
 //        and fewer particles. No glow, same colours, same models.
 
 import { getSafeLocalStorage } from '../utils/safeStorage.js';
+import { DEV_TOOLS } from '../buildFlags.js';
 
 export const QUALITY_TIER_IDS = Object.freeze(['low', 'medium', 'high']); // ascending
 export const QUALITY_PREFERENCES = Object.freeze(['auto', 'high', 'medium', 'low']);
@@ -122,6 +123,7 @@ function compareTiers(a, b) {
 
 /** `?quality=low|medium|high` (for testing): wins over the stored preference, never stored. */
 export function parseQualityOverride(search) {
+  if (!DEV_TOOLS) return null; // a test switch: not in the portal build
   if (typeof search !== 'string' || !search) return null;
   try {
     const value = new URLSearchParams(search).get(QUALITY_URL_PARAM);

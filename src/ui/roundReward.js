@@ -1,5 +1,6 @@
 // Markup for the Fairy Dust line on the round-end screens (loss screen, round clear) and the
 // "new best round" line. Pure builders; the reward line carries data-role="round-reward".
+// The look (pink pill, mint ribbon) is in InternalUiTheme.js: .fa-ov-reward, .fa-ov-best.
 //
 // Fairy Dust is pink and drawn as a four-point sparkle, the same pink as the sparkle trail behind
 // the fairy. The gold coins in the HUD's round chip stay what they are: one per cleared round.
@@ -35,20 +36,20 @@ export function formatRewardHint(nextLook) {
 export function buildRoundRewardInner({ amount = 0, hint = '' } = {}) {
   const text = formatRewardText({ amount });
   const hintMarkup = hint
-    ? `<span style="color:rgba(255,226,248,0.86);font-weight:800;font-size:0.82em;letter-spacing:0.3px"> · ${escapeHtml(hint)}</span>`
+    ? `<span class="fa-ov-reward-hint">&nbsp;· ${escapeHtml(hint)}</span>`
     : '';
   return `${dustIconMarkup()}<span>${escapeHtml(text)}</span>${hintMarkup}`;
 }
 
 export function buildRoundRewardLine(view = {}) {
-  return `<span data-role="${ROUND_REWARD_ROLE}" style="display:block;margin-top:10px;color:${DUST_COLOR};font-size:clamp(15px,2.3vw,20px);font-weight:900;letter-spacing:0.6px">${buildRoundRewardInner(view)}</span>`;
+  return `<span data-role="${ROUND_REWARD_ROLE}" class="fa-ov-reward">${buildRoundRewardInner(view)}</span>`;
 }
 
 /** "New best: Round 7!" */
 export function buildNewBestLine(roundNumber) {
   const round = whole(roundNumber);
   if (round <= 0) return '';
-  return `<span style="display:block;margin-bottom:8px;color:#9ff6a9;font-size:clamp(17px,2.8vw,24px);font-weight:950;letter-spacing:1px">New best: Round ${round}!</span>`;
+  return `<span class="fa-ov-best">New best: Round ${round}!</span>`;
 }
 
 function escapeHtml(text) {

@@ -38,7 +38,10 @@ export const DROPOFF_RADIUS = 5.0; // Base/flower dropoff area
 // Player auto-fire: a burst starts by itself while an enemy is inside the lock zone, a circle
 // around the screen centre (where the crosshair rests). The player has to bring the enemy into
 // that circle and keep it there: an enemy that slips out to the side is let go.
-export const AUTO_FIRE_RANGE = 46; // just inside LASER_RANGE so the aimed shot always reaches
+// Distance cap on the lock. The arena is 62 across: at 46 an enemy on the far side of it is a
+// dot of a dozen pixels and still got locked. 24 is about where a fairy is still a clear shape on
+// screen; a click still shoots out to LASER_RANGE.
+export const AUTO_FIRE_RANGE = 24;
 // Radii are shares of the shorter half-side of the screen. Release is wider than lock, so a lock
 // does not flicker at the edge of the zone.
 export const AUTO_FIRE_LOCK_RADIUS = 0.5; // 21 deg off the view axis at the 75 deg camera

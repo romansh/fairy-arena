@@ -613,11 +613,14 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
       const keys = { x: 0, y: 1 };
       const game = createPilot({ keys });
       frames(game, 60);
-      expect(lastFlightOptions().climbAssist).toBeCloseTo(0.42, 12); // free flight while climbing
+      // Up held: no free-flight lift either, the key climb is the whole climb (forward, not pulled up).
+      let options = lastFlightOptions();
+      expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9);
+      expect(applyBalancedFlight.mock.calls.at(-1)[1].y).toBe(0);
 
       keys.y = 0;
       game._handlePlayerInput(DT);
-      let options = lastFlightOptions();
+      options = lastFlightOptions();
       expect(options.climbAssist * options.thrust).toBeCloseTo(-GRAVITY, 9); // level from the release on
       expect(applyBalancedFlight.mock.calls.at(-1)[1].y).toBe(0);
       frames(game, 5); // 0.1 s: the nose is still inside the hold (taps add up)
@@ -634,8 +637,8 @@ describe('steering in the analog modes (cursor-follow, touch stick)', () => {
       const keys = { x: 0, y: 1 };
       const game = createPilot({ keys });
       frames(game, 60); // nose at the climb limit: the vertical speed goes to the key climb speed
-      expect(game.player.velocity.y).toBeGreaterThan(8);
-      expect(game.player.velocity.y).toBeLessThanOrEqual(9);
+      expect(game.player.velocity.y).toBeGreaterThan(5.5);
+      expect(game.player.velocity.y).toBeLessThanOrEqual(6);
 
       keys.y = 0;
       const atRelease = game.player.velocity.y;

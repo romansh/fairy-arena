@@ -105,6 +105,23 @@ describe('player auto-fire', () => {
     expect(weapon.getAutoFireTarget()).toBeNull();
   });
 
+  it('does not lock an enemy dead ahead 35 units away (a dot across the arena), and locks it at 18', () => {
+    const weapon = new MomentumWeapon();
+    const player = createPlayer();
+    const enemy = createBot(2, new THREE.Vector3(0, 5, -35));
+    const fairies = [player, enemy];
+    const camera = createCamera();
+
+    at(1000);
+    expect(weapon.update(fairies, 1 / 60, scene, createArena(), null, camera)).toHaveLength(0);
+    expect(weapon.getAutoFireTarget()).toBeNull();
+
+    enemy.position.set(0, 5, -18);
+    at(1100);
+    weapon.update(fairies, 1 / 60, scene, createArena(), null, camera);
+    expect(weapon.getAutoFireTarget()).toBe(enemy);
+  });
+
   it('leaves alone an enemy that is in frame but outside the lock zone', () => {
     const weapon = new MomentumWeapon();
     const player = createPlayer();
@@ -307,7 +324,7 @@ describe('player auto-fire bursts', () => {
     const perfNow = vi.spyOn(performance, 'now');
     const weapon = new MomentumWeapon();
     const player = createPlayer();
-    const enemy = createBot(2, new THREE.Vector3(0, 5, -40));
+    const enemy = createBot(2, new THREE.Vector3(0, 5, -20));
     const fairies = [player, enemy];
     const camera = createCamera();
     const arena = createArena();
@@ -336,7 +353,7 @@ describe('player auto-fire bursts', () => {
   // The hit throws the enemy out of weapon range before the next shot of the burst.
   const outOfReach = new THREE.Vector3(0, 5, -70);
   // The enemy darts to the side: still in frame and in range, but out of the lock zone.
-  const offToTheSide = new THREE.Vector3(34, 5, -34);
+  const offToTheSide = new THREE.Vector3(14, 5, -16);
 
   it('stops an automatic burst once the enemy is knocked out of reach', () => {
     const { first, later } = runBurst({ clicked: false, moveEnemyTo: outOfReach });

@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,32 @@ async function loadJsonString(filePath, fallbackObject) {
 }
 
 export const CRAZYGAMES_SDK_URL = 'https://sdk.crazygames.com/crazygames-sdk-v3.js';
+
+const OFF_VALUES = new Set(['0', 'false', 'off', 'no']);
+
+/**
+ * Build switches behind src/buildFlags.js. The developer tools and the statistics are on in every
+ * mode except the portal build (`--mode crazygames`), which ships without the developer / admin
+ * code and without statistics. FA_DEV_TOOLS / FA_STATS (process environment or an `.env` file of
+ * the mode) override either way, e.g. `FA_STATS=1 npm run build:crazygames` for a portal build
+ * that keeps the funnel and the `?perf=1` monitor. Setting VITE_ANALYTICS_URL (the beacon) turns
+ * statistics on as well.
+ * Ads are on in every mode; FA_ADS=0 builds a game that never offers or requests one
+ * (`npm run build:crazygames:basic`, the build for the portal's Basic Launch stage).
+ */
+export function resolveBuildFlags(mode, env = {}) {
+  const portal = mode === 'crazygames';
+  const flag = (name, fallback) => {
+    const raw = env[name];
+    if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+    return !OFF_VALUES.has(String(raw).trim().toLowerCase());
+  };
+  return {
+    devTools: flag('FA_DEV_TOOLS', !portal),
+    stats: flag('FA_STATS', !portal || String(env.VITE_ANALYTICS_URL ?? '').trim() !== ''),
+    ads: flag('FA_ADS', true),
+  };
+}
 
 /**
  * `--mode crazygames` builds / serves the portal flavour: the CrazyGames SDK script is added to
@@ -44,9 +70,21 @@ export function crazyGamesSdkPlugin(mode) {
   };
 }
 
-export default defineConfig(({ command, mode }) => ({
+export default defineConfig(({ command, mode }) => {
+  const buildFlags = resolveBuildFlags(mode, { ...loadEnv(mode, rootDir, ['FA_', 'VITE_']), ...process.env });
+  return {
   root: '.',
+  // Relative addresses in every build: a portal serves the game from a sub-folder and allows no
+  // absolute paths ("/assets/index.js" would point at the portal's root). The dev server ignores
+  // a relative base and serves from "/". The game's own requests follow it through
+  // src/utils/assetUrl.js.
+  base: './',
   publicDir: 'public',
+  define: {
+    __FA_DEV_TOOLS__: JSON.stringify(buildFlags.devTools),
+    __FA_STATS__: JSON.stringify(buildFlags.stats),
+    __FA_ADS__: JSON.stringify(buildFlags.ads),
+  },
   build: {
     outDir: 'dist',
     target: 'es2020',
@@ -201,4 +239,5 @@ export default defineConfig(({ command, mode }) => ({
       },
     },
   ],
-}));
+};
+});

@@ -14,7 +14,9 @@
     "regen-models": "npm run generate-models",
     "build": "vite build",
     "build:crazygames": "vite build --mode crazygames",
+    "build:crazygames:basic": "FA_ADS=0 vite build --mode crazygames",
     "dev:crazygames": "vite --mode crazygames",
+    "dev:crazygames:basic": "FA_ADS=0 vite --mode crazygames",
     "preview": "vite preview",
     "test": "vitest --run"
   },
