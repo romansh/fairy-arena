@@ -1395,8 +1395,8 @@ export class HUD {
 
   /**
    * Soft center-screen alert for notable arena events. Alerts show one at a time; `first` puts
-   * this one ahead of the waiting ones (a reward the player just earned, e.g. Star Power, which
-   * is over in seconds).
+   * this one ahead of the waiting ordinary ones, after the `first` ones already waiting (a reward
+   * the player just earned, e.g. Star Power, which is over in seconds).
    */
   showCaptureAlert(message, color = '#dbe9ff', variant = 'capture', { first = false } = {}) {
     // Round-loss is rendered as a fullscreen round overlay in Game; drawing it
@@ -1417,8 +1417,13 @@ export class HUD {
       this._activeAlert = null;
     }
 
-    if (first) this._alertQueue.unshift({ message, color, variant });
-    else this._alertQueue.push({ message, color, variant });
+    if (first) {
+      // Ahead of the ordinary ones, behind the rewards already waiting (they stay in order).
+      const at = this._alertQueue.findIndex((alert) => alert.first !== true);
+      this._alertQueue.splice(at < 0 ? this._alertQueue.length : at, 0, { message, color, variant, first: true });
+    } else {
+      this._alertQueue.push({ message, color, variant });
+    }
     this._drainAlertQueue();
   }
 
